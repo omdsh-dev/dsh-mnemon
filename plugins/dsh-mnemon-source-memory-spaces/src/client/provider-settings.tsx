@@ -1,4 +1,4 @@
-import { css as pageCss, SafeReveal, useT, type SourceKey } from './presentation.ts'
+import { css as pageCss, SafeReveal, useT, type SettingsSourceKey } from './settings-presentation.ts'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type JSX, type ReactNode } from 'react'
 import { Button, IconChevronDownOutlineRegular, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import { GlobalLocationSetting, memorySettingsStyles, message, useRequestVersion } from 'dsh-mnemon/client'
@@ -240,7 +240,7 @@ function ProviderPanel(props: {
     }
   }
 
-  const stateKey: SourceKey = enabled
+  const stateKey: SettingsSourceKey = enabled
     ? props.service.configured ? 'config.providerEnabled' : 'config.providerNeedsConfiguration'
     : props.service.configured ? 'config.providerDisabledConfigured' : 'config.providerDisabled'
   const providerScope = props.provider.workspaceBinding === 'provider-global' ? 'global' : props.activeScope

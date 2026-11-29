@@ -1,8 +1,10 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { MEMORY_SPACES_SETTINGS_LOCALE_KEYS } from '../plugins/dsh-mnemon-source-memory-spaces/src/client/settings-locale-keys.ts'
+import { mnemonLocales } from '../src/client/locales.ts'
 import { loadMemoryClientArtifact } from '../src/sdk/testing.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -22,6 +24,15 @@ const UNUSED_STARTER_GRAPH_MARKERS = [
   'getContext("2d")',
   "getContext('2d')",
   'memory-graph-3d',
+] as const
+
+const UNUSED_STARTER_PAGE_LOCALE_MARKERS = [
+  '"entities.title":',
+  '"remember.title":',
+  '"search.title":',
+  '"readSources.edges":',
+  '"card.confirmForget":',
+  '"strategy.title":',
 ] as const
 
 const HOST_LEAK_MARKERS = [
@@ -49,6 +60,68 @@ describe('built browser client bundles', () => {
     const spaces = readBuiltBundle(CLIENT_BUNDLES[1].path)
     expect(spaces).toContain('data-source-kind')
     expect(spaces).toContain('data-ds-dark-theme')
+  })
+
+  it('omits unused Memory Spaces workspace-page locale strings from the Starter client bundle while keeping settings and provider keys', () => {
+    const starter = readBuiltBundle(CLIENT_BUNDLES[0].path)
+    const spaces = readBuiltBundle(CLIENT_BUNDLES[1].path)
+    const spacesLocales = JSON.parse(readFileSync(join(root, 'plugins/dsh-mnemon-source-memory-spaces/presentation/locales.json'), 'utf8')) as Record<string, Record<string, string>>
+    const settingsKeySet = new Set<string>(MEMORY_SPACES_SETTINGS_LOCALE_KEYS)
+    const coreKeySet = new Set<string>(Object.keys(mnemonLocales.en))
+
+    for (const marker of UNUSED_STARTER_PAGE_LOCALE_MARKERS) {
+      expect(starter).not.toContain(marker)
+      expect(spaces).toContain(marker)
+    }
+
+    const leakedPageKeys = Object.keys(spacesLocales.en!)
+      .filter(key => !settingsKeySet.has(key) && !coreKeySet.has(key) && starter.includes(`${JSON.stringify(key)}:`))
+    expect(leakedPageKeys).toEqual([])
+
+    const missingSettingsKeys = MEMORY_SPACES_SETTINGS_LOCALE_KEYS.filter(key => !starter.includes(`${JSON.stringify(key)}:`))
+    expect(missingSettingsKeys).toEqual([])
+
+    const providerDirs = readdirSync(join(root, 'plugins')).filter(name => name.startsWith('dsh-mnemon-provider-')).sort()
+    const missingProviderKeys: string[] = []
+    for (const dir of providerDirs) {
+      const srcDir = join(root, 'plugins', dir, 'src')
+      for (const file of readdirSync(srcDir).filter(name => name.endsWith('.ts')).sort()) {
+        const source = readFileSync(join(srcDir, file), 'utf8')
+        for (const match of source.matchAll(/["']?(?:summaryI18nKey|i18nKey)["']?\s*:\s*["']([^"']+)["']/gu)) {
+          const key = match[1]!
+          if (!settingsKeySet.has(key)) missingProviderKeys.push(`${dir}/${file}:${key}`)
+        }
+      }
+    }
+    expect(missingProviderKeys).toEqual([])
+
+    const dynamicFamilies = [
+      'config.recallPolicy.',
+      'config.recallPolicyShort.',
+      'overview.workspaceBinding.',
+      'overview.capability.',
+    ] as const
+    const missingDynamicKeys = Object.keys(spacesLocales.en!)
+      .filter(key => dynamicFamilies.some(prefix => key.startsWith(prefix)) && !settingsKeySet.has(key))
+    expect(missingDynamicKeys).toEqual([])
+
+    const settingsFiles = [
+      'settings.tsx',
+      'provider-settings.tsx',
+      'provider-field.tsx',
+      'placement-policy.tsx',
+      'provider-widgets.tsx',
+    ]
+    const allSpacesKeys = new Set<string>(Object.keys(spacesLocales.en!))
+    const missingSettingsLiterals: string[] = []
+    for (const file of settingsFiles) {
+      const source = readFileSync(join(root, 'plugins/dsh-mnemon-source-memory-spaces/src/client', file), 'utf8')
+      for (const match of source.matchAll(/["']([a-zA-Z0-9_-]+\.[a-zA-Z0-9_.-]+)["']/gu)) {
+        const key = match[1]!
+        if (allSpacesKeys.has(key) && !settingsKeySet.has(key)) missingSettingsLiterals.push(`${file}:${key}`)
+      }
+    }
+    expect(missingSettingsLiterals).toEqual([])
   })
 
   it.each(CLIENT_BUNDLES)('minifies $id without region banners or host leaks', ({ path }) => {

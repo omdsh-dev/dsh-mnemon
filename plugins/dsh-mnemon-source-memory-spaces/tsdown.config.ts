@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { transform } from 'lightningcss'
 import { defineConfig } from 'tsdown'
 
@@ -18,10 +19,17 @@ export default defineConfig([
   plugins: [{
     name: 'source-presentation',
     resolveId(source: string, importer: string | undefined) {
+      if (importer !== undefined && source === './settings-locales.ts' && importer.replaceAll('\\', '/').endsWith('/src/client/settings-presentation.ts')) {
+        return '\0source-settings-locales.mjs'
+      }
       if (!source.endsWith('.module.css') || importer === undefined) return null
       return '\0source-css:' + resolve(dirname(importer), source) + '.mjs'
     },
     async load(id: string) {
+      if (id === '\0source-settings-locales.mjs') {
+        const localesPath = resolve(dirname(fileURLToPath(import.meta.url)), 'presentation/locales.json')
+        return `export { default as settingsLocales } from ${JSON.stringify(localesPath)} with { type: 'json' };`
+      }
       if (!id.startsWith('\0source-css:')) return null
       const path = id.slice('\0source-css:'.length, -'.mjs'.length)
       this.addWatchFile(path)

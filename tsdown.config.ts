@@ -14,6 +14,8 @@ const CLIENT_EXTERNALS = [
 ]
 const CSS_VIRTUAL_PREFIX = '\0dsh-mnemon-css:'
 const CSS_VIRTUAL_SUFFIX = '.mjs'
+const SETTINGS_LOCALES_VIRTUAL_PREFIX = '\0dsh-mnemon-memory-spaces-settings-locales:'
+const MEMORY_SPACES_SETTINGS_LOCALES_SUFFIX = '/plugins/dsh-mnemon-source-memory-spaces/src/client/settings-locales.ts'
 
 const host: UserConfig = {
   name: PLUGIN_ID,
@@ -57,7 +59,7 @@ const client: UserConfig = {
   define: {
     'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV ?? 'production'),
   },
-  plugins: [clientCssPlugin()],
+  plugins: [clientCssPlugin(), memorySpacesSettingsLocalesPlugin()],
   outputOptions: {
     banner: `window.__ModuleLoader__.load({ id: ${JSON.stringify(PLUGIN_ID)}, factory: (require) => {`,
     footer: 'return module.exports; } });',
@@ -101,6 +103,68 @@ export function clientCssPlugin(injectStyles = true): TsdownPlugin {
         '}',
         `export default ${JSON.stringify(classMap)};`,
       ].join('\n')
+    },
+  }
+}
+
+function readSettingsLocaleKeys(filePath: string, source: string): string[] {
+  const ast = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true)
+  const keys: string[] = []
+  function visit(node: ts.Node): void {
+    if (
+      ts.isVariableDeclaration(node)
+      && ts.isIdentifier(node.name)
+      && node.name.text === 'MEMORY_SPACES_SETTINGS_LOCALE_KEYS'
+      && node.initializer !== undefined
+    ) {
+      let expr: ts.Expression = node.initializer
+      while (ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr) || ts.isParenthesizedExpression(expr)) {
+        expr = expr.expression
+      }
+      if (!ts.isArrayLiteralExpression(expr)) throw new Error(`Expected array literal for MEMORY_SPACES_SETTINGS_LOCALE_KEYS in ${filePath}`)
+      for (const element of expr.elements) {
+        if (!ts.isStringLiteralLike(element)) throw new Error(`Expected string literal in MEMORY_SPACES_SETTINGS_LOCALE_KEYS in ${filePath}`)
+        keys.push(element.text)
+      }
+      return
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(ast)
+  if (keys.length === 0) throw new Error(`MEMORY_SPACES_SETTINGS_LOCALE_KEYS not found in ${filePath}`)
+  return keys
+}
+
+function memorySpacesSettingsLocalesPlugin(): TsdownPlugin {
+  return {
+    name: 'dsh-mnemon-memory-spaces-settings-locales',
+    resolveId(source: string, importer: string | undefined) {
+      if (importer === undefined || !source.endsWith('settings-locales.ts')) return null
+      const resolved = resolveAssetPath(source, importer)
+      if (!resolved.replaceAll('\\', '/').endsWith(MEMORY_SPACES_SETTINGS_LOCALES_SUFFIX)) return null
+      return SETTINGS_LOCALES_VIRTUAL_PREFIX + dirname(resolved) + CSS_VIRTUAL_SUFFIX
+    },
+    async load(virtualId: string) {
+      if (!virtualId.startsWith(SETTINGS_LOCALES_VIRTUAL_PREFIX)) return null
+      const settingsLocalesDir = virtualId.slice(SETTINGS_LOCALES_VIRTUAL_PREFIX.length, -CSS_VIRTUAL_SUFFIX.length)
+      const keysPath = resolvePath(settingsLocalesDir, 'settings-locale-keys.ts')
+      const localesPath = resolvePath(settingsLocalesDir, '../../presentation/locales.json')
+      this.addWatchFile(keysPath)
+      this.addWatchFile(localesPath)
+      const [keysSource, localesSource] = await Promise.all([readFile(keysPath, 'utf8'), readFile(localesPath, 'utf8')])
+      const keys = [...new Set(readSettingsLocaleKeys(keysPath, keysSource))].sort()
+      const allLocales = JSON.parse(localesSource) as Record<string, Record<string, string>>
+      const pruned = Object.fromEntries(
+        Object.keys(allLocales).sort().map(locale => [
+          locale,
+          Object.fromEntries(keys.map(key => {
+            const value = allLocales[locale]?.[key]
+            if (typeof value !== 'string') throw new Error(`Missing memory-spaces settings locale key: ${locale}.${key}`)
+            return [key, value]
+          })),
+        ]),
+      )
+      return `export const settingsLocales = ${JSON.stringify(pruned)};`
     },
   }
 }
