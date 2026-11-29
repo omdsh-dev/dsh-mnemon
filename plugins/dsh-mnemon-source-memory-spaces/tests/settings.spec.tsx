@@ -22,7 +22,7 @@ afterEach(cleanup)
 
 import { MemorySourcePageFrame, translateEn as coreEn, translateZh as coreZh } from 'dsh-mnemon/client'
 import copy from '../presentation/locales.json' with { type: 'json' }
-import type { DshLocale } from '../src/client/presentation.ts'
+import type { DshLocale } from '../src/client/settings-presentation.ts'
 
 function t(key: string, params: Record<string, unknown> = {}): string {
   const own = (copy.en as Record<string, string>)[key]
@@ -37,6 +37,8 @@ function translateZh(key: string, params: Record<string, unknown> = {}): string 
 }
 import { ProviderField } from '../src/client/provider-field.tsx'
 import { MemorySpacesSettings } from '../src/client/settings.tsx'
+import { MEMORY_SPACES_SETTINGS_LOCALE_KEYS } from '../src/client/settings-locale-keys.ts'
+import { settingsLocales } from '../src/client/settings-locales.ts'
 
 const field = (input: MemoryProviderConfigField['input'], values: Partial<MemoryProviderConfigField> = {}): MemoryProviderConfigField =>
   ({ key: 'apiKey', label: 'API key', scope: 'service', input, required: true, ...values })
@@ -527,5 +529,31 @@ describe('Space policy, Recall & timeouts, and locale parity', { timeout: 20_000
         expect(emojiPattern.test(value), `emoji in ${locale}.${key}`).toBe(false)
       }
     }
+  })
+
+  it('derives settingsLocales cleanly from presentation locales without workspace-page-only keys', async () => {
+    const keys = [...MEMORY_SPACES_SETTINGS_LOCALE_KEYS]
+    expect(keys).toEqual([...new Set(keys)].sort())
+    const dictionaries = copy as Record<string, Record<string, string>>
+    for (const locale of ['en', 'zh', 'ja', 'es', 'fr', 'de', 'ru', 'pt'] as const) {
+      const subset = settingsLocales[locale] as Record<string, string>
+      expect(Object.keys(subset).sort()).toEqual(keys)
+      for (const key of keys) expect(subset[key], `${locale}.${key}`).toBe(dictionaries[locale]![key])
+      for (const pageOnlyKey of ['entities.title', 'remember.title', 'search.title', 'readSources.edges', 'card.confirmForget', 'strategy.title']) {
+        expect(Object.hasOwn(subset, pageOnlyKey), `${locale}.${pageOnlyKey}`).toBe(false)
+      }
+    }
+
+    const read = vi.fn(async (operation: string) => operation === 'provider-services'
+      ? { providers: [openviking], items: [{ providerId: 'openviking', enabled: true, configured: true, settings: { endpoint: 'http://127.0.0.1:1933' }, configuredSecrets: ['apiKey'] }], generatedAt: '2026-10-17T00:00:00.000Z' }
+      : { commandFound: true })
+    const { lent } = host({ storageScope: 'global' }, { read })
+    render(<MemorySpacesSettings component={{ packageName: 'dsh-mnemon-source-memory-spaces', label: 'Memory Spaces', enabled: true }} writable language="zh" host={lent} />)
+    const card = await screen.findByRole('group', { name: `OpenViking ${translateZh('config.providerServiceTitle')}` })
+    expect(within(card).getByText(translateZh('overview.providerSummary.openviking'))).toBeTruthy()
+    await waitFor(() => expect((within(card).getAllByRole('button')[0] as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(within(card).getAllByRole('button')[0]!)
+    expect(within(card).getByLabelText(translateZh('overview.providerEndpoint'))).toBeTruthy()
+    expect(within(card).getByLabelText(translateZh('overview.providerApiKey'))).toBeTruthy()
   })
 })

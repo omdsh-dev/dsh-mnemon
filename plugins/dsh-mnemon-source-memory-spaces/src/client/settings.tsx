@@ -1,4 +1,4 @@
-import { css as pageCss, languageChain, MnemonTooltip, settingsTranslate, SourceTranslation, supportsSettingsSection, useT, type DshLocale } from './presentation.ts'
+import { css as pageCss, languageChain, MnemonTooltip, settingsTranslate, SourceTranslation, supportsSettingsSection, useT, type DshLocale } from './settings-presentation.ts'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
 import { Button, IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
@@ -22,7 +22,7 @@ import {
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { ProviderSettingsSection } from './provider-settings.tsx'
 import { memorySpacesSettingsClient } from './settings-client.ts'
-import { mergeProviderDefaults } from './widgets.tsx'
+import { mergeProviderDefaults } from './provider-widgets.tsx'
 
 const PACKAGE_NAME = 'dsh-mnemon-source-memory-spaces'
 

@@ -1,4 +1,4 @@
-import { css, MnemonTooltip, useT } from './presentation.ts'
+import { css, MnemonTooltip, useT } from './settings-presentation.ts'
 import { useState, type JSX } from 'react'
 import { memorySettingsStyles, SelectField } from 'dsh-mnemon/client'
 import type { MemoryProviderConfigField } from '../contracts.ts'

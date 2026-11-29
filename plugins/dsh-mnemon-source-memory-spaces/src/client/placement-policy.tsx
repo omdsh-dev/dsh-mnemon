@@ -1,4 +1,4 @@
-import { css, useT } from './presentation.ts'
+import { css, useT } from './settings-presentation.ts'
 import type { JSX } from 'react'
 import type { MemoryJsonValue } from 'dsh-mnemon/contracts'
 import { SelectField, TaskAgentTag } from 'dsh-mnemon/client'
@@ -20,7 +20,7 @@ import {
   readyFirst,
   readyProviderId,
   type ProviderDrafts,
-} from './widgets.tsx'
+} from './provider-widgets.tsx'
 
 export type MemoryPlacementMode = 'manual' | 'automatic'
 
