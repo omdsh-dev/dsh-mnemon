@@ -697,7 +697,7 @@ export class MnemonGitSync {
     return value === '' ? undefined : value
   }
 
-  private lastRun(): MnemonSyncLastRun | undefined {
+  lastRun(): MnemonSyncLastRun | undefined {
     try {
       const value = record(JSON.parse(readFileSync(this.lastRunPath(), 'utf8')) as unknown)
       if (value === undefined || typeof value.at !== 'string' || typeof value.commit !== 'string') return undefined

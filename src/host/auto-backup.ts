@@ -12,6 +12,7 @@ export class MnemonAutoBackupScheduler {
   private stopped = false
   private lastAt: string | undefined
   private lastAttemptAt: number | undefined
+  private nextRunAt: number | undefined
   private lastError: string | undefined
   private lastFailure: MnemonSyncFailureReason | undefined
   private lastCommit: string | undefined
@@ -32,17 +33,18 @@ export class MnemonAutoBackupScheduler {
 
   refresh(): void {
     if (this.stopped) return
+    this.lastAttemptAt = undefined
     this.cancel()
     this.schedule()
   }
 
   snapshot(): MnemonSyncAutoBackup {
-    const minutes = this.minutes()
+    const { minutes } = this.readSettings()
     const available = minutes > 0 && !this.stopped
     return {
       available,
       ...(this.lastAt === undefined ? {} : { lastAt: this.lastAt }),
-      ...(this.lastAttemptAt === undefined || !available ? {} : { nextAt: new Date(this.lastAttemptAt + minutes * MINUTE_MS).toISOString() }),
+      ...(this.nextRunAt === undefined || !available ? {} : { nextAt: new Date(this.nextRunAt).toISOString() }),
       ...(this.lastError === undefined ? {} : { lastError: this.lastError }),
       ...(this.lastError === undefined || this.lastFailure === undefined ? {} : { lastFailure: this.lastFailure }),
       ...(this.lastCommit === undefined ? {} : { lastCommit: this.lastCommit }),
@@ -50,24 +52,42 @@ export class MnemonAutoBackupScheduler {
     }
   }
 
-  private minutes(): number {
-    if (!this.runtime.config.syncEnabled) return 0
+  private readSettings(): { minutes: number; hasRepository: boolean } {
+    if (!this.runtime.config.syncEnabled) return { minutes: 0, hasRepository: false }
     try {
-      return this.runtime.sync.settings().read().autoBackupMinutes
+      const settings = this.runtime.sync.settings().read()
+      return { minutes: settings.autoBackupMinutes, hasRepository: settings.repoUrl !== undefined }
     } catch {
-      return 0
+      return { minutes: 0, hasRepository: false }
     }
   }
 
+  private persistedLastRunAt(nowMs: number): number | undefined {
+    const last = this.runtime.sync.lastRun()
+    if (last === undefined) return undefined
+    const at = Date.parse(last.at)
+    return Number.isFinite(at) && at <= nowMs ? at : undefined
+  }
+
   private schedule(): void {
-    if (this.stopped || this.timer !== undefined) return
-    const minutes = this.minutes()
-    if (minutes <= 0) return
-    this.lastAttemptAt = this.now().getTime()
+    if (this.stopped || this.running || this.timer !== undefined) return
+    const { minutes, hasRepository } = this.readSettings()
+    if (minutes <= 0) {
+      this.nextRunAt = undefined
+      return
+    }
+    const nowMs = this.now().getTime()
+    const intervalMs = minutes * MINUTE_MS
+    const persisted = hasRepository ? this.persistedLastRunAt(nowMs) : undefined
+    const baseline = this.lastAttemptAt !== undefined && this.lastAttemptAt <= nowMs
+      ? persisted === undefined ? this.lastAttemptAt : Math.max(persisted, this.lastAttemptAt)
+      : persisted ?? nowMs
+    const waitMs = Math.max(0, baseline + intervalMs - nowMs)
+    this.nextRunAt = nowMs + waitMs
     this.timer = setTimeout(() => {
       this.timer = undefined
       void this.run()
-    }, minutes * MINUTE_MS)
+    }, waitMs)
   }
 
   private cancel(): void {
@@ -75,12 +95,13 @@ export class MnemonAutoBackupScheduler {
       clearTimeout(this.timer)
       this.timer = undefined
     }
+    this.nextRunAt = undefined
     this.controller?.abort()
     this.controller = undefined
   }
 
   private async run(): Promise<void> {
-    if (this.stopped || this.running) return this.schedule()
+    if (this.stopped || this.running) return
     const sync = this.runtime.sync
     this.running = true
     const controller = new AbortController()
@@ -104,7 +125,7 @@ export class MnemonAutoBackupScheduler {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const reason = error instanceof Error ? (error as { reason?: unknown }).reason : undefined
-      if (!this.stopped && reason !== 'busy' && !message.includes(BUSY_MESSAGE)) {
+      if (!this.stopped && !controller.signal.aborted && reason !== 'busy' && !message.includes(BUSY_MESSAGE)) {
         this.lastError = message
         this.lastFailure = typeof reason === 'string' ? reason as MnemonSyncFailureReason : undefined
         console.warn('dsh-mnemon: automatic Git backup failed', error)
@@ -112,6 +133,7 @@ export class MnemonAutoBackupScheduler {
     } finally {
       this.running = false
       if (this.controller === controller) this.controller = undefined
+      if (!this.stopped && !controller.signal.aborted) this.lastAttemptAt = this.now().getTime()
       this.schedule()
     }
   }

@@ -10,7 +10,7 @@ import { gitEnvironment } from '../src/host/git-sync.ts'
 import { MNEMON_GITHUB_DEFAULT_CLIENT_ID, MnemonGitHubAuth, type MnemonGitHubCredentialPort, type MnemonGitHubGrant } from '../src/host/github-auth.ts'
 import { machineLabel } from '../src/host/machine-identity.ts'
 import { runProcess } from '../src/host/process.ts'
-import { MNEMON_MACHINE_LABEL_MAX, portableAbsolutePath, syncRepositoryProblem } from '../src/host/protocol.ts'
+import { MNEMON_MACHINE_LABEL_MAX, portableAbsolutePath, syncRepositoryProblem, type MnemonSyncLastRun } from '../src/host/protocol.ts'
 import { createSyncHandler } from '../src/host/rpc.ts'
 import type { LiveMnemonRuntime } from '../src/host/runtime.ts'
 import { createStorageRoot } from '../src/host/storage-root.ts'
@@ -332,9 +332,11 @@ describe('automatic Git backup', () => {
     failure?: Error
     pushed: boolean
     committed: boolean
+    lastRun?: MnemonSyncLastRun
+    onPush?: (input: { signal?: AbortSignal }) => Promise<{ commit: string; committed: boolean; pushed: boolean }>
   }
 
-  function runtimeFor(state: Harness): LiveMnemonRuntime {
+  function runtimeFor(state: Harness, now: () => Date = () => new Date('2026-08-14T12:00:00.000Z')): LiveMnemonRuntime {
     return {
       config: {
         get writeEnabled(): boolean { return state.writeEnabled },
@@ -342,10 +344,16 @@ describe('automatic Git backup', () => {
       },
       sync: {
         settings: () => ({ read: () => ({ ...(state.repoUrl === undefined ? {} : { repoUrl: state.repoUrl }), autoBackupMinutes: state.minutes }) }),
-        push: async () => {
+        lastRun: () => state.lastRun,
+        push: async (input: { signal?: AbortSignal } = {}) => {
           state.pushes += 1
+          if (state.onPush !== undefined) return state.onPush(input)
           if (state.failure !== undefined) throw state.failure
-          return { commit: 'abcdef1234567890', committed: state.committed, pushed: state.pushed }
+          const result = { commit: 'abcdef1234567890', committed: state.committed, pushed: state.pushed }
+          if (result.pushed || !result.committed) {
+            state.lastRun = { at: now().toISOString(), kind: 'sync', commit: result.commit, pushed: result.pushed }
+          }
+          return result
         },
       },
     } as unknown as LiveMnemonRuntime
@@ -506,6 +514,172 @@ describe('automatic Git backup', () => {
     scheduler.refresh()
     await vi.advanceTimersByTimeAsync(10 * 60 * MINUTE)
     expect(state.pushes).toBe(0)
+  })
+
+  it('catches up immediately on startup when persisted last-run is overdue', async () => {
+    const time = clock('2026-11-30T12:00:00.000Z')
+    const state: Harness = {
+      minutes: 4320, repoUrl: '/srv/memory.git', syncEnabled: true, writeEnabled: true,
+      pushes: 0, pushed: true, committed: true,
+      lastRun: { at: '2026-11-14T09:09:26.478Z', kind: 'sync', commit: 'f26527c0', pushed: true },
+    }
+    const scheduler = new MnemonAutoBackupScheduler(runtimeFor(state, time.now), time.now)
+    const stop = scheduler.start()
+
+    expect(scheduler.snapshot()).toEqual({ available: true, nextAt: '2026-11-30T12:00:00.000Z' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state.pushes).toBe(1)
+    expect(scheduler.snapshot()).toMatchObject({
+      available: true,
+      lastAt: '2026-11-30T12:00:00.000Z',
+      nextAt: '2026-12-03T12:00:00.000Z',
+      lastCommit: 'abcdef1234567890',
+      lastPushed: true,
+    })
+    stop()
+  })
+
+  it('waits only the remaining interval across restarts and settings refreshes', async () => {
+    const time = clock('2026-11-30T12:00:00.000Z')
+    const state: Harness = {
+      minutes: 4320, repoUrl: '/srv/memory.git', syncEnabled: true, writeEnabled: true,
+      pushes: 0, pushed: true, committed: true,
+      lastRun: { at: '2026-11-30T11:00:00.000Z', kind: 'sync', commit: 'f26527c0', pushed: true },
+    }
+    const first = new MnemonAutoBackupScheduler(runtimeFor(state, time.now), time.now)
+    const stopFirst = first.start()
+    expect(first.snapshot()).toEqual({ available: true, nextAt: '2026-12-03T11:00:00.000Z' })
+
+    time.set('2026-11-30T13:00:00.000Z')
+    first.refresh()
+    expect(first.snapshot()).toEqual({ available: true, nextAt: '2026-12-03T11:00:00.000Z' })
+    stopFirst()
+
+    time.set('2026-11-30T17:00:00.000Z')
+    const restarted = new MnemonAutoBackupScheduler(runtimeFor(state, time.now), time.now)
+    const stopRestarted = restarted.start()
+    expect(restarted.snapshot()).toEqual({ available: true, nextAt: '2026-12-03T11:00:00.000Z' })
+
+    await vi.advanceTimersByTimeAsync(65 * 60 * MINUTE)
+    expect(state.pushes).toBe(0)
+    time.set('2026-12-03T11:00:00.000Z')
+    await vi.advanceTimersByTimeAsync(60 * MINUTE)
+    expect(state.pushes).toBe(1)
+    expect(restarted.snapshot().nextAt).toBe('2026-12-06T11:00:00.000Z')
+    stopRestarted()
+  })
+
+  it('triggers catch-up when shortening the interval makes persisted last-run overdue', async () => {
+    const time = clock('2026-11-30T14:00:00.000Z')
+    const state: Harness = {
+      minutes: 4320, repoUrl: '/srv/memory.git', syncEnabled: true, writeEnabled: true,
+      pushes: 0, pushed: true, committed: true,
+      lastRun: { at: '2026-11-30T11:00:00.000Z', kind: 'sync', commit: 'f26527c0', pushed: true },
+    }
+    const scheduler = new MnemonAutoBackupScheduler(runtimeFor(state, time.now), time.now)
+    const stop = scheduler.start()
+    expect(scheduler.snapshot().nextAt).toBe('2026-12-03T11:00:00.000Z')
+
+    state.minutes = 60
+    scheduler.refresh()
+    expect(scheduler.snapshot().nextAt).toBe('2026-11-30T14:00:00.000Z')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state.pushes).toBe(1)
+    expect(scheduler.snapshot().nextAt).toBe('2026-11-30T15:00:00.000Z')
+    stop()
+  })
+
+  it('avoids a tight retry loop after a failed overdue catch-up and retries on refresh', async () => {
+    const time = clock('2026-11-30T12:00:00.000Z')
+    const state: Harness = {
+      minutes: 60, repoUrl: '/srv/memory.git', syncEnabled: true, writeEnabled: true,
+      pushes: 0, pushed: true, committed: true,
+      failure: new Error('network unreachable'),
+      lastRun: { at: '2026-11-14T09:09:26.478Z', kind: 'sync', commit: 'f26527c0', pushed: true },
+    }
+    const scheduler = new MnemonAutoBackupScheduler(runtimeFor(state, time.now), time.now)
+    const stop = scheduler.start()
+
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state.pushes).toBe(1)
+    expect(scheduler.snapshot()).toMatchObject({
+      available: true,
+      lastError: 'network unreachable',
+      nextAt: '2026-11-30T13:00:00.000Z',
+    })
+
+    await vi.advanceTimersByTimeAsync(59 * MINUTE)
+    expect(state.pushes).toBe(1)
+
+    delete state.failure
+    time.set('2026-11-30T12:59:00.000Z')
+    scheduler.refresh()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state.pushes).toBe(2)
+    expect(scheduler.snapshot().lastError).toBeUndefined()
+    expect(scheduler.snapshot().nextAt).toBe('2026-11-30T13:59:00.000Z')
+    stop()
+  })
+
+  it('falls back to a full interval when persisted last-run is in the future or invalid', async () => {
+    const time = clock('2026-11-30T12:00:00.000Z')
+    const futureState: Harness = {
+      minutes: 4320, repoUrl: '/srv/memory.git', syncEnabled: true, writeEnabled: true,
+      pushes: 0, pushed: true, committed: true,
+      lastRun: { at: '2026-12-05T12:00:00.000Z', kind: 'sync', commit: 'f26527c0', pushed: true },
+    }
+    const futureScheduler = new MnemonAutoBackupScheduler(runtimeFor(futureState, time.now), time.now)
+    const stopFuture = futureScheduler.start()
+    expect(futureScheduler.snapshot()).toEqual({ available: true, nextAt: '2026-12-03T12:00:00.000Z' })
+    await vi.advanceTimersByTimeAsync(71 * 60 * MINUTE)
+    expect(futureState.pushes).toBe(0)
+    stopFuture()
+
+    const malformedState: Harness = {
+      minutes: 60, repoUrl: '/srv/memory.git', syncEnabled: true, writeEnabled: true,
+      pushes: 0, pushed: true, committed: true,
+      lastRun: { at: 'not-a-date', kind: 'sync', commit: 'f26527c0', pushed: true },
+    }
+    const malformedScheduler = new MnemonAutoBackupScheduler(runtimeFor(malformedState, time.now), time.now)
+    const stopMalformed = malformedScheduler.start()
+    expect(malformedScheduler.snapshot()).toEqual({ available: true, nextAt: '2026-11-30T13:00:00.000Z' })
+    stopMalformed()
+  })
+
+  it('does not spin while an overdue in-flight push aborts during refresh', async () => {
+    const time = clock('2026-11-30T12:00:00.000Z')
+    let releaseFirst: (() => void) | undefined
+    const state: Harness = {
+      minutes: 60, repoUrl: '/srv/memory.git', syncEnabled: true, writeEnabled: true,
+      pushes: 0, pushed: true, committed: true,
+      lastRun: { at: '2026-11-14T09:09:26.478Z', kind: 'sync', commit: 'f26527c0', pushed: true },
+      onPush: async ({ signal }) => {
+        if (state.pushes === 1) {
+          await new Promise<void>(resolve => {
+            releaseFirst = resolve
+          })
+          if (signal?.aborted) throw new Error('aborted')
+        }
+        state.lastRun = { at: time.now().toISOString(), kind: 'sync', commit: 'abcdef1234567890', pushed: true }
+        return { commit: 'abcdef1234567890', committed: true, pushed: true }
+      },
+    }
+    const scheduler = new MnemonAutoBackupScheduler(runtimeFor(state, time.now), time.now)
+    const stop = scheduler.start()
+
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state.pushes).toBe(1)
+
+    scheduler.refresh()
+    await vi.advanceTimersByTimeAsync(50)
+    expect(state.pushes).toBe(1)
+
+    releaseFirst?.()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state.pushes).toBe(2)
+    expect(scheduler.snapshot().lastError).toBeUndefined()
+    expect(scheduler.snapshot().nextAt).toBe('2026-11-30T13:00:00.000Z')
+    stop()
   })
 })
 
@@ -732,5 +906,60 @@ describe.skipIf(!gitAvailable)('Mnemon Git sync over RPC', { timeout: 90_000 }, 
     expect(await sync('github-start', {})).toMatchObject({ ok: false, error: { message: expect.stringContaining('no credentials store') } })
     expect(await sync('github-poll', {})).toMatchObject({ ok: false, error: { message: expect.stringContaining('no credentials store') } })
     expect(await sync('github-repositories', {})).toMatchObject({ ok: false, error: { message: 'sign in to GitHub before choosing a repository' } })
+  })
+
+  it('refreshes the automatic backup timer only for its own sync directory', async () => {
+    const other = { id: 'other', title: 'Other', path: temporary('sync-other-workspace') }
+    const fixture = await compositionFixture({ syncEnabled: true, storageScope: 'workspaces' }, {
+      workspaceRegistry: { list: () => [other], get: id => id === other.id ? other : undefined },
+    })
+    releases.push(fixture.dispose)
+    const refresh = vi.fn()
+    const sync = createSyncHandler(fixture.live, refresh)
+
+    expect(await sync('configure', { workspaceId: other.id, autoBackupMinutes: 60 })).toMatchObject({ ok: true })
+    expect(refresh).not.toHaveBeenCalled()
+    expect(await sync('configure', { autoBackupMinutes: 60 })).toMatchObject({ ok: true })
+    expect(refresh).toHaveBeenCalledOnce()
+  })
+
+  it('reschedules automatic backup from persisted last-run.json across restarts and manual syncs', async () => {
+    const remote = await origin('sync-rpc-auto-backup-restart')
+    const fixture = await compositionFixture({ syncEnabled: true })
+    releases.push(fixture.dispose)
+    let refreshes = 0
+    const sync = createSyncHandler(fixture.live, () => { refreshes += 1 })
+
+    expect(await sync('configure', { repoUrl: remote, autoBackupMinutes: 60 })).toMatchObject({ ok: true })
+    expect(refreshes).toBe(1)
+
+    await fixture.graph.source('runtime').mutate('mutate', { action: 'add', target: 'memory', content: 'Persisted baseline seed' })
+    expect(await sync('push', { message: 'Initial sync', confirmed: true })).toMatchObject({ ok: true, value: { committed: true, pushed: true } })
+    expect(refreshes).toBe(2)
+
+    const persisted = fixture.live.sync.lastRun()
+    expect(persisted).toBeDefined()
+    const lastRunMs = Date.parse(persisted!.at)
+    expect(Number.isFinite(lastRunMs)).toBe(true)
+
+    const thirtyMinutesLater = new Date(lastRunMs + 30 * 60_000)
+    const waiting = new MnemonAutoBackupScheduler(fixture.live, () => thirtyMinutesLater)
+    const stopWaiting = waiting.start()
+    expect(waiting.snapshot()).toEqual({ available: true, nextAt: new Date(lastRunMs + 60 * 60_000).toISOString() })
+    stopWaiting()
+
+    await fixture.graph.source('runtime').mutate('mutate', { action: 'add', target: 'memory', content: 'Overdue catch-up payload' })
+    const twoHoursLater = new Date(lastRunMs + 2 * 60 * 60_000)
+    const restarted = new MnemonAutoBackupScheduler(fixture.live, () => twoHoursLater)
+    const stopRestarted = restarted.start()
+    try {
+      expect(restarted.snapshot()).toEqual({ available: true, nextAt: twoHoursLater.toISOString() })
+      await vi.waitFor(() => {
+        expect(restarted.snapshot().lastPushed).toBe(true)
+      }, { timeout: 30_000 })
+      expect(await git(['show', 'mnemon-sync:mnemon/payload/runtime/MEMORY.md'], remote)).toContain('Overdue catch-up payload')
+    } finally {
+      stopRestarted()
+    }
   })
 })
