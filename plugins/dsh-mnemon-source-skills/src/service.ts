@@ -119,7 +119,8 @@ export class SkillsService {
     const options = this.options(workspace)
     const cache = this.scopedCatalogCache
     if (cache === undefined) return readCatalog(options)
-    const key = `${workspace?.trim() ?? ''}\0${options.dshHome ?? process.env.DSH_HOME ?? ''}\0${options.agentsHome ?? process.env.DSH_AGENTS_HOME ?? ''}\0${options.allowLinkedUpdates === true}`
+    const normalizedWorkspace = workspace === undefined || workspace.trim() === '' ? '' : workspace
+    const key = `${normalizedWorkspace}\0${options.dshHome ?? process.env.DSH_HOME ?? ''}\0${options.agentsHome ?? process.env.DSH_AGENTS_HOME ?? ''}\0${options.allowLinkedUpdates === true}`
     const cached = cache.get(key)
     if (cached !== undefined) return cached
     const loaded = readCatalog(options)

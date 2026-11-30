@@ -89,6 +89,42 @@ describe('standalone documents Source', () => {
       expect(runner.inspect().evaluation.sourceInstanceKeys).toHaveLength(0)
     } finally { await runner.dispose() }
   })
+
+  it.skipIf(process.platform === 'win32')('serves facts, routes, search, and management when the workspace path ends with whitespace', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'mnemon-documents-trailing-space-'))
+    const workspace = join(directory, 'ws-trailing ')
+    mkdirSync(workspace)
+    const runner = new MemoryCompositionRunner()
+    try {
+      await runner.mount(strategy, { instanceId: 'strategy' })
+      await runner.mount(plugin, { instanceId: 'work', config: { dataDir: join(directory, 'data') } })
+      const scope = { storage: 'custom' as const, workspaceId: workspace }
+      const first = await runner.beginTurn({ scope })
+      try {
+        expect(first.view.diagnostics ?? []).toEqual([])
+        expect(first.view.routes.map(route => route.sourceRouteId)).toEqual(['search'])
+        const offer = first.view.actionOffers.find(value => value.sourceActionId === 'create')!
+        const receipt = await first.executeAction(offer.id, { title: 'Trailing space doc', content: 'trailing-space sentinel' }, () => true)
+        expect(receipt.status).toBe('succeeded')
+      } finally { first.release() }
+      const next = await runner.beginTurn({ scope })
+      try {
+        const route = next.view.routes.find(value => value.sourceRouteId === 'search')!
+        const evidence = await next.executeRoute(route.id, { query: 'trailing-space' })
+        expect(evidence.items).toHaveLength(1)
+      } finally { next.release() }
+      const managed = await runner.executeManagement({
+        sourceInstanceKey: 'source:work', scope, mode: 'read', operation: 'snapshot', input: null, confirmed: false,
+      })
+      expect(managed.value).toMatchObject({ workspaceRoot: workspace, activeCount: 1 })
+      await expect(runner.executeManagement({
+        sourceInstanceKey: 'source:work', scope: { storage: 'custom', workspaceId: '   ' }, mode: 'read', operation: 'snapshot', input: null, confirmed: false,
+      })).rejects.toThrow('unavailable')
+    } finally {
+      await runner.dispose()
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('create-only Documents Action', () => {

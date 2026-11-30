@@ -6,7 +6,7 @@ import { MnemonReviewLedger } from './review-ledger.ts'
 import { MnemonGitSync } from './git-sync.ts'
 import type { MnemonGitHubAuth } from './github-auth.ts'
 import { StorageScopeInspector } from './storage-scope.ts'
-import { createStorageRoot, mainStrategyTypeId, WorkspaceMemoryPolicy, type ResolvedConfig } from './config/index.ts'
+import { createStorageRoot, mainStrategyTypeId, nonBlankPath, WorkspaceMemoryPolicy, type ResolvedConfig } from './config/index.ts'
 import { canonicalWorkspacePath } from '../sdk/workspace-storage.ts'
 import { SourceSession } from './source-session.ts'
 import { MemoryRuntime } from '../core/runtime.ts'
@@ -44,8 +44,8 @@ export interface MnemonAgentRuntimeSource {
 }
 
 export function agentScope(agent: HostAgent, config: ResolvedConfig): MemoryOperationScope {
-  const workspaceId = agent.session.header?.cwd?.trim()
-  return { storage: config.storageScope, ...(workspaceId ? { workspaceId: resolve(workspaceId) } : {}), sessionId: agent.id, agentId: agent.id }
+  const workspaceId = nonBlankPath(agent.session.header?.cwd)
+  return { storage: config.storageScope, ...(workspaceId === undefined ? {} : { workspaceId: resolve(workspaceId) }), sessionId: agent.id, agentId: agent.id }
 }
 
 export function memoryGenerationOptions(
@@ -287,8 +287,8 @@ export class LiveMnemonRuntime implements MnemonAgentRuntimeSource {
       if (inherited !== undefined) return inherited.graph
     }
     if (!isWorkspaceStorageScope(this.current.config.storageScope)) return this.current
-    const cwd = agent.session.header?.cwd?.trim()
-    if (cwd === undefined || cwd === '') throw new Error('the current DSH session has no workspace for Mnemon')
+    const cwd = nonBlankPath(agent.session.header?.cwd)
+    if (cwd === undefined) throw new Error('the current DSH session has no workspace for Mnemon')
     return this.forWorkspacePath(cwd)
   }
 
@@ -431,8 +431,8 @@ export class LiveMnemonRuntime implements MnemonAgentRuntimeSource {
   }
 
   private workspaceForPath(path?: string): HostWorkspace | undefined {
-    const normalized = path?.trim()
-    if (normalized === undefined || normalized === '') return undefined
+    const normalized = nonBlankPath(path)
+    if (normalized === undefined) return undefined
     const canonical = resolve(normalized)
     return this.workspaceRegistry?.list().find(workspace => resolve(workspace.path) === canonical)
   }

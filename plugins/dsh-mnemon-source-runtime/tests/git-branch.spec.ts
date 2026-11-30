@@ -75,6 +75,20 @@ describe('resolveGitBranch', () => {
       execFileSync('git', ['-C', repository, 'worktree', 'add', '-q', '-b', 'worktree-branch', worktree], { stdio: 'ignore', env: gitEnvironment() })
       expect(resolveGitBranch(worktree)).toBe('worktree-branch')
     })
+
+    it.skipIf(process.platform === 'win32')('resolves the branch when the working directory ends with whitespace', () => {
+      const parent = mkdtempSync(join(tmpdir(), 'dsh-mnemon-git-trailing-'))
+      directories.push(parent)
+      const repository = join(parent, 'repo-trailing ')
+      mkdirSync(repository)
+      execFileSync('git', ['-c', 'init.defaultBranch=main', 'init', '-q', repository], { stdio: 'ignore', env: gitEnvironment() })
+      execFileSync('git', ['-C', repository, 'config', 'user.name', 'Test'], { stdio: 'ignore', env: gitEnvironment() })
+      execFileSync('git', ['-C', repository, 'config', 'user.email', 'test@example.invalid'], { stdio: 'ignore', env: gitEnvironment() })
+      writeFileSync(join(repository, 'file.txt'), 'seed\n')
+      execFileSync('git', ['-C', repository, 'add', 'file.txt'], { stdio: 'ignore', env: gitEnvironment() })
+      execFileSync('git', ['-C', repository, 'commit', '-q', '-m', 'seed'], { stdio: 'ignore', env: gitEnvironment() })
+      expect(resolveGitBranch(repository)).toBe('main')
+    })
   } else {
     it('skips git-backed assertions when git is unavailable', () => {
       expect(true).toBe(true)

@@ -8,8 +8,8 @@ import { documentsSourceConfig, type Config } from './config.ts'
 import { documentEvidence } from './evidence.ts'
 
 function workspace(scope: { workspaceId?: string }): string | undefined {
-  const value = scope.workspaceId?.trim()
-  return value === undefined || value === '' ? undefined : value
+  const value = scope.workspaceId
+  return value === undefined || value.trim() === '' ? undefined : value
 }
 
 function grantIds(grant: MemoryReadGrant, includeArchived = false): string[] {

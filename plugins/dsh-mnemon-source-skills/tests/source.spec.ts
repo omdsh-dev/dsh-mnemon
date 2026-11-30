@@ -151,4 +151,31 @@ describe('Skills Source', () => {
       } finally { turn.release() }
     } finally { await runner.dispose(); rmSync(directory, { recursive: true, force: true }) }
   })
+
+  it.skipIf(process.platform === 'win32')('discovers project skills and separates cache entries when a workspace path ends with whitespace', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'mnemon-skills-trailing-space-'))
+    const trailingWorkspace = join(directory, 'ws-trailing ')
+    const plainWorkspace = join(directory, 'ws-trailing')
+    mkdirSync(join(trailingWorkspace, '.dsh', 'skills', 'trailing-skill'), { recursive: true })
+    mkdirSync(plainWorkspace, { recursive: true })
+    writeFileSync(join(trailingWorkspace, '.dsh', 'skills', 'trailing-skill', 'SKILL.md'), '---\nname: trailing-skill\ndescription: Trailing space skill.\n---\n\nSteps.\n')
+    const runner = new MemoryCompositionRunner()
+    try {
+      await runner.mount(strategy, { instanceId: 'strategy' })
+      await runner.mount(plugin, { instanceId: 'skills', config: { dataDir: join(directory, 'data'), dshHome: join(directory, 'dsh'), agentsHome: join(directory, 'agents') } })
+      const trailingCatalog = await runner.executeManagement({
+        sourceInstanceKey: 'source:skills', scope: { storage: 'custom', workspaceId: trailingWorkspace },
+        mode: 'read', operation: 'catalog', input: null, confirmed: false,
+      })
+      expect(trailingCatalog.value).toMatchObject({
+        projectRoot: trailingWorkspace,
+        skills: [{ key: 'project-dsh:trailing-skill', path: join(trailingWorkspace, '.dsh', 'skills', 'trailing-skill', 'SKILL.md') }],
+      })
+      const plainCatalog = await runner.executeManagement({
+        sourceInstanceKey: 'source:skills', scope: { storage: 'custom', workspaceId: plainWorkspace },
+        mode: 'read', operation: 'catalog', input: null, confirmed: false,
+      })
+      expect(plainCatalog.value).toMatchObject({ projectRoot: plainWorkspace, skills: [] })
+    } finally { await runner.dispose(); rmSync(directory, { recursive: true, force: true }) }
+  })
 })

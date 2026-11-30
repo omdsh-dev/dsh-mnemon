@@ -19,8 +19,8 @@ export interface Config {
 }
 
 function workspace(scope: { workspaceId?: string }): string | undefined {
-  const value = scope.workspaceId?.trim()
-  return value === undefined || value === '' ? undefined : value
+  const value = scope.workspaceId
+  return value === undefined || value.trim() === '' ? undefined : value
 }
 
 function optionalText(value: MemoryJsonValue | undefined, label: string, maximum: number): string | undefined {

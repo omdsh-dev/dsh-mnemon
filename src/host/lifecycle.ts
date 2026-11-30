@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import type { ResolvedConfig } from './config.ts'
+import { nonBlankPath } from './config/paths.ts'
 import type {
   CreateHostAgentOptions,
   HostAgent,
@@ -1075,19 +1076,19 @@ export class MnemonLifecycle {
 
   private availableAgent(workspaceRoot?: string): HostAgent | undefined {
     const agents = [...this.owners.keys()]
-    const normalizedRoot = workspaceRoot?.trim()
-    if (normalizedRoot === undefined || normalizedRoot === '') return agents.find(agent => agent.status === 'idle') ?? agents[0]
+    const normalizedRoot = nonBlankPath(workspaceRoot)
+    if (normalizedRoot === undefined) return agents.find(agent => agent.status === 'idle') ?? agents[0]
     const expected = resolve(normalizedRoot)
     const matching = agents.filter(agent => {
-      const cwd = agent.session.header?.cwd?.trim()
-      return cwd !== undefined && cwd !== '' && resolve(cwd) === expected
+      const cwd = nonBlankPath(agent.session.header?.cwd)
+      return cwd !== undefined && resolve(cwd) === expected
     })
     return matching.find(agent => agent.status === 'idle') ?? matching[0]
   }
 
   workspaceRoot(sessionId?: string): string | undefined {
     if (sessionId === undefined || sessionId.trim() === '') return undefined
-    return this.ctx.agents.get(sessionId.trim())?.session.header?.cwd
+    return nonBlankPath(this.ctx.agents.get(sessionId.trim())?.session.header?.cwd)
   }
 
   memoryView(sessionId: string, workspaceRoot?: string): import('./view-protocol.ts').MemoryViewInspection | undefined {
@@ -1120,7 +1121,7 @@ export class MnemonLifecycle {
   }
 
   answerTask(sessionId: string, query: string, evidence: Insight[], workspaceRoot?: string, signal = new AbortController().signal) {
-    const root = workspaceRoot?.trim() || this.workspaceRoot(sessionId)
+    const root = nonBlankPath(workspaceRoot) ?? this.workspaceRoot(sessionId)
     return this.runTaskAgent(sessionId, root, signal, agent => this.coordinator.answer(agent, query, evidence, signal), undefined, 'Mnemon · Ask Agent', { readOnly: true })
   }
 
@@ -1161,14 +1162,14 @@ export class MnemonLifecycle {
   }
 
   mutateDocumentTask(sessionId: string, request: DocumentMutation, workspaceRoot?: string, signal = new AbortController().signal) {
-    const root = workspaceRoot?.trim() || this.workspaceRoot(sessionId)
-    if (root === undefined || root.trim() === '') throw new Error('a selected DSH workspace is required to write a Mnemon Document')
+    const root = nonBlankPath(workspaceRoot) ?? this.workspaceRoot(sessionId)
+    if (root === undefined) throw new Error('a selected DSH workspace is required to write a Mnemon Document')
     return this.runTaskAgent(sessionId, root, signal, agent => this.coordinator.document(agent, request, signal), undefined, 'Mnemon · Document')
   }
 
   archiveDocument(sessionId: string, id: string, workspaceRoot?: string, signal = new AbortController().signal) {
-    const root = workspaceRoot?.trim() || this.workspaceRoot(sessionId)
-    if (root === undefined || root.trim() === '') throw new Error('a selected DSH workspace is required to archive a Mnemon Document')
+    const root = nonBlankPath(workspaceRoot) ?? this.workspaceRoot(sessionId)
+    if (root === undefined) throw new Error('a selected DSH workspace is required to archive a Mnemon Document')
     return this.runTaskAgent(sessionId, root, signal, agent => this.coordinator.archiveDocument(agent, id, signal), undefined, 'Mnemon · Archive Document')
   }
 
@@ -1181,12 +1182,12 @@ export class MnemonLifecycle {
   }
 
   placeProviderTask(sessionId: string, body: { name: string; description: string }, prepared: PreparedMemoryPlacement, workspaceRoot?: string, signal = new AbortController().signal) {
-    const root = workspaceRoot?.trim() || this.workspaceRoot(sessionId)
+    const root = nonBlankPath(workspaceRoot) ?? this.workspaceRoot(sessionId)
     return this.runTaskAgent(sessionId, root, signal, agent => this.coordinator.placeProvider(agent, body, prepared, signal), undefined, 'Mnemon · Choose memory provider', { readOnly: true })
   }
 
   maintainMetadata(sessionId: string, memoryBodyIds: readonly string[], workspaceRoot?: string, signal = new AbortController().signal) {
-    const root = workspaceRoot?.trim() || this.workspaceRoot(sessionId)
+    const root = nonBlankPath(workspaceRoot) ?? this.workspaceRoot(sessionId)
     return this.runTaskAgent(sessionId, root, signal, agent => this.coordinator.maintainMetadata(agent, memoryBodyIds, signal), undefined, 'Mnemon · Memory metadata', { readOnly: true })
   }
 
@@ -1205,7 +1206,7 @@ export class MnemonLifecycle {
 
   async superviseTask(sessionId: string, content: string, idempotencyKey?: string, workspaceRoot?: string, signal = new AbortController().signal): Promise<SupervisedWritebackResult> {
     const normalizedSessionId = sessionId.trim()
-    const root = workspaceRoot?.trim() || this.workspaceRoot(normalizedSessionId)
+    const root = nonBlankPath(workspaceRoot) ?? this.workspaceRoot(normalizedSessionId)
     const scopeKey = root === undefined ? `task:${normalizedSessionId || 'global'}` : `task:${resolve(root)}`
     return this.superviseResolved(
       scopeKey,
@@ -1346,8 +1347,8 @@ export class MnemonLifecycle {
   }
 
   private async taskAgentDirectories(workspaceRoot: string | undefined): Promise<{ cwd: string; workFrom?: string }> {
-    const requested = workspaceRoot?.trim()
-    const cwd = requested !== undefined && requested !== '' ? resolve(requested) : this.registeredWorkspaces()[0] ?? process.cwd()
+    const requested = nonBlankPath(workspaceRoot)
+    const cwd = requested !== undefined ? resolve(requested) : this.registeredWorkspaces()[0] ?? process.cwd()
     return await isDirectory(cwd) ? { cwd } : { cwd, workFrom: await this.existingWorkspace() }
   }
 
@@ -1589,8 +1590,7 @@ export class MnemonLifecycle {
     const baseRoute = fixed ?? this.conversationRoute(parent.id) ?? fallbackRoute
     if (baseRoute === undefined) throw new Error('no default provider/model is available for an isolated idle review Agent')
     const agentOptions = { ...baseRoute, maxTokens: request.maxTokens }
-    const requestedDir = parent.session.header?.cwd?.trim()
-    const dir = await this.taskAgentDirectories(requestedDir === '' ? undefined : requestedDir)
+    const dir = await this.taskAgentDirectories(nonBlankPath(parent.session.header?.cwd))
     const presetsRaw = this.ctx.get('agentPresets') as (HostAgentPresetService & { composeFrom?(childCtx: unknown, parentCtx: unknown): void }) | undefined
     const presets = presetService(presetsRaw)
     const parentPreset = parent.session.header?.agentPreset

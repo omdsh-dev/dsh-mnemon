@@ -238,7 +238,7 @@ export function resolveConfig(config: SharedConfig = {}): SharedResolvedConfig {
     runtimeUserScope,
     documentsScope,
     memorySpacesScope,
-    excludedWorkspaces: [...new Set((config.excludedWorkspaces ?? []).map(path => path.trim()).filter(Boolean))],
+    excludedWorkspaces: [...new Set((config.excludedWorkspaces ?? []).filter(path => path.trim() !== ''))],
     ...(cliPath === undefined ? {} : { cliPath }),
     ...(dataDir === undefined ? {} : { dataDir }),
     ...(store === undefined ? {} : { store }),

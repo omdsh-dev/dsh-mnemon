@@ -38,8 +38,8 @@ export function projectRoot(workspace: string): string {
 export function skillRoots(options: SkillRootOptions): { projectRoot?: string; roots: Array<{ kind: SkillRootKind; path: string }> } {
   const dshHome = configuredHome(options.dshHome, 'DSH_HOME', join(homedir(), '.dsh'))
   const agentsHome = configuredHome(options.agentsHome, 'DSH_AGENTS_HOME', join(homedir(), '.agents'))
-  const workspace = options.workspace?.trim()
-  const project = workspace === undefined || workspace === '' ? undefined : projectRoot(workspace)
+  const workspace = options.workspace === undefined || options.workspace.trim() === '' ? undefined : options.workspace
+  const project = workspace === undefined ? undefined : projectRoot(workspace)
   const roots: Array<{ kind: SkillRootKind; path: string }> = [
     ...(project === undefined ? [] : [
       { kind: 'project-dsh' as const, path: join(project, '.dsh', 'skills') },

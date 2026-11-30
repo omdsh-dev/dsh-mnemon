@@ -110,6 +110,55 @@ describe('live runtime routing and workspace persistence', () => {
       expect(value.live.route({ sessionId: 'session-elsewhere' })).not.toHaveProperty('selectedWorkspace')
     })
 
+    it.skipIf(process.platform === 'win32')('preserves trailing whitespace in workspace paths across agentScope, routing, Documents search, and storage', async () => {
+      const globalRoot = directory()
+      const parent = directory()
+      const trailingWorkspace = join(parent, 'ws-trailing ')
+      mkdirSync(trailingWorkspace)
+      vi.stubEnv('MNEMON_DATA_DIR', globalRoot)
+      const session = agent('session-trailing', trailingWorkspace)
+      const workspaces = [{ id: 'workspace-trailing', title: 'Trailing', path: trailingWorkspace }]
+      const agents = { get: (id: string) => id === session.id ? session : undefined, roots: () => [session] }
+      const config = resolveConfig({ displayMode: 'builtin', cliPath: '/fake/mnemon', storageScope: 'workspace' })
+      expect(agentScope(session, config)).toMatchObject({ workspaceId: trailingWorkspace })
+      const value = await compositionFixture(config, {
+        agents, workspaceRegistry: { get: id => workspaces.find(workspace => workspace.id === id), list: () => workspaces },
+      })
+      fixtures.push(value)
+      const coordinator = new MnemonSubagentCoordinator({ run: vi.fn(), start: vi.fn() } as unknown as HostSubagentsService, value.live)
+      const lifecycle = new MnemonLifecycle({ agents } as HostContextShape, coordinator, value.live.config, value.live)
+      const registered: ToolDefinition[] = []
+      registerTools({
+        tools: { register: (definition: ToolDefinition) => { registered.push(definition); return () => {} } },
+      } as unknown as HostContextShape, value.live, coordinator, value.extensions)
+      const expected = createStorageRoot(value.config, trailingWorkspace).effectiveDataDir()
+      expect(value.live.forAgent(session).directory).toBe(expected)
+      expect(value.live.route({ sessionId: session.id })).toMatchObject({
+        selectedWorkspace: { id: 'workspace-trailing', path: trailingWorkspace },
+        effectiveWorkspace: { id: 'workspace-trailing', path: trailingWorkspace },
+        selectedRoot: expected,
+        effectiveRoot: expected,
+        aligned: true,
+      })
+      const write = createWriteHandler(value.live, lifecycle)
+      const read = createReadHandler(value.live, lifecycle)
+      await expect(write('document', { sessionId: session.id, action: 'create', title: 'Trailing Space Doc', content: 'trailing-space-sentinel' })).resolves.toMatchObject({ ok: true })
+      await expect(read('documents', { sessionId: session.id })).resolves.toMatchObject({ ok: true, value: { workspaceRoot: trailingWorkspace, activeCount: 1 } })
+      const graph = value.live.forAgent(session)
+      const turn = await graph.composableTurns.beginTurn('session-trailing:1', agentScope(session, graph.config))
+      try {
+        expect(turn.view.diagnostics ?? []).toEqual([])
+        expect(turn.view.routes.some(route => route.sourceRouteId === 'search')).toBe(true)
+        const searchTool = registered.find(tool => tool.name === 'mnemon_document_search')!
+        const result = await searchTool.execute({ query: 'trailing-space-sentinel' } as never, { agent: session, signal: new AbortController().signal })
+        expect(result).toMatchObject({ total: 1 })
+      } finally {
+        graph.composableTurns.endTurn(turn.turnId)
+      }
+      expect(lifecycle.workspaceRoot(session.id)).toBe(trailingWorkspace)
+      expect(existsSync(join(parent, 'ws-trailing'))).toBe(false)
+    })
+
     it('has one composition and no duplicate controllers, catalog or kernel', async () => {
       const { graph } = await fixture()
       expect(graph.memoryComposition.inspect().evaluation.state).toBe('ready')
