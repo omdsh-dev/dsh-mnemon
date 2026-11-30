@@ -20,7 +20,7 @@ import type { MemorySourcePageProps } from '../src/client/source-pages.tsx'
 import { translateEn, translateZh, type MnemonTranslate } from '../src/client/locales.ts'
 import type { ClientConnectionHandle, ClientSettingsScope } from "../src/host/dsh.ts"
 import type { Config } from "../src/host/config.ts"
-import type { ClientSettingsSnapshot, MemoryCompositionStatus, MemoryPluginEntryView, MemoryViewConfigurationRequest, MemoryViewDashboard } from "../src/host/protocol.ts"
+import type { ClientSettingsSnapshot, InteractionConfig, MemoryCompositionStatus, MemoryPluginEntryView, MemoryViewConfigurationRequest, MemoryViewDashboard } from "../src/host/protocol.ts"
 import { TEST_PROVIDERS as MEMORY_PROVIDER_CATALOG } from './fixtures/providers.ts'
 import { liveSettingsScope, readySnapshot, settingsScope } from './helpers/settings-scope.ts'
 
@@ -750,6 +750,20 @@ describe('MnemonSettingsCard', () => {
     render(<MnemonSettingsCard scope={scope} />)
 
     expect(screen.getByRole('alert').textContent).toContain('无法加载记忆系统设置')
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+  })
+
+  it('displays the failed settings read and retries the unavailable scope', () => {
+    const retry = vi.fn(async () => {})
+    const scope = { ...settingsScope<Config>({ status: 'unavailable', error: 'HTTP 503', writable: false, mode: 'host' }), retry }
+    const interactionScope = settingsScope<InteractionConfig>(readySnapshot({ turnBar: true }))
+
+    render(<MnemonSettingsCard scope={scope} interactionScope={interactionScope} />)
+
+    expect(screen.getByRole('alert').textContent).toContain('HTTP 503')
+    expect(screen.getByRole('alert').textContent).not.toContain('授权')
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(retry).toHaveBeenCalledOnce()
   })
 
   it('follows global by default and applies a custom Provider and model at once', async () => {

@@ -69,6 +69,7 @@ export type ClientConnectionHandle = Pick<DshClientConnectionHandle, 'rpc' | 'is
 
 export interface ClientSettingsSnapshot<T> {
   status: 'loading' | 'ready' | 'unavailable'
+  error?: string
   value?: T
   base?: unknown
   user?: unknown
@@ -81,6 +82,7 @@ export interface ClientSettingsScope<T> {
   getSnapshot(): ClientSettingsSnapshot<T>
   subscribe(listener: () => void): () => void
   mutate(ops: SettingsOperation[]): Promise<void>
+  retry?(): Promise<void>
 }
 
 export type SettingsOperation = { op: 'set'; path: string[]; value: unknown } | { op: 'unset'; path: string[] }

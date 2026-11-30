@@ -349,7 +349,13 @@ export function apply(rawContext: unknown): void {
   ctx.inject(['remote'], inner => {
     inner.effect(() => {
       const remote = inner.remote as unknown as { $on(event: 'plugin-manager/changed', listener: () => void): () => void }
-      const disposers = [remote.$on('plugin-manager/changed', seats.components.bump), inner.on('connection/reset', seats.components.bump)]
+      const recoverSettings = () => {
+        seats.components.bump()
+        for (const scope of [settings, interactionSettings, skillsSettings]) {
+          if (scope.getSnapshot().status === 'unavailable') void scope.retry()
+        }
+      }
+      const disposers = [remote.$on('plugin-manager/changed', seats.components.bump), inner.on('connection/reset', recoverSettings)]
       return () => { for (const dispose of disposers) dispose() }
     }, 'dsh-mnemon: component changes')
   })
