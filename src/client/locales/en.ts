@@ -589,6 +589,7 @@ export const coreEn: Record<CoreMnemonKey, string> = {
   'config.readOnly': 'Plugin settings are read-only in this deployment.',
   'config.remoteReadOnly': 'Plugin settings are read only over remote access: set remoteAccess: trusted-host in the mnemon profile configuration and restart DSH to change them here.',
   'config.unavailable': 'Memory System settings could not be loaded. Check whether the Host grants the settings RPC to this Web deployment.',
+  'config.retry': 'Retry',
   'config.discard': 'Discard',
   'config.interactionTurnBar': 'Turn memory bar',
   'config.interactionTurnBarHint': 'Shows each turn\'s recall and writes below the reply',

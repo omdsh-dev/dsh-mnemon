@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
-import { Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   normalizeDisplayMode,
   type ClientConnectionHandle,
@@ -154,7 +154,17 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
   }, [componentSettings, language, localePreference, sessionId, workspaceId, workspaceLabel])
 
   if (coreSnapshot.status === 'unavailable' && interactionSnapshot.status === 'unavailable') {
-    return <section className={css.page} aria-label={t('config.aria')}><p className={css.error} role="alert">{t('config.unavailable')}</p></section>
+    // Read again through the optional retry hook; a scope without it keeps its snapshot.
+    const retryUnavailable = () => {
+      void scope.retry?.()
+      if (interactionScope !== scope) void interactionScope.retry?.()
+    }
+    return (
+      <section className={css.page} aria-label={t('config.aria')}>
+        <p className={css.error} role="alert">{t('config.unavailable')}</p>
+        <Button variant="outline" size="sm" onClick={retryUnavailable}>{t('config.retry')}</Button>
+      </section>
+    )
   }
 
   const coreDisabled = loading || !coreSnapshot.writable

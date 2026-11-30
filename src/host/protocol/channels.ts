@@ -81,6 +81,12 @@ export interface ClientSettingsScope<T> {
   getSnapshot(): ClientSettingsSnapshot<T>
   subscribe(listener: () => void): () => void
   mutate(ops: SettingsOperation[]): Promise<void>
+  /**
+   * Run the read retries again after a snapshot settled on 'unavailable'.
+   * Optional: a scope supplied by an older or third-party component need not
+   * offer it, and a surface that only reads keeps working without it.
+   */
+  retry?(): Promise<void>
 }
 
 export type SettingsOperation = { op: 'set'; path: string[]; value: unknown } | { op: 'unset'; path: string[] }

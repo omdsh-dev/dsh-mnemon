@@ -589,6 +589,7 @@ export const coreEs: Record<CoreMnemonKey, string> = {
   'config.readOnly': 'Los ajustes del plugin son de solo lectura en esta implementación.',
   'config.remoteReadOnly': 'Los ajustes del plugin son de solo lectura en acceso remoto: establece remoteAccess: trusted-host en la configuración del perfil de mnemon y reinicia DSH para modificarlos aquí.',
   'config.unavailable': 'No se pudieron cargar los ajustes del Sistema de memoria. Comprueba si el Host concede el RPC de configuración a esta implementación Web.',
+  'config.retry': 'Reintentar',
   'config.discard': 'Descartar',
   'config.interactionTurnBar': 'Barra de memoria del turno',
   'config.interactionTurnBarHint': 'Muestra la recuperación y las escrituras de cada turno debajo de la respuesta',
