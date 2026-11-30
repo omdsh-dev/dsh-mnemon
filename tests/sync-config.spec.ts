@@ -908,6 +908,21 @@ describe.skipIf(!gitAvailable)('Mnemon Git sync over RPC', { timeout: 90_000 }, 
     expect(await sync('github-repositories', {})).toMatchObject({ ok: false, error: { message: 'sign in to GitHub before choosing a repository' } })
   })
 
+  it('refreshes the automatic backup timer only for its own sync directory', async () => {
+    const other = { id: 'other', title: 'Other', path: temporary('sync-other-workspace') }
+    const fixture = await compositionFixture({ syncEnabled: true, storageScope: 'workspaces' }, {
+      workspaceRegistry: { list: () => [other], get: id => id === other.id ? other : undefined },
+    })
+    releases.push(fixture.dispose)
+    const refresh = vi.fn()
+    const sync = createSyncHandler(fixture.live, refresh)
+
+    expect(await sync('configure', { workspaceId: other.id, autoBackupMinutes: 60 })).toMatchObject({ ok: true })
+    expect(refresh).not.toHaveBeenCalled()
+    expect(await sync('configure', { autoBackupMinutes: 60 })).toMatchObject({ ok: true })
+    expect(refresh).toHaveBeenCalledOnce()
+  })
+
   it('reschedules automatic backup from persisted last-run.json across restarts and manual syncs', async () => {
     const remote = await origin('sync-rpc-auto-backup-restart')
     const fixture = await compositionFixture({ syncEnabled: true })

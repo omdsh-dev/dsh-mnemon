@@ -525,7 +525,7 @@ export function createSyncHandler(input: LiveMnemonRuntime, onConfigured?: () =>
       if (endpoint === 'configure') {
         requireWritable(runtime)
         const view = await sync.configure(withoutScope(payload))
-        onConfigured?.()
+        notifyAutoBackup()
         return success(view)
       }
       if (endpoint === 'push') {
