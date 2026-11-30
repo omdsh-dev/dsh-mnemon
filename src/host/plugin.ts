@@ -98,7 +98,12 @@ export function apply(rawContext: unknown, rawConfig: MnemonConfig | LiveHostCon
       return
     }
     if (namespace !== 'mnemon') return
+    const previousSyncEnabled = runtime.config.syncEnabled
+    const previousSyncDirectory = runtime.sync.settings().directory()
     runtime.swap(createRuntimeGraph(effectiveConfig(value as MnemonConfig), undefined, extensions))
+    if (previousSyncEnabled !== runtime.config.syncEnabled || previousSyncDirectory !== runtime.sync.settings().directory()) {
+      autoBackup.refresh()
+    }
   }), 'dsh-mnemon: live runtime settings')
   ctx.effect(() => memoryPlugins.start(), 'dsh-mnemon: plugin graph settings')
   hostSettings.register('mnemon-ui', InteractionConfig, {

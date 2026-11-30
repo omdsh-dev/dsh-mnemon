@@ -518,6 +518,9 @@ export function createSyncHandler(input: LiveMnemonRuntime, onConfigured?: () =>
       const payload = object(rawPayload)
       const runtime = scoped(input, payload)
       const sync = runtime.graph.sync
+      const notifyAutoBackup = (): void => {
+        if (onConfigured !== undefined && sync.settings().directory() === input.sync.settings().directory()) onConfigured()
+      }
       if (endpoint === 'status') return success(await sync.status(signal))
       if (endpoint === 'configure') {
         requireWritable(runtime)
@@ -528,7 +531,9 @@ export function createSyncHandler(input: LiveMnemonRuntime, onConfigured?: () =>
       if (endpoint === 'push') {
         requireWritable(runtime)
         if (payload.confirmed !== true) throw new Error('Publishing the sync branch requires confirmation')
-        return success(await sync.push({ ...(payload.message === undefined ? {} : { message: payload.message }), ...(signal === undefined ? {} : { signal }) }))
+        const result = await sync.push({ ...(payload.message === undefined ? {} : { message: payload.message }), ...(signal === undefined ? {} : { signal }) })
+        if (result.pushed || !result.committed) notifyAutoBackup()
+        return success(result)
       }
       if (endpoint === 'preview') return success(await sync.preview(signal))
       if (endpoint === 'backups') {
@@ -568,6 +573,7 @@ export function createSyncHandler(input: LiveMnemonRuntime, onConfigured?: () =>
           ...(payload.revive === true ? { revive: true } : {}),
           ...(signal === undefined ? {} : { signal }),
         })
+        notifyAutoBackup()
         if ((await catalog(runtime)).sources.some(source => source.sourceTypeId === 'memory-spaces')) await runtime.source('memory-spaces').mutate('reload', {})
         return success(result)
       }
