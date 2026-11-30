@@ -588,7 +588,7 @@ export const corePt: Record<CoreMnemonKey, string> = {
   'config.saveFailed': 'Falha ao salvar: {error}',
   'config.readOnly': 'As configurações do plugin são somente leitura nesta implantação.',
   'config.remoteReadOnly': 'As configurações do plugin são somente leitura no acesso remoto: defina remoteAccess: trusted-host na configuração do perfil mnemon e reinicie o DSH para alterá-las aqui.',
-  'config.unavailable': 'Não foi possível carregar as configurações do Sistema de memória. Verifique se o Host concede a RPC de configurações a esta implantação Web.',
+  'config.unavailable': 'Não foi possível carregar as configurações do Sistema de memória.',
   'config.retry': 'Tentar novamente',
   'config.discard': 'Descartar',
   'config.interactionTurnBar': 'Barra de memória do turno',

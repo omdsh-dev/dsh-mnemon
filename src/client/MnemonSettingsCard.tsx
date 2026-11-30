@@ -136,7 +136,8 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
 
   const coreUser = useMemo(() => isRecord(coreSnapshot.user) ? coreSnapshot.user : {}, [coreSnapshot.user])
   const loading = coreSnapshot.status === 'loading' || interactionSnapshot.status === 'loading'
-  const writable = coreSnapshot.writable && interactionSnapshot.writable
+  const readOnly = (coreSnapshot.status === 'ready' && !coreSnapshot.writable)
+    || (interactionSnapshot.status === 'ready' && !interactionSnapshot.writable)
   const display = useLive(normalizeDisplayMode(coreSnapshot.value?.displayMode), async value => { await scope.mutate([{ op: 'set', path: ['displayMode'], value }]) })
   const turnBar = useLive(interactionSnapshot.value?.turnBar !== false, async value => { await interactionScope.mutate([{ op: 'set', path: ['turnBar'], value }]) })
   const saveAction = useLive(interactionSnapshot.value?.saveAction !== false, async value => { await interactionScope.mutate([{ op: 'set', path: ['saveAction'], value }]) })
@@ -153,18 +154,20 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
     }),
   }, [componentSettings, language, localePreference, sessionId, workspaceId, workspaceLabel])
 
+  const unavailableScopes = [
+    ...(coreSnapshot.status === 'unavailable' ? [scope] : []),
+    ...(interactionScope !== scope && interactionSnapshot.status === 'unavailable' ? [interactionScope] : []),
+  ]
+  const readFailure = unavailableScopes.length > 0 && <>
+    <p className={css.error} role="alert">{t('config.unavailable')} {coreSnapshot.error ?? interactionSnapshot.error}</p>
+    {unavailableScopes.some(failed => failed.retry !== undefined) && (
+      <Button variant="outline" size="sm" onClick={() => { for (const failed of unavailableScopes) void failed.retry?.() }}>
+        {t('config.retry')}
+      </Button>
+    )}
+  </>
   if (coreSnapshot.status === 'unavailable' && interactionSnapshot.status === 'unavailable') {
-    // Read again through the optional retry hook; a scope without it keeps its snapshot.
-    const retryUnavailable = () => {
-      void scope.retry?.()
-      if (interactionScope !== scope) void interactionScope.retry?.()
-    }
-    return (
-      <section className={css.page} aria-label={t('config.aria')}>
-        <p className={css.error} role="alert">{t('config.unavailable')}</p>
-        <Button variant="outline" size="sm" onClick={retryUnavailable}>{t('config.retry')}</Button>
-      </section>
-    )
+    return <section className={css.page} aria-label={t('config.aria')}>{readFailure}</section>
   }
 
   const coreDisabled = loading || !coreSnapshot.writable
@@ -172,7 +175,8 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
   const interactionDisabled = loading || !interactionSnapshot.writable
   if (component !== undefined) {
     return <section ref={root} className={css.page} aria-label={t('config.aria')} aria-busy={loading}>
-      {!writable && !loading && <p className={css.readOnlyNotice}>{readOnlyNotice}</p>}
+      {readFailure}
+      {readOnly && !loading && <p className={css.readOnlyNotice}>{readOnlyNotice}</p>}
       <CompositionBoard view={view} system={memorySystem} systemPending={memorySystemState === 'loading'} layers={layerSettings} readOnly={!coreSnapshot.writable} language={language} t={t}
         pages={pages} page={component} {...(settingsRenderer === undefined ? {} : { componentSettings: settingsRenderer })} />
       {feedbackToast}
@@ -180,8 +184,9 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
   }
   return (
     <section ref={root} className={css.page} aria-label={t('config.aria')} aria-busy={loading}>
+      {readFailure}
       {loading ? <p className={css.loading} role="status">{t('common.loading')}</p> : <>
-        {!writable && <p className={css.readOnlyNotice}>{readOnlyNotice}</p>}
+        {readOnly && <p className={css.readOnlyNotice}>{readOnlyNotice}</p>}
         <CompositionBoard view={view} system={memorySystem} systemPending={memorySystemState === 'loading'} layers={layerSettings} readOnly={!coreSnapshot.writable} language={language} t={t}
           pages={pages} {...(settingsRenderer === undefined ? {} : { componentSettings: settingsRenderer })} />
 

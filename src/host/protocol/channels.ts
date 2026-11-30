@@ -69,6 +69,7 @@ export type ClientConnectionHandle = Pick<DshClientConnectionHandle, 'rpc' | 'is
 
 export interface ClientSettingsSnapshot<T> {
   status: 'loading' | 'ready' | 'unavailable'
+  error?: string
   value?: T
   base?: unknown
   user?: unknown
@@ -81,11 +82,6 @@ export interface ClientSettingsScope<T> {
   getSnapshot(): ClientSettingsSnapshot<T>
   subscribe(listener: () => void): () => void
   mutate(ops: SettingsOperation[]): Promise<void>
-  /**
-   * Run the read retries again after a snapshot settled on 'unavailable'.
-   * Optional: a scope supplied by an older or third-party component need not
-   * offer it, and a surface that only reads keeps working without it.
-   */
   retry?(): Promise<void>
 }
 

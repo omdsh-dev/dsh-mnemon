@@ -586,7 +586,7 @@ export const zh = {
   'config.saveFailed': '保存失败：{error}',
   'config.readOnly': '当前部署的插件设置为只读。',
   'config.remoteReadOnly': '远程访问时插件设置为只读：在 profile 的 mnemon 配置中设置 remoteAccess: trusted-host 并重启 DSH 后可在此修改。',
-  'config.unavailable': '无法加载记忆系统设置。请检查 Host 是否已为当前 Web 部署授权设置 RPC。',
+  'config.unavailable': '无法加载记忆系统设置。',
   'config.retry': '重试',
   'config.discard': '放弃',
   'config.interactionTurnBar': '回合记忆栏',

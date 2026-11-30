@@ -349,13 +349,10 @@ export function apply(rawContext: unknown): void {
   ctx.inject(['remote'], inner => {
     inner.effect(() => {
       const remote = inner.remote as unknown as { $on(event: 'plugin-manager/changed', listener: () => void): () => void }
-      // A connection reset replaces the transport the scopes were built against, so a
-      // scope left unavailable by the previous connection gets another read; the read
-      // itself has already exhausted its own retries by the time it published that state.
       const recoverSettings = () => {
         seats.components.bump()
         for (const scope of [settings, interactionSettings, skillsSettings]) {
-          if (scope.getSnapshot().status === 'unavailable') void scope.load()
+          if (scope.getSnapshot().status === 'unavailable') void scope.retry()
         }
       }
       const disposers = [remote.$on('plugin-manager/changed', seats.components.bump), inner.on('connection/reset', recoverSettings)]

@@ -588,7 +588,7 @@ export const coreRu: Record<CoreMnemonKey, string> = {
   'config.saveFailed': 'Ошибка сохранения: {error}',
   'config.readOnly': 'Настройки плагина в этом развёртывании доступны только для чтения.',
   'config.remoteReadOnly': 'При удалённом доступе настройки плагина открыты только для чтения: задайте remoteAccess: trusted-host в конфигурации профиля mnemon и перезапустите DSH, чтобы изменять их здесь.',
-  'config.unavailable': 'Не удалось загрузить настройки Системы памяти. Проверьте, предоставляет ли Хост RPC настроек для этого Web-развёртывания.',
+  'config.unavailable': 'Не удалось загрузить настройки Системы памяти.',
   'config.retry': 'Повторить',
   'config.discard': 'Сбросить',
   'config.interactionTurnBar': 'Панель памяти хода',

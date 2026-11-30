@@ -588,7 +588,7 @@ export const coreDe: Record<CoreMnemonKey, string> = {
   'config.saveFailed': 'Speichern fehlgeschlagen: {error}',
   'config.readOnly': 'Plugin-Einstellungen sind in dieser Bereitstellung schreibgeschützt.',
   'config.remoteReadOnly': 'Plugin-Einstellungen sind bei Remote-Zugriff schreibgeschützt: Setzen Sie remoteAccess: trusted-host in der mnemon-Profilkonfiguration und starten Sie DSH neu, um sie hier zu ändern.',
-  'config.unavailable': 'Einstellungen des Speichersystems konnten nicht geladen werden. Prüfen Sie, ob der Host dieser Web-Bereitstellung den Einstellungs-RPC gewährt.',
+  'config.unavailable': 'Einstellungen des Speichersystems konnten nicht geladen werden.',
   'config.retry': 'Erneut versuchen',
   'config.discard': 'Verwerfen',
   'config.interactionTurnBar': 'Rundenspeicher-Leiste',

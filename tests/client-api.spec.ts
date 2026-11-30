@@ -356,6 +356,27 @@ describe('MnemonSettingsScope', () => {
     warn.mockRestore()
   })
 
+  it('shares a pending retry and keeps a newer settings refresh', async () => {
+    vi.useFakeTimers()
+    try {
+      const snapshot = (revision: number) => ({ ok: true, value: { status: 'ready', revision, writable: true, mode: 'host' } })
+      const stale = Promise.withResolvers<ReturnType<typeof snapshot>>()
+      const call = vi.fn().mockRejectedValueOnce(new Error('starting')).mockReturnValueOnce(stale.promise)
+        .mockResolvedValue(snapshot(2))
+      const scope = new MnemonSettingsScope<InteractionConfig>({ rpc: { call }, isLoopback: true } as ClientConnectionHandle)
+      await vi.advanceTimersByTimeAsync(500)
+      const retry = scope.retry()
+      expect(scope.retry()).toBe(retry)
+      await scope.refresh()
+      stale.resolve(snapshot(1))
+      await retry
+      expect(call).toHaveBeenCalledTimes(3)
+      expect(scope.getSnapshot().revision).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('uses the shared API carrier for a writable paired remote client', async () => {
     const call = vi.fn(async (_channel: string, _endpoint: string, args: unknown) => {
       const endpoint = (args as { args: { endpoint: string } }).args.endpoint
@@ -421,6 +442,20 @@ describe('MnemonSettingsScope', () => {
 
     await expect(scope.mutate([{ op: 'set', path: ['turnBar'], value: true }])).rejects.toThrow('concurrently')
     expect(scope.getSnapshot()).toMatchObject({ revision: 2, value: { turnBar: true } })
+  })
+
+  it('settles a stalled settings read within the existing request timeout', async () => {
+    vi.useFakeTimers()
+    try {
+      const call = vi.fn((_channel: string, _endpoint: string, _payload: unknown, signal: AbortSignal) =>
+        new Promise<never>((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })))
+      const scope = new MnemonSettingsScope<InteractionConfig>({ rpc: { call }, isLoopback: true } as ClientConnectionHandle, 'mnemon-ui', 20)
+      await vi.advanceTimersByTimeAsync(20)
+      expect(call).toHaveBeenCalledOnce()
+      expect(scope.getSnapshot()).toMatchObject({ status: 'unavailable', writable: false, error: 'Mnemon settings request timed out' })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('bounds a stalled settings write instead of leaving the UI saving forever', async () => {
