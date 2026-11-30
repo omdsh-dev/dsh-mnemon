@@ -6,6 +6,7 @@ This file summarizes each release. Full release notes and published artifacts ar
 
 ## v0.5
 
+- [v0.5.58 · Automatic backups after a restart and settings recovery](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.58)
 - [v0.5.57 · Smaller Starter browser bundle](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.57)
 - [v0.5.56 · Consistent Web UI tooltips and clearer Runtime errors](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.56)
 - [v0.5.55 · Smaller UI bundles and configurable idle reviews](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.55)

@@ -6,6 +6,7 @@
 
 ## v0.5
 
+- [v0.5.58 · 重启后按期备份，设置页读取失败可重试](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.58)
 - [v0.5.57 · 更轻的 Starter 前端包](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.57)
 - [v0.5.56 · 统一界面提示与更清晰的运行时记忆报错](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.56)
 - [v0.5.55 · 更轻的前端与可配置的闲时复盘](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.55)
