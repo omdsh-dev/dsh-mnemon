@@ -100,6 +100,10 @@ export function EvolutionPage(props: { context: SkillsPageContext; location: Ski
   useLayoutEffect(() => {
     if (paneRef.current !== null) paneRef.current.scrollTop = 0
   }, [current?.id, filter])
+  const handleSuggestionDeleted = useCallback((id: string) => {
+    setSuggestions(list => list === null ? null : list.filter(entry => entry.id !== id))
+    setSelected(value => value === id ? undefined : value)
+  }, [])
   if (suggestions === null) return <Busy label={t('common.loading')} />
   const pendingCount = suggestions.filter(entry => PENDING.includes(entry.status)).length + drafts.length
   const selectedOneOff = selected !== undefined && folded.has(selected)
@@ -131,15 +135,14 @@ export function EvolutionPage(props: { context: SkillsPageContext; location: Ski
   const currentOverride = currentId === undefined ? null : Object.hasOwn(choice.preferences.suggestionModels, currentId) ? choice.preferences.suggestionModels[currentId]! : null
   const currentModel = currentOverride ?? choice.preferences.model ?? null
   const saveSuggestionModel = (value: string) => { if (canOverride && currentId !== undefined) choice.saveSuggestionModel(currentId, modelOptionPick(value)) }
-  const removeItem = async (item: Item) => {
+  const removeDraft = async (draft: SkillDraft) => {
     try {
-      if (item.kind === 'draft') await context.client.deleteDraft(item.id)
-      else await context.client.deleteSuggestion(item.id)
-      setDeleting(undefined)
-      if (selected === item.id) setSelected(undefined)
+      await context.client.deleteDraft(draft.id)
+      setDrafts(list => list.filter(entry => entry.id !== draft.id))
+      if (selected === draft.id) setSelected(undefined)
       context.notice(t('evolution.deleted'))
       context.refresh()
-    } catch (error) { context.fail(error) }
+    } catch (error) { context.fail(error) } finally { setDeleting(undefined) }
   }
   const showOffEmpty = current === undefined && filter === 'pending' && evolutionOff
   const modelSettingsAvailable = context.openSettings !== undefined && supportsSettingsSection('models')
@@ -166,7 +169,7 @@ export function EvolutionPage(props: { context: SkillsPageContext; location: Ski
             </>}>{t('evolution.offBody')}</Empty>
           : <Empty glyph="✧" title={t(oneOff.length > 0 ? 'triage.choose' : `evolution.empty.${filter}`)}>{t(oneOff.length > 0 ? 'triage.soft' : `evolution.emptyBody.${filter}`)}</Empty>
         : current.kind === 'suggestion'
-          ? <SuggestionDetail key={current.id} context={context} id={current.id} model={currentModel} readDraft={readDraft} />
+          ? <SuggestionDetail key={current.id} context={context} id={current.id} model={currentModel} readDraft={readDraft} onDeleted={handleSuggestionDeleted} />
           : <article className={css.skDetail}>
               <header className={css.skDetailHead}>
                 <div><span className={css.skKicker}><ActionTag action="update" /></span><h3>{current.draft.skillName}</h3></div>
@@ -176,7 +179,7 @@ export function EvolutionPage(props: { context: SkillsPageContext; location: Ski
               </header>
               <DraftReview key={current.id} context={context} draftId={current.id} model={currentModel} readDraft={readDraft} />
               {deleting === current.id && <Confirm danger title={t('evolution.deleteTitle')} body={t('evolution.deleteBody')} confirmLabel={t('common.delete')}
-                onClose={() => setDeleting(undefined)} onConfirm={() => void removeItem(current)} />}
+                onClose={() => setDeleting(undefined)} onConfirm={() => void removeDraft(current.draft)} />}
             </article>}
     </div>
   </div>
@@ -202,7 +205,7 @@ function ListItem(props: { item: Item; selected: boolean; onSelect: () => void }
   </button>
 }
 
-function SuggestionDetail(props: { context: SkillsPageContext; id: string; model?: ModelRoute | null; readDraft: (draftId: string) => Promise<DraftView> }): JSX.Element {
+function SuggestionDetail(props: { context: SkillsPageContext; id: string; model?: ModelRoute | null; readDraft: (draftId: string) => Promise<DraftView>; onDeleted: (id: string) => void }): JSX.Element {
   const t = useT()
   const { context } = props
   const route = props.model === null || props.model === undefined ? {} : { provider: props.model.provider, model: props.model.model }
@@ -262,15 +265,25 @@ function SuggestionDetail(props: { context: SkillsPageContext; id: string; model
         <p>{suggestion.summary}</p>
         <span className={css.skMeta}>{meta.map(part => <span key={part}>{part}</span>)}</span>
       </div>
-      {suggestion.status === 'pending' && <div className={css.skDetailActions}>
-        <MnemonTooltip label={canDraft ? undefined : t('evolution.noAgent')} side="top" maxWidth={320}><span style={{ display: 'inline-grid', minWidth: 0 }} tabIndex={canDraft ? undefined : 0}><Button variant="primary" size="sm" disabled={!context.writable || busy || !canDraft || view.skill?.readOnly === true} onClick={() => void act(() => context.client.generateDraft({ suggestionId: suggestion.id, ...route }))}>{t('evolution.draft')}</Button></span></MnemonTooltip>
-        <Button variant="ghost" size="sm" disabled={!context.writable || busy} onClick={() => void act(async () => { await context.client.dismissSuggestion(suggestion.id); context.notice(t('evolution.dismissed')) })}>{t('evolution.dismiss')}</Button>
+      {suggestion.status !== 'drafting' && <div className={css.skDetailActions}>
+        {suggestion.status === 'pending' && <>
+          <MnemonTooltip label={canDraft ? undefined : t('evolution.noAgent')} side="top" maxWidth={320}><span style={{ display: 'inline-grid', minWidth: 0 }} tabIndex={canDraft ? undefined : 0}><Button variant="primary" size="sm" disabled={!context.writable || busy || !canDraft || view.skill?.readOnly === true} onClick={() => void act(() => context.client.generateDraft({ suggestionId: suggestion.id, ...route }))}>{t('evolution.draft')}</Button></span></MnemonTooltip>
+          <Button variant="ghost" size="sm" disabled={!context.writable || busy} onClick={() => void act(async () => { await context.client.dismissSuggestion(suggestion.id); context.notice(t('evolution.dismissed')) })}>{t('evolution.dismiss')}</Button>
+        </>}
         <Button variant="ghost" size="sm" disabled={!context.writable || busy} onClick={() => setDeleting(true)}>{t('common.delete')}</Button>
       </div>}
     </header>
-    {deleting && <Confirm danger title={t('evolution.deleteTitle')} body={t('evolution.deleteBody')} confirmLabel={t('common.delete')}
+    {deleting && <Confirm danger title={t('evolution.deleteTitle')} body={t(suggestion.status === 'adopted' ? 'evolution.deleteAdoptedBody' : 'evolution.deleteBody')} confirmLabel={t('common.delete')} busy={busy}
       onClose={() => setDeleting(false)}
-      onConfirm={() => void act(async () => { await context.client.deleteSuggestion(suggestion.id); setDeleting(false); context.notice(t('evolution.deleted')) })} />}
+      onConfirm={() => void act(async () => {
+        try {
+          await context.client.deleteSuggestion(suggestion.id)
+          props.onDeleted(suggestion.id)
+          context.notice(t('evolution.deleted'))
+        } finally {
+          setDeleting(false)
+        }
+      })} />}
     {suggestion.triage !== undefined && <section aria-label={t('triage.title')}>
       <p><Tooltip label={t('triage.rules')}><span tabIndex={0}><Tag tone={suggestion.triage.classification === 'durable' ? 'info' : 'neutral'}>{t(`triage.${suggestion.triage.classification}`)}</Tag></span></Tooltip> · {t('triage.facts', suggestion.triage as unknown as Record<string, unknown>)}</p>
     </section>}

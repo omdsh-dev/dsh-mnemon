@@ -1257,6 +1257,152 @@ describe('model pickers', () => {
     expect(screen.queryByText(t('records.suggested', { count: 1 }))).toBeNull()
   })
 
+  it('deletes processed Done suggestions across adopted, dismissed, expired, and invalidated states without losing adopted skills (#768)', async () => {
+    const secondSkillPath = join(directory, 'dsh', 'skills', 'changelog-lint', 'SKILL.md')
+    mkdirSync(join(directory, 'dsh', 'skills', 'changelog-lint'), { recursive: true })
+    writeFileSync(secondSkillPath, SKILL.replaceAll('release-notes', 'changelog-lint'))
+    const batch = review()
+    batch.suggestions = [
+      { skillName: 'release-notes', action: 'update', summary: 'Adopted grouping update', rationale: 'Adopted.', confidence: 0.92, signals: ['correction'], steps: [3, 4] },
+      { skillName: 'dismissed-skill', action: 'create', summary: 'Dismissed proposal', rationale: 'Dismissed.', confidence: 0.72, signals: ['skill-gap'], steps: [3, 4] },
+      { skillName: 'expired-skill', action: 'create', summary: 'Expired proposal', rationale: 'Expired.', confidence: 0.7, signals: ['skill-gap'], steps: [3, 4] },
+      { skillName: 'changelog-lint', action: 'update', summary: 'Invalidated proposal', rationale: 'Invalidated.', confidence: 0.85, signals: ['correction'], steps: [3, 4] },
+    ]
+    await mutate('review-record', batch)
+    const created = (await management.read('suggestions', null)).value as Array<{ id: string; skillName: string }>
+    const byName = new Map(created.map(entry => [entry.skillName, entry.id]))
+    const adoptedContent = SKILL + '\n2. Group entries by component.\n'
+    const draft = await mutate('draft-record', {
+      suggestionId: byName.get('release-notes')!,
+      skillName: 'release-notes',
+      content: adoptedContent,
+      notes: 'Group entries.',
+      changes: ['Added grouping step'],
+      guidance: [],
+    }) as { id: string }
+    await mutate('draft-adopt', { id: draft.id })
+    await mutate('suggestion-dismiss', { id: byName.get('dismissed-skill')! })
+    const lintSkill = (await management.read('skill', { key: 'user-dsh:changelog-lint' })).value as { hash: string }
+    await mutate('skill-delete', { key: 'user-dsh:changelog-lint', expectedHash: lintSkill.hash })
+    const ledgerPath = join(directory, 'data', 'skills', 'ledger.json')
+    const ledger = JSON.parse(readFileSync(ledgerPath, 'utf8')) as { suggestions: Array<{ id: string; expiresAt: string }> }
+    ledger.suggestions.find(entry => entry.id === byName.get('expired-skill'))!.expiresAt = '2001-01-01T00:00:00.000Z'
+    writeFileSync(ledgerPath, JSON.stringify(ledger))
+
+    const requestedIds: string[] = []
+    const watched = new Proxy(management, {
+      get: (target, key, receiver) => key === 'read'
+        ? (operation: string, input: unknown) => {
+            if (operation === 'suggestion' && typeof (input as { id?: unknown } | null)?.id === 'string') {
+              requestedIds.push((input as { id: string }).id)
+            }
+            return target.read(operation as never, input as never)
+          }
+        : Reflect.get(target, key, receiver),
+    })
+
+    render(<SkillsSourcePage sourceTypeId="skills" sourceInstanceKey="source:skills" sourceInstances={[]} locale="en" writable management={watched} navigationInput={{ seed: 'evolution:done', nonce: 1 }} />)
+
+    const adoptedId = byName.get('release-notes')!
+    const adoptedRow = await screen.findByRole('button', { name: /release-notes/u })
+    fireEvent.click(adoptedRow)
+    await screen.findByRole('heading', { name: 'release-notes', level: 3 })
+    expect(screen.queryByRole('button', { name: t('evolution.draft') })).toBeNull()
+    expect(screen.queryByRole('button', { name: t('evolution.dismiss') })).toBeNull()
+    const deleteAdopted = await screen.findByRole('button', { name: t('common.delete') })
+    fireEvent.click(deleteAdopted)
+    let dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(t('evolution.deleteTitle'))).not.toBeNull()
+    expect(within(dialog).getByText(t('evolution.deleteAdoptedBody'))).not.toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: t('common.cancel') }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(((await management.read('suggestions', null)).value as Array<{ id: string }>).some(entry => entry.id === adoptedId)).toBe(true)
+
+    const readsBeforeDelete = requestedIds.filter(id => id === adoptedId).length
+    fireEvent.click(screen.getByRole('button', { name: t('common.delete') }))
+    dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: t('common.delete') }))
+    expect(await screen.findByText(t('evolution.deleted'))).not.toBeNull()
+    expect(screen.queryByText(t('evolution.missing'))).toBeNull()
+    expect(requestedIds.filter(id => id === adoptedId)).toHaveLength(readsBeforeDelete)
+    expect(readFileSync(skillPath(), 'utf8')).toBe(adoptedContent)
+    expect(((await management.read('skill', { key: 'user-dsh:release-notes' })).value as { versions: unknown[] }).versions.length).toBeGreaterThan(0)
+
+    for (const skillName of ['dismissed-skill', 'expired-skill', 'changelog-lint']) {
+      const row = await screen.findByRole('button', { name: new RegExp(skillName, 'u') })
+      fireEvent.click(row)
+      await screen.findByRole('heading', { name: skillName, level: 3 })
+      fireEvent.click(await screen.findByRole('button', { name: t('common.delete') }))
+      dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByText(t('evolution.deleteBody'))).not.toBeNull()
+      fireEvent.click(within(dialog).getByRole('button', { name: t('common.delete') }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    }
+
+    await screen.findByText(t('evolution.empty.done'))
+    expect((await management.read('suggestions', null)).value).toEqual([])
+    fireEvent.click(screen.getByRole('tab', { name: t('evolution.evidence') }))
+    await screen.findByText('Group them by component from now on')
+    expect(screen.queryByRole('button', { name: /Suggestion 1/u })).toBeNull()
+  })
+
+  it('allows deleting review suggestions from their header while keeping drafting suggestions locked (#768)', async () => {
+    await mutate('review-record', review())
+    const [suggestion] = (await management.read('suggestions', null)).value as Array<{ id: string }>
+    await mutate('suggestion-status', { id: suggestion!.id, status: 'drafting' })
+    const draftingView = page({ seed: `suggestion:${suggestion!.id}`, nonce: 1 })
+    await screen.findByText(t('evolution.drafting'))
+    expect(screen.queryByRole('button', { name: t('common.delete') })).toBeNull()
+    draftingView.unmount()
+
+    await mutate('suggestion-status', { id: suggestion!.id, status: 'pending' })
+    await mutate('draft-record', {
+      suggestionId: suggestion!.id,
+      skillName: 'release-notes',
+      content: SKILL + '\n2. Group by component.\n',
+      notes: 'Draft in review.',
+      changes: ['Grouped'],
+      guidance: [],
+    })
+    page({ seed: `suggestion:${suggestion!.id}`, nonce: 2 })
+    await screen.findByText('Draft in review.')
+    fireEvent.click(await screen.findByRole('button', { name: t('common.delete') }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: t('common.delete') }))
+    expect(await screen.findByText(t('evolution.deleted'))).not.toBeNull()
+    expect((await management.read('suggestions', null)).value).toEqual([])
+  })
+
+  it('disables Done suggestion deletion when read-only and preserves the record when deletion is rejected (#768)', async () => {
+    await mutate('review-record', review())
+    const [suggestion] = (await management.read('suggestions', null)).value as Array<{ id: string }>
+    await mutate('suggestion-dismiss', { id: suggestion!.id })
+
+    const readOnlyView = render(<SkillsSourcePage sourceTypeId="skills" sourceInstanceKey="source:skills" sourceInstances={[]} locale="en" writable={false} management={management} navigationInput={{ seed: 'evolution:done', nonce: 1 }} />)
+    await screen.findByRole('heading', { name: 'release-notes', level: 3 })
+    const disabledDelete = await screen.findByRole('button', { name: t('common.delete') })
+    expect(disabledDelete).toHaveProperty('disabled', true)
+    fireEvent.click(disabledDelete)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    readOnlyView.unmount()
+
+    const denied = new Proxy(management, {
+      get: (target, key, receiver) => key === 'mutate'
+        ? (operation: string, input: unknown, options: unknown) => operation === 'suggestion-delete'
+          ? Promise.reject(new Error('delete permission denied'))
+          : target.mutate(operation as never, input as never, options as never)
+        : Reflect.get(target, key, receiver),
+    })
+    render(<SkillsSourcePage sourceTypeId="skills" sourceInstanceKey="source:skills" sourceInstances={[]} locale="en" writable management={denied} navigationInput={{ seed: 'evolution:done', nonce: 2 }} />)
+    await screen.findByRole('heading', { name: 'release-notes', level: 3 })
+    fireEvent.click(await screen.findByRole('button', { name: t('common.delete') }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: t('common.delete') }))
+    await screen.findByText('delete permission denied')
+    expect(((await management.read('suggestions', null)).value as Array<{ id: string }>).map(entry => entry.id)).toEqual([suggestion!.id])
+    expect(screen.getByRole('heading', { name: 'release-notes', level: 3 })).not.toBeNull()
+  })
+
   it.each([{ writable: true, locale: 'en' }, { writable: false, locale: 'zh' }] as const)('ends loading with a localized notice when a suggestion is deleted after the list loads ($locale, writable=$writable)', async ({ writable, locale }) => {
     await mutate('review-record', review())
     const oldList = await management.read('suggestions', null)

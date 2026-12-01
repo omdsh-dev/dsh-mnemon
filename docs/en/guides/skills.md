@@ -58,7 +58,7 @@ The global draft model is configured under **Default models** in [Skills setting
 
 **Pending** lists what waits for you: suggestions, and drafts written for a skill directly. **Done** keeps what was adopted, dismissed, expired or invalidated. **Evidence** lists the conversations reviews read. The sparkle button, **Review now**, reviews the current conversation now instead of waiting for it to pause.
 
-Deleting a suggestion removes its links from review records and evidence, while keeping the recorded conversation and test cases. Old records with deleted suggestion links are filtered automatically when read. If a suggestion is deleted while its page is open, the detail shows a deleted notice; other loading failures can be retried.
+Deleting a suggestion is available from both **Pending** (when not actively drafting) and **Done**, with confirmation. Deleting a suggestion removes its draft and its links from review records and evidence, while keeping any adopted skill, its version history, recorded conversations and test cases. Old records with deleted suggestion links are filtered automatically when read. If a suggestion is deleted while its page is open, the detail shows a deleted notice; other loading failures can be retried.
 
 | A suggestion and its evidence | Its draft, backtested |
 |---|---|
