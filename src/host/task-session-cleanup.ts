@@ -98,9 +98,13 @@ function isMnemonTitle(title: unknown): boolean {
 }
 
 function hasCustomUserTitle(events: readonly HostSessionEvent[], allowed: (title: unknown) => boolean): boolean {
-  return events.some(event => event.type === 'session/title'
-    && (event.data.source as { kind?: string } | undefined)?.kind === 'user'
-    && !allowed(event.data.title))
+  let titled = false
+  for (const event of events) {
+    if (event.type !== 'session/title') continue
+    if ((event.data.source as { kind?: string } | undefined)?.kind === 'user' && (titled || !allowed(event.data.title))) return true
+    titled = true
+  }
+  return false
 }
 
 function hasAssistantMessage(events: readonly HostSessionEvent[]): boolean {
@@ -183,16 +187,15 @@ export async function archiveOrphanedIdleReviews(
   const userOwned = (id: string): boolean => Boolean(registry.archivedSessionIds?.includes(id) || isBlocked(id))
   const listed = await listSessions(signal)
   if (signal.aborted) return
-  const knownIds = new Set(listed.map(entry => entry.header.id))
   const entryById = new Map(listed.map(entry => [entry.header.id, entry]))
   const archivedInterruptedRuns = new Set<string>()
   const taskCandidates: SessionHeader[] = []
 
   for (const { header, live, persisted } of listed) {
     if (signal.aborted) return
-    if (live || !persisted || userOwned(header.id)) continue
+    if (live || !persisted) continue
     if (isReviewCandidate(header)) {
-      if (!includeIdleReviews()) continue
+      if (!includeIdleReviews() || userOwned(header.id)) continue
       try {
         const log = await readSession(header.id)
         if (signal.aborted || !includeIdleReviews()) continue
@@ -210,14 +213,15 @@ export async function archiveOrphanedIdleReviews(
       continue
     }
     if (runSession.test(header.id)) {
+      if (userOwned(header.id)) continue
       try {
         const log = await readSession(header.id)
         if (signal.aborted) return
         if (userOwned(header.id)) continue
         const inspected = inspectRunLog(log, header.id)
         if (inspected === undefined) continue
-        const visibleChild = log.session.origin === 'subagent' && log.session.parentSession !== undefined && knownIds.has(log.session.parentSession)
-        if (inspected.operation === 'review' && !includeIdleReviews() && visibleChild) continue
+        if (inspected.operation === 'review' && !includeIdleReviews()) continue
+        const visibleChild = log.session.origin === 'subagent' && log.session.parentSession !== undefined && entryById.has(log.session.parentSession)
         if (!inspected.interrupted && visibleChild) continue
         await archiveSession(header.id)
         if (inspected.interrupted) archivedInterruptedRuns.add(header.id)
@@ -264,7 +268,7 @@ export async function archiveOrphanedIdleReviews(
           break
         }
       }
-      if (allInterrupted && !signal.aborted) await archiveSession(header.id)
+      if (allInterrupted && !signal.aborted && !userOwned(header.id)) await archiveSession(header.id)
     } catch { }
   }
 }

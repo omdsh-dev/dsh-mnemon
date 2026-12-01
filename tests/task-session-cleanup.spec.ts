@@ -201,6 +201,7 @@ it('skips idle-review orphan archival when includeIdleReviews is false while sti
   const reviewOwnerId = `mnemon-review-owner-v1-${uid(1)}`
   const reviewChildId = `mnemon-review-v1-${uid(2)}`
   const visibleReviewRun = `mnemon-run-v1-${uid(3)}`
+  const parentlessReviewRun = `mnemon-run-v1-${uid(6)}`
   const crashedWriteRun = `mnemon-run-v1-${uid(4)}`
   const stubTask = `mnemon-task-v1-${uid(5)}`
   const headers = [
@@ -208,6 +209,7 @@ it('skips idle-review orphan archival when includeIdleReviews is false while sti
     { id: reviewOwnerId },
     { id: reviewChildId, origin: 'subagent', parentSession: reviewOwnerId, delegationDepth: 1 },
     { id: visibleReviewRun, origin: 'subagent', parentSession: parentId, delegationDepth: 1 },
+    { id: parentlessReviewRun, origin: 'subagent', parentSession: 'deleted-parent', delegationDepth: 1 },
     { id: crashedWriteRun, origin: 'subagent', parentSession: parentId, delegationDepth: 1 },
     { id: stubTask },
   ]
@@ -217,6 +219,7 @@ it('skips idle-review orphan archival when includeIdleReviews is false while sti
     [crashedWriteRun, [{ type: 'user/message', data: { id: 'm2', source: { kind: 'user' }, content: [{ type: 'text', text: '[dsh-mnemon:delegated write]\nRemember.' }] } }, { type: 'turn/start', data: { turn: 1 } }] as HostSessionEvent[]],
     [stubTask, [{ type: 'permission/preset', data: { preset: 'auto' } }] as HostSessionEvent[]],
   ])
+  eventsById.set(parentlessReviewRun, eventsById.get(visibleReviewRun)!)
   const { registry, archiveSession } = fixture()
   const readSession = vi.fn(async (id: string) => ({ session: byId.get(id)!, inheritedEventCount: 0, events: eventsById.get(id) ?? [] }))
   const query = {
@@ -228,4 +231,33 @@ it('skips idle-review orphan archival when includeIdleReviews is false while sti
   expect(archiveSession.mock.calls.map(([id]) => id)).toEqual([crashedWriteRun, stubTask])
   expect(readSession.mock.calls.flat()).not.toContain(reviewOwnerId)
   expect(readSession.mock.calls.flat()).not.toContain(reviewChildId)
+})
+
+it('keeps a task renamed by its user even when they retain the original Mnemon title', async () => {
+  const id = 'mnemon-task-v1-01234567-89ab-4abc-8123-000000000001'
+  const rename = { type: 'session/title', data: { title: 'Mnemon · Save to memory', source: { kind: 'user' } } }
+  const { registry, archiveSession } = fixture()
+  const query = {
+    listSessions: async () => [{ header: { id }, persisted: true, live: false }],
+    readSession: async () => ({ session: { id }, inheritedEventCount: 0, events: [rename, rename] }),
+  }
+  await archiveOrphanedIdleReviews({ get: name => name === 'sessionQuery' ? query : registry }, new AbortController().signal)
+  expect(archiveSession).not.toHaveBeenCalled()
+})
+
+it('keeps a task pinned while startup reads its already archived child', async () => {
+  const id = 'mnemon-task-v1-01234567-89ab-4abc-8123-000000000001'
+  const childId = 'mnemon-run-v1-01234567-89ab-4abc-8123-000000000002'
+  const { registry, archiveSession } = fixture()
+  registry.archivedSessionIds.push(childId)
+  const query = {
+    listSessions: async () => [id, childId].map(id => ({ header: { id }, persisted: true, live: false })),
+    readSession: async (sessionId: string) => {
+      if (sessionId === childId) registry.pinnedSessionIds.push(id)
+      return { session: { id: sessionId }, inheritedEventCount: 0,
+        events: sessionId === id ? [{ type: 'subagent/catalog', data: { childId } }] : [] }
+    },
+  }
+  await archiveOrphanedIdleReviews({ get: name => name === 'sessionQuery' ? query : registry }, new AbortController().signal)
+  expect(archiveSession).not.toHaveBeenCalled()
 })
