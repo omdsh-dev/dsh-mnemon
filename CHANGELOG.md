@@ -6,6 +6,7 @@ This file summarizes each release. Full release notes and published artifacts ar
 
 ## v0.5
 
+- [v0.5.59 · Workspace paths, background sessions and skill suggestions](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.59) · Workspaces with trailing spaces keep their own documents and skills. DSH archives abandoned Mnemon tasks after a restart. You can delete processed skill suggestions and keep the adopted skill and its history.
 - [v0.5.58 · Automatic backups after a restart and settings recovery](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.58)
 - [v0.5.57 · Smaller Starter browser bundle](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.57)
 - [v0.5.56 · Consistent Web UI tooltips and clearer Runtime errors](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.56)

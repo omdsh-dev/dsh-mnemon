@@ -41,6 +41,7 @@ dsh-mnemon 为 DeepSeek Harness 提供三类记忆：每一轮都会用到的**�
 
 ## 最新变化
 
+- 路径末尾有空格的工作区可以正常使用记忆功能。重启后会归档中断的后台会话，技能进化页也支持删除已处理的建议。[v0.5.59](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.59)
 - [v0.5.58](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.58) · 自动 Git 备份在重启后按上次同步时间续算。设置页读取失败会自动重试，仍然失败时会显示原因。
 - [v0.5.57](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.57) · 缩小 Starter 前端包，保留设置页的八种语言和独立记忆空间工作台的完整翻译。
 - [v0.5.56](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.56) · 统一 Mnemon Web UI 的 DSH 提示气泡，运行时记忆调用缺少参数时给出字段说明与示例。
