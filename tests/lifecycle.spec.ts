@@ -2038,8 +2038,16 @@ describe('Mnemon DSH lifecycle integration', () => {
     const rootListeners = new Map<string, (...args: never[]) => unknown>()
     const createdAgents = new Map<string, HostAgent>()
     createdAgents.set(value.agent.id, value.agent)
+    const renames: Array<{ sessionId: string; title: string }> = []
+    const sessionTitle = {
+      rename: vi.fn((session: HostAgent['session'], title: string) => {
+        const owner = [...createdAgents.values()].find(agent => agent.session === session)
+        renames.push({ sessionId: owner?.id ?? 'unknown', title })
+      }),
+    }
     const makeCtx = () => ({
       on: vi.fn(() => () => undefined),
+      get: vi.fn((name: string) => name === 'sessionTitle' ? sessionTitle : undefined),
       effect: vi.fn((callback: () => (() => unknown) | void) => {
         const cleanup = callback()
         return () => cleanup?.()
@@ -2125,6 +2133,10 @@ describe('Mnemon DSH lifecycle integration', () => {
         guardTools: () => undefined,
       })
       expect(outcome).toEqual({ stopReason: 'error', detail: 'MODEL_ROUTE: rejected [redacted]' })
+      expect(renames).toEqual(expect.arrayContaining([
+        { sessionId: expect.stringMatching(/^mnemon-review-owner-v1-/u), title: 'Mnemon · Idle review' },
+        { sessionId: managedChildId, title: 'Mnemon · Idle review' },
+      ]))
     } finally {
       stop()
       value.stop()

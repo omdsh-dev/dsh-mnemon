@@ -63,7 +63,7 @@ export function isTaskRecord(id: string): boolean {
 
 export function titleTask(agent: HostAgent, title: string): void {
   const service = agent.ctx.get?.('sessionTitle') as { rename?(session: HostAgent['session'], title: string): unknown } | undefined
-  service?.rename?.(agent.session, title)
+  try { service?.rename?.(agent.session, title) } catch { }
 }
 
 export function watchTaskTitle(agent: HostAgent): () => unknown {

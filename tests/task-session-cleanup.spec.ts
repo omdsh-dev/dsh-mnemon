@@ -8,7 +8,7 @@ function fixture(messages: Array<{ id: string; source: { kind: string } }> = [])
     seq: events.length, snapshotEvents: (from, to) => events.slice(from, to),
     eventAt: seq => events[seq], surface: { nodes: [] },
   }
-  const archiveSession = vi.fn(async () => {})
+  const archiveSession = vi.fn(async (_sessionId: string) => {})
   const registry = { archivedSessionIds: [] as string[], pinnedSessionIds: [] as string[], archiveSession }
   const host = { get: () => registry, agents: { get: vi.fn((): unknown => undefined) } }
   return { session, host, registry, archiveSession }
@@ -69,4 +69,195 @@ it('repairs only proven leftover idle-review records and their blank owners', as
   await archiveOrphanedIdleReviews(host, new AbortController().signal)
   expect(archiveSession.mock.calls).toEqual([[ids[0]], [ownerId]])
   expect(readSession.mock.calls.flat()).toEqual([...ids.slice(0, 4), ownerId])
+})
+
+it('archives orphaned managed reviews, blank stubs, and interrupted delegated runs while preserving completed or human sessions', async () => {
+  const uid = (n: number) => `01234567-89ab-4abc-8123-${String(n).padStart(12, '0')}`
+  const parentId = 'user-conversation-1'
+  const managedOwner = `mnemon-review-owner-v1-${uid(1)}`
+  const managedReview = `mnemon-review-v1-${uid(2)}`
+  const stubOwner = `mnemon-review-owner-v1-${uid(3)}`
+  const stubReview = `mnemon-review-v1-${uid(4)}`
+  const stubRun = `mnemon-run-v1-${uid(5)}`
+  const crashedRun = `mnemon-run-v1-${uid(6)}`
+  const disposedRun = `mnemon-run-v1-${uid(7)}`
+  const parentAbortedRun = `mnemon-run-v1-${uid(19)}`
+  const forkedCrashedRun = `mnemon-run-v1-${uid(8)}`
+  const rootLeakedRun = `mnemon-run-v1-${uid(9)}`
+  const parentlessRun = `mnemon-run-v1-${uid(10)}`
+  const completedRun = `mnemon-run-v1-${uid(11)}`
+  const humanContinuedRun = `mnemon-run-v1-${uid(12)}`
+  const renamedRun = `mnemon-run-v1-${uid(13)}`
+  const stubTask = `mnemon-task-v1-${uid(14)}`
+  const interruptedTask = `mnemon-task-v1-${uid(15)}`
+  const interruptedTaskChild = `mnemon-run-v1-${uid(16)}`
+  const restoredCompletedTask = `mnemon-task-v1-${uid(17)}`
+  const completedTaskChild = `mnemon-run-v1-${uid(18)}`
+  const partiallyArchivedTask = `mnemon-task-v1-${uid(20)}`
+  const previouslyArchivedChild = `mnemon-run-v1-${uid(21)}`
+
+  const delegated = (op: string, id = 'dsh-msg-id') => ({
+    type: 'user/message',
+    data: { id, source: { kind: 'user' }, content: [{ type: 'text', text: `[dsh-mnemon:delegated ${op}]\nTask payload.` }] },
+  })
+  const initStub = [
+    { type: 'permission/preset', data: { preset: 'auto' } },
+    { type: 'sandbox/mode', data: { mode: 'read-only', source: 'delegation' } },
+    { type: 'approval/policy', data: { policy: 'never', source: 'delegation' } },
+    { type: 'subagent/model-selection-policy', data: { allowedModels: [] } },
+  ]
+  const headers: Array<{ id: string; origin?: string; parentSession?: string; delegationDepth?: number }> = [
+    { id: parentId },
+    { id: managedOwner },
+    { id: managedReview, origin: 'subagent', parentSession: managedOwner, delegationDepth: 1 },
+    { id: stubOwner },
+    { id: stubReview },
+    { id: stubRun, origin: 'subagent', parentSession: parentId, delegationDepth: 1 },
+    { id: crashedRun, origin: 'subagent', parentSession: parentId, delegationDepth: 1 },
+    { id: disposedRun, origin: 'subagent', parentSession: parentId, delegationDepth: 1 },
+    { id: parentAbortedRun, origin: 'subagent', parentSession: parentId, delegationDepth: 1 },
+    { id: forkedCrashedRun, origin: 'subagent', parentSession: parentId, delegationDepth: 1 },
+    { id: rootLeakedRun },
+    { id: parentlessRun, origin: 'subagent', parentSession: 'deleted-parent', delegationDepth: 1 },
+    { id: completedRun, origin: 'subagent', parentSession: parentId, delegationDepth: 1 },
+    { id: humanContinuedRun, origin: 'subagent', parentSession: parentId, delegationDepth: 1 },
+    { id: renamedRun, origin: 'subagent', parentSession: parentId, delegationDepth: 1 },
+    { id: stubTask },
+    { id: interruptedTask },
+    { id: interruptedTaskChild, origin: 'subagent', parentSession: interruptedTask, delegationDepth: 1 },
+    { id: restoredCompletedTask },
+    { id: completedTaskChild, origin: 'subagent', parentSession: restoredCompletedTask, delegationDepth: 1 },
+    { id: partiallyArchivedTask },
+    { id: previouslyArchivedChild, origin: 'subagent', parentSession: partiallyArchivedTask, delegationDepth: 1 },
+  ]
+  const logs = new Map<string, { inheritedEventCount: number; events: HostSessionEvent[] }>([
+    [managedOwner, { inheritedEventCount: 0, events: [...initStub, { type: 'session/title', data: { source: { kind: 'user' }, title: 'Mnemon · Idle review' } }, { type: 'subagent/catalog', data: { childId: managedReview } }] as HostSessionEvent[] }],
+    [managedReview, { inheritedEventCount: 0, events: [...initStub, delegated('review'), { type: 'turn/start', data: { turn: 1 } }] as HostSessionEvent[] }],
+    [stubOwner, { inheritedEventCount: 0, events: initStub as HostSessionEvent[] }],
+    [stubReview, { inheritedEventCount: 0, events: initStub as HostSessionEvent[] }],
+    [stubRun, { inheritedEventCount: 0, events: initStub as HostSessionEvent[] }],
+    [crashedRun, { inheritedEventCount: 0, events: [...initStub, delegated('write'), { type: 'turn/start', data: { turn: 1 } }] as HostSessionEvent[] }],
+    [disposedRun, { inheritedEventCount: 0, events: [...initStub, delegated('skill'), { type: 'turn/start', data: { turn: 1 } }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'disposed' } } } }] as HostSessionEvent[] }],
+    [parentAbortedRun, { inheritedEventCount: 0, events: [...initStub, delegated('write'), { type: 'turn/start', data: { turn: 1 } }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'parent' } } } }] as HostSessionEvent[] }],
+    [forkedCrashedRun, { inheritedEventCount: 3, events: [
+      { type: 'user/message', data: { id: 'p1', source: { kind: 'user' }, content: [{ type: 'text', text: 'Parent turn.' }] } },
+      { type: 'turn/start', data: { turn: 1 } },
+      { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } },
+      delegated('review'),
+      { type: 'turn/start', data: { turn: 2 } },
+    ] as HostSessionEvent[] }],
+    [rootLeakedRun, { inheritedEventCount: 0, events: [delegated('write'), { type: 'turn/start', data: { turn: 1 } }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } }] as HostSessionEvent[] }],
+    [parentlessRun, { inheritedEventCount: 0, events: [delegated('write'), { type: 'turn/start', data: { turn: 1 } }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } }] as HostSessionEvent[] }],
+    [completedRun, { inheritedEventCount: 0, events: [delegated('write'), { type: 'turn/start', data: { turn: 1 } }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } }] as HostSessionEvent[] }],
+    [humanContinuedRun, { inheritedEventCount: 0, events: [delegated('write'), { type: 'turn/start', data: { turn: 1 } }, { type: 'user/message', data: { id: 'human', source: { kind: 'user' }, content: [{ type: 'text', text: 'Continue here' }] } }] as HostSessionEvent[] }],
+    [renamedRun, { inheritedEventCount: 0, events: [delegated('write'), { type: 'session/title', data: { source: { kind: 'user' }, title: 'Keep this run' } }, { type: 'turn/start', data: { turn: 1 } }] as HostSessionEvent[] }],
+    [stubTask, { inheritedEventCount: 0, events: initStub as HostSessionEvent[] }],
+    [interruptedTask, { inheritedEventCount: 0, events: [...initStub, { type: 'session/title', data: { source: { kind: 'user' }, title: 'Mnemon · Save to memory' } }, { type: 'subagent/catalog', data: { childId: interruptedTaskChild } }] as HostSessionEvent[] }],
+    [interruptedTaskChild, { inheritedEventCount: 0, events: [delegated('write'), { type: 'turn/start', data: { turn: 1 } }] as HostSessionEvent[] }],
+    [restoredCompletedTask, { inheritedEventCount: 0, events: [...initStub, { type: 'session/title', data: { source: { kind: 'user' }, title: 'Mnemon · Save to memory' } }, { type: 'subagent/catalog', data: { childId: completedTaskChild } }] as HostSessionEvent[] }],
+    [completedTaskChild, { inheritedEventCount: 0, events: [delegated('write'), { type: 'turn/start', data: { turn: 1 } }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } }] as HostSessionEvent[] }],
+    [partiallyArchivedTask, { inheritedEventCount: 0, events: [...initStub, { type: 'subagent/catalog', data: { childId: previouslyArchivedChild } }] as HostSessionEvent[] }],
+    [previouslyArchivedChild, { inheritedEventCount: 0, events: [delegated('write'), { type: 'turn/start', data: { turn: 1 } }] as HostSessionEvent[] }],
+  ])
+  const { registry, archiveSession } = fixture()
+  registry.archivedSessionIds.push(previouslyArchivedChild)
+  const headerById = new Map(headers.map(header => [header.id, header]))
+  const query = {
+    listSessions: async () => headers.map(header => ({ header, persisted: true, live: false })),
+    readSession: vi.fn(async (id: string) => ({ session: headerById.get(id)!, ...(logs.get(id) ?? { inheritedEventCount: 0, events: [] }) })),
+  }
+  const host = { get: (name: string) => name === 'sessionQuery' ? query : { ...registry, list: () => [] } }
+  await archiveOrphanedIdleReviews(host, new AbortController().signal)
+  const archived = archiveSession.mock.calls.map(([id]) => id)
+  expect(archived).toEqual(expect.arrayContaining([
+    managedOwner,
+    managedReview,
+    stubOwner,
+    stubReview,
+    stubRun,
+    crashedRun,
+    disposedRun,
+    parentAbortedRun,
+    forkedCrashedRun,
+    rootLeakedRun,
+    parentlessRun,
+    stubTask,
+    interruptedTask,
+    interruptedTaskChild,
+    partiallyArchivedTask,
+  ]))
+  expect(archived).toHaveLength(15)
+  expect(archived).not.toContain(parentId)
+  expect(archived).not.toContain(completedRun)
+  expect(archived).not.toContain(humanContinuedRun)
+  expect(archived).not.toContain(renamedRun)
+  expect(archived).not.toContain(restoredCompletedTask)
+  expect(archived).not.toContain(completedTaskChild)
+})
+
+it('skips idle-review orphan archival when includeIdleReviews is false while still archiving crashed non-review runs and task stubs', async () => {
+  const uid = (n: number) => `11234567-89ab-4abc-8123-${String(n).padStart(12, '0')}`
+  const parentId = 'user-conversation-2'
+  const reviewOwnerId = `mnemon-review-owner-v1-${uid(1)}`
+  const reviewChildId = `mnemon-review-v1-${uid(2)}`
+  const visibleReviewRun = `mnemon-run-v1-${uid(3)}`
+  const parentlessReviewRun = `mnemon-run-v1-${uid(6)}`
+  const crashedWriteRun = `mnemon-run-v1-${uid(4)}`
+  const stubTask = `mnemon-task-v1-${uid(5)}`
+  const headers = [
+    { id: parentId },
+    { id: reviewOwnerId },
+    { id: reviewChildId, origin: 'subagent', parentSession: reviewOwnerId, delegationDepth: 1 },
+    { id: visibleReviewRun, origin: 'subagent', parentSession: parentId, delegationDepth: 1 },
+    { id: parentlessReviewRun, origin: 'subagent', parentSession: 'deleted-parent', delegationDepth: 1 },
+    { id: crashedWriteRun, origin: 'subagent', parentSession: parentId, delegationDepth: 1 },
+    { id: stubTask },
+  ]
+  const byId = new Map(headers.map(header => [header.id, header]))
+  const eventsById = new Map<string, HostSessionEvent[]>([
+    [visibleReviewRun, [{ type: 'user/message', data: { id: 'm1', source: { kind: 'user' }, content: [{ type: 'text', text: '[dsh-mnemon:delegated review]\nReview.' }] } }, { type: 'turn/start', data: { turn: 1 } }] as HostSessionEvent[]],
+    [crashedWriteRun, [{ type: 'user/message', data: { id: 'm2', source: { kind: 'user' }, content: [{ type: 'text', text: '[dsh-mnemon:delegated write]\nRemember.' }] } }, { type: 'turn/start', data: { turn: 1 } }] as HostSessionEvent[]],
+    [stubTask, [{ type: 'permission/preset', data: { preset: 'auto' } }] as HostSessionEvent[]],
+  ])
+  eventsById.set(parentlessReviewRun, eventsById.get(visibleReviewRun)!)
+  const { registry, archiveSession } = fixture()
+  const readSession = vi.fn(async (id: string) => ({ session: byId.get(id)!, inheritedEventCount: 0, events: eventsById.get(id) ?? [] }))
+  const query = {
+    listSessions: async () => headers.map(header => ({ header, persisted: true, live: false })),
+    readSession,
+  }
+  const host = { get: (name: string) => name === 'sessionQuery' ? query : { ...registry, list: () => [] } }
+  await archiveOrphanedIdleReviews(host, new AbortController().signal, { includeIdleReviews: () => false })
+  expect(archiveSession.mock.calls.map(([id]) => id)).toEqual([crashedWriteRun, stubTask])
+  expect(readSession.mock.calls.flat()).not.toContain(reviewOwnerId)
+  expect(readSession.mock.calls.flat()).not.toContain(reviewChildId)
+})
+
+it('keeps a task renamed by its user even when they retain the original Mnemon title', async () => {
+  const id = 'mnemon-task-v1-01234567-89ab-4abc-8123-000000000001'
+  const rename = { type: 'session/title', data: { title: 'Mnemon · Save to memory', source: { kind: 'user' } } }
+  const { registry, archiveSession } = fixture()
+  const query = {
+    listSessions: async () => [{ header: { id }, persisted: true, live: false }],
+    readSession: async () => ({ session: { id }, inheritedEventCount: 0, events: [rename, rename] }),
+  }
+  await archiveOrphanedIdleReviews({ get: name => name === 'sessionQuery' ? query : registry }, new AbortController().signal)
+  expect(archiveSession).not.toHaveBeenCalled()
+})
+
+it('keeps a task pinned while startup reads its already archived child', async () => {
+  const id = 'mnemon-task-v1-01234567-89ab-4abc-8123-000000000001'
+  const childId = 'mnemon-run-v1-01234567-89ab-4abc-8123-000000000002'
+  const { registry, archiveSession } = fixture()
+  registry.archivedSessionIds.push(childId)
+  const query = {
+    listSessions: async () => [id, childId].map(id => ({ header: { id }, persisted: true, live: false })),
+    readSession: async (sessionId: string) => {
+      if (sessionId === childId) registry.pinnedSessionIds.push(id)
+      return { session: { id: sessionId }, inheritedEventCount: 0,
+        events: sessionId === id ? [{ type: 'subagent/catalog', data: { childId } }] : [] }
+    },
+  }
+  await archiveOrphanedIdleReviews({ get: name => name === 'sessionQuery' ? query : registry }, new AbortController().signal)
+  expect(archiveSession).not.toHaveBeenCalled()
 })

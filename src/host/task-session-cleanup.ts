@@ -1,11 +1,15 @@
 import type { HostSession, HostSessionEvent } from './dsh.ts'
 import { sessionEvents } from './session-events.ts'
-import { delegatedTaskLine } from './subagent.ts'
+import { DELEGATED_OPERATIONS } from './subagent.ts'
 
 const UUID_V4 = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 const reviewSession = new RegExp(`^mnemon-review-v1-${UUID_V4}$`, 'u')
 const reviewOwner = new RegExp(`^mnemon-review-owner-v1-${UUID_V4}$`, 'u')
 const reviewPrompt = new RegExp(`^mnemon-review-${UUID_V4}$`, 'u')
+const taskSession = new RegExp(`^mnemon-task-v1-${UUID_V4}$`, 'u')
+const runSession = new RegExp(`^mnemon-run-v1-${UUID_V4}$`, 'u')
+const delegatedPrompt = new RegExp(`^\\[dsh-mnemon:delegated (${DELEGATED_OPERATIONS.join('|')})\\]\\n`, 'u')
+const IDLE_REVIEW_TITLE = 'Mnemon · Idle review'
 
 export function isIdleReviewOwner(id: string): boolean { return reviewOwner.test(id) }
 
@@ -21,10 +25,27 @@ export interface TaskSessionArchiveHost {
   agents?: { get?(id: string): unknown }
 }
 
-function userMessage(event: HostSessionEvent): { id?: string; content?: Array<{ type?: string; text?: string }> } | undefined {
+export interface OrphanArchivalOptions {
+  includeIdleReviews?: () => boolean
+}
+
+type UserMessageRecord = { id?: string; content?: Array<{ type?: string; text?: string }> }
+
+function userMessage(event: HostSessionEvent): UserMessageRecord | undefined {
   if (event.type !== 'user/message') return undefined
   const message = (event.data.message ?? event.data) as { id?: string; source?: { kind?: string }; content?: Array<{ type?: string; text?: string }> }
   return message.source?.kind === 'user' ? message : undefined
+}
+
+function liveAgentLookup(host: TaskSessionArchiveHost | undefined): { get?(id: string): unknown } | undefined {
+  const service = host?.get?.('agents') as { get?(id: string): unknown } | undefined
+  if (typeof service?.get === 'function') return service
+  try {
+    const direct = host?.agents
+    return typeof direct?.get === 'function' ? direct : undefined
+  } catch {
+    return undefined
+  }
 }
 
 export async function archiveTaskSession(
@@ -42,7 +63,7 @@ export async function archiveTaskSession(
     const message = userMessage(event)
     if (message !== undefined && (taskMessageId === undefined || message.id !== taskMessageId)) return false
   }
-  if (host?.agents?.get?.(id) !== undefined) return false
+  if (liveAgentLookup(host)?.get?.(id) !== undefined) return false
   try {
     await registry.archiveSession(id)
     return true
@@ -51,38 +72,203 @@ export async function archiveTaskSession(
   }
 }
 
-type ReviewHeader = { id: string; origin?: string; parentSession?: string; delegationDepth?: number }
+type SessionHeader = { id: string; origin?: string; parentSession?: string; delegationDepth?: number }
 
-function isReviewRoot(header: ReviewHeader): boolean {
+function isRootHeader(header: SessionHeader): boolean {
   return header.origin === undefined && header.parentSession === undefined && (header.delegationDepth ?? 0) === 0
-    && (reviewSession.test(header.id) || isIdleReviewOwner(header.id))
 }
 
-export async function archiveOrphanedIdleReviews(host: TaskSessionArchiveHost, signal: AbortSignal): Promise<void> {
+function isManagedReviewHeader(header: SessionHeader): boolean {
+  return reviewSession.test(header.id) && header.origin === 'subagent'
+    && typeof header.parentSession === 'string' && isIdleReviewOwner(header.parentSession)
+    && (header.delegationDepth ?? 0) === 1
+}
+
+function isReviewCandidate(header: SessionHeader): boolean {
+  return (isRootHeader(header) && (reviewSession.test(header.id) || isIdleReviewOwner(header.id)))
+    || isManagedReviewHeader(header)
+}
+
+function isTaskRootHeader(header: SessionHeader): boolean {
+  return taskSession.test(header.id) && isRootHeader(header)
+}
+
+function isMnemonTitle(title: unknown): boolean {
+  return typeof title === 'string' && title.startsWith('Mnemon ')
+}
+
+function hasCustomUserTitle(events: readonly HostSessionEvent[], allowed: (title: unknown) => boolean): boolean {
+  let titled = false
+  for (const event of events) {
+    if (event.type !== 'session/title') continue
+    if ((event.data.source as { kind?: string } | undefined)?.kind === 'user' && (titled || !allowed(event.data.title))) return true
+    titled = true
+  }
+  return false
+}
+
+function hasAssistantMessage(events: readonly HostSessionEvent[]): boolean {
+  return events.some(event => event.type === 'assistant/message')
+}
+
+function turnState(events: readonly HostSessionEvent[]): { starts: number; ends: number; interruptedAbort: boolean } {
+  let starts = 0
+  let ends = 0
+  let lastReason: unknown
+  for (const event of events) {
+    if (event.type === 'turn/start') starts += 1
+    else if (event.type === 'turn/end') {
+      ends += 1
+      lastReason = event.data.reason
+    }
+  }
+  const reason = typeof lastReason === 'object' && lastReason !== null
+    ? lastReason as { kind?: unknown; reason?: { kind?: unknown } }
+    : undefined
+  const abortKind = reason?.kind === 'aborted' ? reason.reason?.kind : undefined
+  return { starts, ends, interruptedAbort: abortKind === 'disposed' || abortKind === 'parent' }
+}
+
+function delegatedOperationOf(message: UserMessageRecord | undefined): string | undefined {
+  const first = message?.content?.[0]
+  if (first?.type !== 'text' || typeof first.text !== 'string') return undefined
+  return delegatedPrompt.exec(first.text)?.[1]
+}
+
+function catalogChildIds(events: readonly HostSessionEvent[]): string[] {
+  const ids: string[] = []
+  for (const event of events) {
+    if (event.type === 'subagent/catalog' && typeof event.data.childId === 'string') ids.push(event.data.childId)
+  }
+  return ids
+}
+
+function catalogHasForeignChild(events: readonly HostSessionEvent[], valid: (id: string) => boolean): boolean {
+  return events.some(event => event.type === 'subagent/catalog'
+    && (typeof event.data.childId !== 'string' || !valid(event.data.childId)))
+}
+
+type SessionLog = { session: SessionHeader; inheritedEventCount: number; events: HostSessionEvent[] }
+
+function inspectRunLog(log: SessionLog, expectedId: string): { operation?: string; interrupted: boolean } | undefined {
+  if (log.session.id !== expectedId || !runSession.test(log.session.id)) return undefined
+  if (!Number.isSafeInteger(log.inheritedEventCount) || log.inheritedEventCount < 0 || log.inheritedEventCount > log.events.length) return undefined
+  const ownEvents = log.events.slice(log.inheritedEventCount)
+  if (hasCustomUserTitle(ownEvents, isMnemonTitle)) return undefined
+  const messages = ownEvents.flatMap(event => userMessage(event) ?? [])
+  const turns = turnState(ownEvents)
+  const blankStub = messages.length === 0 && turns.starts === 0 && turns.ends === 0 && !hasAssistantMessage(ownEvents)
+  const operation = messages.length === 1 ? delegatedOperationOf(messages[0]) : undefined
+  if (!blankStub && operation === undefined) return undefined
+  return {
+    ...(operation === undefined ? {} : { operation }),
+    interrupted: blankStub || turns.starts === 0 || turns.ends < turns.starts || turns.interruptedAbort,
+  }
+}
+
+export async function archiveOrphanedIdleReviews(
+  host: TaskSessionArchiveHost,
+  signal: AbortSignal,
+  options: OrphanArchivalOptions = {},
+): Promise<void> {
   const registry = host.get?.('workspaceRegistry') as WorkspaceRegistryArchiveHost | undefined
   const query = host.get?.('sessionQuery') as {
-    listSessions?(signal: AbortSignal): Promise<Array<{ header: ReviewHeader; live: boolean; persisted: boolean }>>
-    readSession?(id: string): Promise<{ session: ReviewHeader; inheritedEventCount: number; events: HostSessionEvent[] }>
+    listSessions?(signal: AbortSignal): Promise<Array<{ header: SessionHeader; live: boolean; persisted: boolean }>>
+    readSession?(id: string): Promise<SessionLog>
   } | undefined
   if (typeof registry?.archiveSession !== 'function' || typeof query?.listSessions !== 'function' || typeof query.readSession !== 'function') return
-  const userOwned = (id: string): boolean => Boolean(registry.archivedSessionIds?.includes(id) || registry.pinnedSessionIds?.includes(id)
-    || registry.list?.().some(workspace => workspace.sessionIds?.includes(id)) || host.agents?.get?.(id) !== undefined)
-  for (const { header, live, persisted } of await query.listSessions(signal)) {
+  const archiveSession = registry.archiveSession.bind(registry)
+  const listSessions = query.listSessions.bind(query)
+  const readSession = query.readSession.bind(query)
+  const includeIdleReviews = options.includeIdleReviews ?? (() => true)
+  const agents = liveAgentLookup(host)
+  const isBlocked = (id: string): boolean => Boolean(registry.pinnedSessionIds?.includes(id)
+    || registry.list?.().some(workspace => workspace.sessionIds?.includes(id)) || agents?.get?.(id) !== undefined)
+  const userOwned = (id: string): boolean => Boolean(registry.archivedSessionIds?.includes(id) || isBlocked(id))
+  const listed = await listSessions(signal)
+  if (signal.aborted) return
+  const entryById = new Map(listed.map(entry => [entry.header.id, entry]))
+  const archivedInterruptedRuns = new Set<string>()
+  const taskCandidates: SessionHeader[] = []
+
+  for (const { header, live, persisted } of listed) {
     if (signal.aborted) return
-    if (live || !persisted || !isReviewRoot(header) || userOwned(header.id)) continue
+    if (live || !persisted) continue
+    if (isReviewCandidate(header)) {
+      if (!includeIdleReviews() || userOwned(header.id)) continue
+      try {
+        const log = await readSession(header.id)
+        if (signal.aborted || !includeIdleReviews()) continue
+        if (log.session.id !== header.id || !isReviewCandidate(log.session) || log.inheritedEventCount !== 0 || userOwned(header.id)) continue
+        if (hasCustomUserTitle(log.events, title => title === IDLE_REVIEW_TITLE)) continue
+        const messages = log.events.flatMap(event => userMessage(event) ?? [])
+        const turns = turnState(log.events)
+        const blankStub = messages.length === 0 && turns.starts === 0 && turns.ends === 0 && !hasAssistantMessage(log.events)
+        const owned = isIdleReviewOwner(header.id)
+          ? blankStub && !catalogHasForeignChild(log.events, id => reviewSession.test(id))
+          : blankStub || (messages.length === 1 && delegatedOperationOf(messages[0]) === 'review'
+            && (isManagedReviewHeader(log.session) || reviewPrompt.test(messages[0]?.id ?? '')))
+        if (owned) await archiveSession(header.id)
+      } catch { }
+      continue
+    }
+    if (runSession.test(header.id)) {
+      if (userOwned(header.id)) continue
+      try {
+        const log = await readSession(header.id)
+        if (signal.aborted) return
+        if (userOwned(header.id)) continue
+        const inspected = inspectRunLog(log, header.id)
+        if (inspected === undefined) continue
+        if (inspected.operation === 'review' && !includeIdleReviews()) continue
+        const visibleChild = log.session.origin === 'subagent' && log.session.parentSession !== undefined && entryById.has(log.session.parentSession)
+        if (!inspected.interrupted && visibleChild) continue
+        await archiveSession(header.id)
+        if (inspected.interrupted) archivedInterruptedRuns.add(header.id)
+      } catch { }
+      continue
+    }
+    if (isTaskRootHeader(header)) taskCandidates.push(header)
+  }
+
+  const isInterruptedChild = async (childId: string): Promise<boolean> => {
+    if (archivedInterruptedRuns.has(childId)) return true
+    if (!registry.archivedSessionIds?.includes(childId) || isBlocked(childId)) return false
+    const entry = entryById.get(childId)
+    if (entry === undefined || entry.live || !entry.persisted) return false
     try {
-      const log = await query.readSession(header.id)
+      const log = await readSession(childId)
+      if (signal.aborted) return false
+      const inspected = inspectRunLog(log, childId)
+      if (inspected?.interrupted === true) {
+        archivedInterruptedRuns.add(childId)
+        return true
+      }
+    } catch { }
+    return false
+  }
+
+  for (const header of taskCandidates) {
+    if (signal.aborted) return
+    if (userOwned(header.id)) continue
+    try {
+      const log = await readSession(header.id)
       if (signal.aborted) return
-      if (log.session.id !== header.id || !isReviewRoot(log.session) || log.inheritedEventCount !== 0 || userOwned(header.id)) continue
-      if (log.events.some(event => event.type === 'session/title' && (event.data.source as { kind?: string } | undefined)?.kind === 'user'
-        && event.data.title !== 'Mnemon · Idle review')) continue
+      if (log.session.id !== header.id || !isTaskRootHeader(log.session) || log.inheritedEventCount !== 0 || userOwned(header.id)) continue
+      if (hasCustomUserTitle(log.events, isMnemonTitle)) continue
       const messages = log.events.flatMap(event => userMessage(event) ?? [])
-      const owned = isIdleReviewOwner(header.id)
-        ? messages.length === 0 && log.events.some(event => event.type === 'subagent/catalog'
-          && typeof event.data.childId === 'string' && reviewSession.test(event.data.childId))
-        : messages.length === 1 && reviewPrompt.test(messages[0]?.id ?? '')
-          && messages[0]?.content?.[0]?.type === 'text' && messages[0].content[0].text?.startsWith(delegatedTaskLine('review') + '\n')
-      if (owned) await registry.archiveSession(header.id)
+      const turns = turnState(log.events)
+      if (messages.length !== 0 || turns.starts !== 0 || turns.ends !== 0 || hasAssistantMessage(log.events)) continue
+      if (catalogHasForeignChild(log.events, id => runSession.test(id))) continue
+      const children = catalogChildIds(log.events)
+      let allInterrupted = true
+      for (const childId of children) {
+        if (!await isInterruptedChild(childId)) {
+          allInterrupted = false
+          break
+        }
+      }
+      if (allInterrupted && !signal.aborted && !userOwned(header.id)) await archiveSession(header.id)
     } catch { }
   }
 }

@@ -56,10 +56,10 @@ const CHILD_STEP = 'Run the maintenance step.'
 /** Only the model is scripted: the subagent runtime, tools, storage and Session persistence are real. */
 class ScriptedAdapter extends LlmAdapter {
   private calls = 0
-  constructor(private readonly respond: (options: GenerateOptions) => Reply) { super() }
+  constructor(private readonly respond: (options: GenerateOptions) => Reply | Promise<Reply>) { super() }
 
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    const reply = this.respond(options)
+    const reply = await this.respond(options)
     const id = `call-${++this.calls}` as Extract<StreamChunk, { type: 'tool-call-delta' }>['id']
     if (typeof reply === 'string') {
       yield { type: 'block-start', index: 0, blockType: 'text' }
@@ -111,15 +111,15 @@ async function acpSessionList(ctx: Context): Promise<() => Promise<string[]>> {
  * conversations, and `plain`: a finished session created as main created a task Agent's, through
  * `agents.create` with only a cwd, which ACP lists. ACP leaves out a session that is still attached.
  */
-async function host(reply?: (project: string) => Record<string, unknown>, followup?: (options: GenerateOptions) => Reply | undefined) {
+async function host(reply?: (project: string) => Record<string, unknown>, followup?: (options: GenerateOptions) => Reply | Promise<Reply> | undefined) {
   const f = await compositionFixture({ taskAgentModel: { mode: 'fixed', provider: 'scripted', model: 'fixture' } })
   const project = (await f.memorySpace()).id
   const ctx = new Context()
   let stop: (() => void) | undefined
   const completionRequests = new Map<string, string>()
   disposers.push(async () => { stop?.(); await ctx.fiber.dispose(); await f.dispose() })
-  const adapter = new ScriptedAdapter(options => {
-    const next = followup?.(options)
+  const adapter = new ScriptedAdapter(async options => {
+    const next = await followup?.(options)
     if (next !== undefined) return next
     if (options.sessionId === 'plain') return 'Noted.'
     if (options.messages.some(message => message.role === 'user' && text(message).includes(CHILD_STEP))) return 'Maintenance step done.'
@@ -859,6 +859,100 @@ it('archives newly finished task shells, preserving historical and explicitly re
   expect(archived).not.toContain(saved.sessionId)
   const resumed = await h.ctx.agents.resume({ resumeSessionId: SessionId(saved.sessionId), agentOptions: { provider: 'scripted', model: 'fixture' } })
   await resumed.dispose()
+}, 30_000)
+
+it.skipIf(!managedActivations)('archives orphaned blank task shells and interrupted delegated children on restart while preserving user-restored completed tasks (issue 763)', async () => {
+  const childStarted = Promise.withResolvers<void>()
+  const h = await host(undefined, options => {
+    if (!options.messages.some(message => message.role === 'user' && text(message).includes('INTERRUPTED_SAVE'))) return undefined
+    childStarted.resolve()
+    return new Promise<Reply>((_resolve, reject) => {
+      const abort = () => reject(options.signal?.reason ?? new Error('aborted'))
+      if (options.signal?.aborted) abort()
+      else options.signal?.addEventListener('abort', abort, { once: true })
+    })
+  })
+  const archived: string[] = []
+  const agents = h.ctx as unknown as {
+    agents: {
+      create(options: object): Promise<{ agent: HostAgent; dispose(): Promise<void> }>
+    }
+  }
+  const blankTaskId = 'mnemon-task-v1-11111111-1111-4111-8111-111111111111'
+  const crashedTaskId = 'mnemon-task-v1-22222222-2222-4222-8222-222222222222'
+  const blankReviewOwnerId = 'mnemon-review-owner-v1-44444444-4444-4444-8444-444444444444'
+  const crashedManagedReviewId = 'mnemon-review-v1-55555555-5555-4555-8555-555555555555'
+
+  const blankTask = await agents.agents.create({
+    sessionId: SessionId(blankTaskId),
+    meta: { cwd: h.f.workspace },
+    agentOptions: { provider: 'scripted', model: 'fixture' },
+  })
+  blankTask.agent.session.append?.('permission/preset', { preset: 'auto' })
+  await blankTask.dispose()
+
+  const crashedTask = await agents.agents.create({
+    sessionId: SessionId(crashedTaskId),
+    meta: { cwd: h.f.workspace },
+    agentOptions: { provider: 'scripted', model: 'fixture' },
+  })
+  const controller = new AbortController()
+  const run = await startSubagent(h.dsh.subagents, h.dsh.agents, 'spawn', {
+    parent: crashedTask.agent,
+    label: 'Save to memory',
+    prompt: [{ type: 'text', text: '[dsh-mnemon:delegated write]\nINTERRUPTED_SAVE' }],
+    signal: controller.signal,
+    maxDepth: 1,
+  }, h.dsh)
+  await childStarted.promise
+  controller.abort()
+  await run.result.catch(() => undefined)
+  await run.dispose()
+  await crashedTask.dispose()
+
+  const blankOwner = await agents.agents.create({
+    sessionId: SessionId(blankReviewOwnerId),
+    meta: { cwd: h.f.workspace },
+    agentOptions: { provider: 'scripted', model: 'fixture' },
+  })
+  blankOwner.agent.session.append?.('permission/preset', { preset: 'auto' })
+  await blankOwner.dispose()
+
+  const crashedReview = await agents.agents.create({
+    sessionId: SessionId(crashedManagedReviewId),
+    meta: { cwd: h.f.workspace, origin: 'subagent', parentSession: blankReviewOwnerId, delegationDepth: 1 },
+    agentOptions: { provider: 'scripted', model: 'fixture' },
+  })
+  crashedReview.agent.session.append?.('user/message', createUserMessage({
+    content: [{ type: 'text', text: '[dsh-mnemon:delegated review]\nInterrupted review.' }],
+    source: { kind: 'user' },
+  }), { surfaceOp: 'append' })
+  crashedReview.agent.session.append?.('turn/start', { turn: 1 })
+  await crashedReview.dispose()
+
+  const completed = await h.lifecycle.superviseTask('', CANDIDATE, undefined, h.f.workspace)
+
+  h.ctx.provide('workspaceRegistry', {
+    get: (id: string) => id === 'ws-1' ? { id: 'ws-1', path: h.f.workspace, title: 'Workspace', sessionIds: ['plain'] } : undefined,
+    list: () => [{ id: 'ws-1', path: h.f.workspace, title: 'Workspace', sessionIds: ['plain'] }],
+    get archivedSessionIds() { return archived },
+    archiveSession: async (sessionId: string) => {
+      if (!archived.includes(sessionId)) archived.push(sessionId)
+    },
+  })
+  h.restartMnemon()
+  await vi.waitFor(() => {
+    expect(archived).toEqual(expect.arrayContaining([
+      blankTaskId,
+      crashedTaskId,
+      run.id,
+      blankReviewOwnerId,
+      crashedManagedReviewId,
+    ]))
+  }, { timeout: 5_000 })
+  expect(archived).not.toContain('plain')
+  expect(archived).not.toContain(completed.sessionId)
+  expect(archived).not.toContain(completed.runId)
 }, 30_000)
 })
 

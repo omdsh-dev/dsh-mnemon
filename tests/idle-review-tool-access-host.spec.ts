@@ -617,13 +617,19 @@ it('runs visible spawn idle reviews and skips orphan archival when silent mode i
   const f = await fixture('spawn', false, false, false, true, { silent: false })
   try {
     const archiveSession = vi.fn(async () => {})
-    const listSessions = vi.fn(async () => [])
+    const leftoverReview = 'mnemon-review-v1-01234567-89ab-4abc-8123-000000000001'
+    const leftoverOwner = 'mnemon-review-owner-v1-01234567-89ab-4abc-8123-000000000002'
+    const listSessions = vi.fn(async () => [
+      { header: { id: leftoverOwner }, persisted: true, live: false },
+      { header: { id: leftoverReview, origin: 'subagent', parentSession: leftoverOwner, delegationDepth: 1 }, persisted: true, live: false },
+    ])
+    const readSession = vi.fn()
     f.ctx.provide('workspaceRegistry', {
       get: (id: string) => id === 'ws-1' ? { id: 'ws-1', path: f.workspace, title: 'Workspace' } : undefined,
       list: () => [{ id: 'ws-1', path: f.workspace, title: 'Workspace', sessionIds: ['parent-denied'] }],
       archiveSession,
     })
-    f.ctx.provide('sessionQuery', { listSessions, readSession: vi.fn() })
+    f.ctx.provide('sessionQuery', { listSessions, readSession })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     await f.turn()
     await f.turn()
@@ -636,7 +642,7 @@ it('runs visible spawn idle reviews and skips orphan archival when silent mode i
     expect(f.parent.session.snapshotEvents()).toContainEqual(expect.objectContaining({
       type: 'subagent/catalog', data: expect.objectContaining({ childId: f.children[0] }),
     }))
-    expect(listSessions).not.toHaveBeenCalled()
+    expect(readSession).not.toHaveBeenCalled()
     expect(archiveSession).not.toHaveBeenCalled()
     await assertReloadable(f)
   } finally { await f.close() }
