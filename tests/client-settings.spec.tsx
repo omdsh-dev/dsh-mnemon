@@ -1760,15 +1760,16 @@ describe('centralized workspace storage settings', () => {
     const input = screen.getByRole('textbox', { name: '排除记忆的工作区' }) as HTMLTextAreaElement
     expect(input.value).toBe('')
     expect(mutate).not.toHaveBeenCalled()
-    fireEvent.change(input, { target: { value: ' /work/private\n~/personal\n/work/private\n' } })
+    const draftPaths = ' /work/private\n~/personal\n/work/private\n/work/private \n  \n/work/private \n'
+    fireEvent.change(input, { target: { value: draftPaths } })
     // Collapse and re-expand preserves the unsaved draft without writing.
     fireEvent.click(toggle)
     expect(screen.queryByRole('textbox', { name: '排除记忆的工作区' })).toBeNull()
     fireEvent.click(toggle)
-    expect((screen.getByRole('textbox', { name: '排除记忆的工作区' }) as HTMLTextAreaElement).value).toBe(' /work/private\n~/personal\n/work/private\n')
+    expect((screen.getByRole('textbox', { name: '排除记忆的工作区' }) as HTMLTextAreaElement).value).toBe(draftPaths)
     expect(mutate).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: '应用' }))
-    await waitFor(() => expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['excludedWorkspaces'], value: ['/work/private', '~/personal'] }]))
+    await waitFor(() => expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['excludedWorkspaces'], value: ['/work/private', '~/personal', '/work/private '] }]))
   })
   it('lets users remove exclusions without modifying storage placement or other settings', async () => {
     const { scope, mutate } = settings({ excludedWorkspaces: ['/work/private'], storageScope: 'workspaces' })

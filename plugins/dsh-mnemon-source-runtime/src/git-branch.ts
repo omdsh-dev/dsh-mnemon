@@ -112,9 +112,19 @@ export function gitEnvironment(environment: NodeJS.ProcessEnv = process.env): No
   return sanitized
 }
 
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
 export function resolveGitBranch(cwd?: string): string | undefined {
-  const root = cwd?.trim()
-  if (root === undefined || root === '') return undefined
+  if (cwd === undefined) return undefined
+  const trimmed = cwd.trim()
+  if (trimmed === '') return undefined
+  const root = trimmed === cwd || isDirectory(cwd) ? cwd : trimmed
   const fast = readGitHeadFast(root)
   if (fast.hit) return fast.branch
   try {

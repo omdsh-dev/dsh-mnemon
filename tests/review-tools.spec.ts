@@ -13,6 +13,7 @@ import { IdleReviewWatermarkStore } from '../src/host/idle-review-watermark.ts'
 import { POST_TURN_REVIEW_POLICY, scoreReviewActivity } from '../src/host/review-activity.ts'
 import { reviewCheckpoint } from '../src/host/review-checkpoint.ts'
 import { idleReviewBlockReason, reviewLayerPolicy, startGuardedChild, startGuardedReview, type ReviewToolHost } from '../src/host/review-tools.ts'
+import { resolveConfig } from '../src/host/config.ts'
 import { WorkspaceMemoryPolicy } from '../src/host/workspace-exclusion.ts'
 import { sessionLog } from './fixtures/session-log.ts'
 
@@ -581,6 +582,18 @@ describe('workspace memory exclusion policy', () => {
     })
     expect(policy.forAgent(agent('resumed-child', other, 'parent'))).toEqual({ excluded: true })
     expect(policy.forAgent(agent('unknown-child', other, 'unknown'))).toEqual({ excluded: false, reason: 'workspace-unavailable' })
+  })
+
+  it.skipIf(process.platform === 'win32')('matches an existing workspace whose path ends with whitespace', () => {
+    const { root, excluded } = paths()
+    const trailing = join(root, 'excluded ')
+    mkdirSync(trailing)
+    const config = resolveConfig({ excludedWorkspaces: [trailing] })
+    expect(config.excludedWorkspaces).toEqual([trailing])
+    const policy = new WorkspaceMemoryPolicy(() => config.excludedWorkspaces)
+    expect(policy.forWorkspace(trailing)).toEqual({ excluded: true })
+    expect(policy.forAgent(agent('trailing', trailing))).toEqual({ excluded: true })
+    expect(policy.forWorkspace(excluded)).toEqual({ excluded: false })
   })
 })
 

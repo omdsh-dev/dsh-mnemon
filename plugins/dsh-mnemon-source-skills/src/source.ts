@@ -19,8 +19,8 @@ export interface Config {
 }
 
 function workspace(scope: { workspaceId?: string }): string | undefined {
-  const value = scope.workspaceId?.trim()
-  return value === undefined || value === '' ? undefined : value
+  const value = scope.workspaceId
+  return value === undefined || value.trim() === '' ? undefined : value
 }
 
 function optionalText(value: MemoryJsonValue | undefined, label: string, maximum: number): string | undefined {
@@ -178,6 +178,9 @@ function reviewRecord(value: MemoryJsonValue): ReviewRecordInput {
   const review = record(input.review ?? null, 'review')
   const trajectory = record(input.trajectory ?? null, 'trajectory')
   const stats = record(trajectory.stats ?? null, 'trajectory stats')
+  const workspace = trajectory.workspace ?? ''
+  if (typeof workspace !== 'string') throw new Error('workspace must be a string')
+  if (workspace.length > 2_000) throw new Error('workspace is too long (max 2000 characters)')
   const outcome = review.outcome
   if (outcome !== 'suggested' && outcome !== 'nothing' && outcome !== 'error') throw new Error('review outcome is invalid')
   const steps = trajectory.steps
@@ -204,7 +207,7 @@ function reviewRecord(value: MemoryJsonValue): ReviewRecordInput {
     trajectory: {
       sessionId: text(trajectory.sessionId, 'sessionId', 300)!,
       ...(optionalText(trajectory.sessionTitle, 'sessionTitle', 300) === undefined ? {} : { sessionTitle: optionalText(trajectory.sessionTitle, 'sessionTitle', 300)! }),
-      ...(optionalText(trajectory.workspace, 'workspace', 2_000) === undefined ? {} : { workspace: optionalText(trajectory.workspace, 'workspace', 2_000)! }),
+      ...(workspace.trim() === '' ? {} : { workspace }),
       startedAt: text(trajectory.startedAt, 'startedAt', 64)!, endedAt: text(trajectory.endedAt, 'endedAt', 64)!,
       stats: {
         turns: Number(stats.turns) || 0, userCharacters: Number(stats.userCharacters) || 0, toolCalls: Number(stats.toolCalls) || 0,

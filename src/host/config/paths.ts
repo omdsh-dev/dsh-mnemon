@@ -13,6 +13,10 @@ export interface StorageRoot {
   withExclusive<T>(operation: () => T | Promise<T>): Promise<T>
 }
 
+export function nonBlankPath(value: string | undefined): string | undefined {
+  return value === undefined || value.trim() === '' ? undefined : value
+}
+
 export function isUserHomePath(value: string): boolean {
   return value === '~' || /^~[/\\]/u.test(value)
 }
@@ -52,13 +56,19 @@ export function createStorageRoot(config: Pick<ResolvedConfig, 'storageScope' | 
 
 export const WORKSPACE_MEMORY_EXCLUDED = 'Memory is disabled for this workspace by excludedWorkspaces. Remove the workspace from that setting to resume memory participation; existing data is retained.'
 
-function existingWorkspace(path: string | undefined): string | undefined {
-  if (path === undefined || path.trim() === '') return undefined
-  const expanded = expandUserPath(path.trim())
+function existingDirectory(path: string): string | undefined {
   try {
-    const canonical = canonicalWorkspacePath(expanded)
+    const canonical = canonicalWorkspacePath(expandUserPath(path))
     return statSync(canonical).isDirectory() ? canonical : undefined
   } catch { return undefined }
+}
+
+function existingWorkspace(path: string | undefined): string | undefined {
+  if (path === undefined || path.trim() === '') return undefined
+  const exact = existingDirectory(path)
+  if (exact !== undefined) return exact
+  const trimmed = path.trim()
+  return trimmed === path ? undefined : existingDirectory(trimmed)
 }
 
 export class WorkspaceMemoryPolicy {

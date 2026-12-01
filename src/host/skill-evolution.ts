@@ -2,6 +2,7 @@ import { findSessionEvent, reverseSessionEvents, sessionTurnEvents } from './ses
 import { SkillAutoAdoption, AutomaticSkillStop, hashSkillCases, hashSkillDraft } from './skill-auto-adoption.ts'
 import { accessSync, constants, statSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { nonBlankPath } from './config/paths.ts'
 import { MAX_SKILL_BYTES } from 'dsh-mnemon-source-skills/contracts'
 import type {
   BacktestRun, DraftView, EvalCase, EvidencePack, ReviewLogEntry, ReviewRecordInput, ReviewRecordResult, RunTarget, SkillCatalog, SkillDocument, SkillDraft, SkillRootKind, SkillSuggestion, Trajectory,
@@ -265,7 +266,7 @@ export class SkillEvolution {
     state.window = new TrajectoryWindow()
     const turn = window.lastTurn
     if (turn !== undefined) state.reviewing = turn
-    const workspace = agent.session.header?.cwd?.trim() || undefined
+    const workspace = nonBlankPath(agent.session.header?.cwd)
     const steps = window.steps()
     const stats = window.stats()
     const score = window.score()
