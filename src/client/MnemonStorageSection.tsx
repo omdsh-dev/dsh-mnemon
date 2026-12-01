@@ -103,7 +103,7 @@ export function MnemonStorageSection(props: MnemonStorageSectionProps): JSX.Elem
   const value = props.value ?? {}
   const excludedCount = (value.excludedWorkspaces ?? []).length
   const exclusion = useStaged({ paths: (value.excludedWorkspaces ?? []).join('\n') }, async draft => {
-    await props.scope.mutate([{ op: 'set', path: ['excludedWorkspaces'], value: [...new Set(draft.paths.split(/\r?\n/u).map(path => path.trim()).filter(Boolean))] }])
+    await props.scope.mutate([{ op: 'set', path: ['excludedWorkspaces'], value: [...new Set(draft.paths.split(/\r?\n/u).map(path => path.trimStart()).filter(Boolean))] }])
     props.onSaved()
   })
   const saved = storageDraft(value)

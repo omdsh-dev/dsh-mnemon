@@ -585,7 +585,7 @@ describe('workspace memory exclusion policy', () => {
   })
 
   it.skipIf(process.platform === 'win32')('matches an existing workspace whose path ends with whitespace', () => {
-    const { root, other } = paths()
+    const { root, excluded } = paths()
     const trailing = join(root, 'excluded ')
     mkdirSync(trailing)
     const config = resolveConfig({ excludedWorkspaces: [trailing] })
@@ -593,7 +593,7 @@ describe('workspace memory exclusion policy', () => {
     const policy = new WorkspaceMemoryPolicy(() => config.excludedWorkspaces)
     expect(policy.forWorkspace(trailing)).toEqual({ excluded: true })
     expect(policy.forAgent(agent('trailing', trailing))).toEqual({ excluded: true })
-    expect(policy.forWorkspace(other)).toEqual({ excluded: false })
+    expect(policy.forWorkspace(excluded)).toEqual({ excluded: false })
   })
 })
 

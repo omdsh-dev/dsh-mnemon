@@ -176,6 +176,13 @@ describe('Skills Source', () => {
         mode: 'read', operation: 'catalog', input: null, confirmed: false,
       })
       expect(plainCatalog.value).toMatchObject({ projectRoot: plainWorkspace, skills: [] })
+      const client = await runner.managementClient('source:skills', { storage: 'custom', workspaceId: trailingWorkspace })
+      const at = '2026-10-26T00:00:00Z'
+      await client.mutate('review-record', {
+        review: { at, sessionId: 'test', outcome: 'nothing' },
+        trajectory: { workspace: trailingWorkspace, sessionId: 'test', startedAt: at, endedAt: at, steps: [], stats: {} },
+      }, { confirmed: true })
+      await expect(client.read('trajectories', { sessionId: 'test' })).resolves.toMatchObject({ value: [{ workspace: trailingWorkspace }] })
     } finally { await runner.dispose(); rmSync(directory, { recursive: true, force: true }) }
   })
 })
