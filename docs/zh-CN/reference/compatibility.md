@@ -46,7 +46,7 @@ Git 同步保留原有设置与载荷格式。保存的默认提交者组合现�
 
 ### 已发布的 DSH 0.2.2 RC5
 
-当宿主管理子 Agent 归属时，自动 `spawn` 空闲复盘会通过 DSH 托管的子 Agent 执行，由一个空白任务会话承载。复盘运行时隐藏在主侧栏和原对话的子 Agent 列表之外。空白任务会话不发出模型请求。完成后，DSH 归档保留任务历史。启动时 Mnemon 会核对任务提示，再补归档遗留在「未分组」的自动复盘记录。已固定、分组、正在使用或被用户继续的会话会保留。 [Issue #687](https://github.com/omdsh-dev/dsh-mnemon/issues/687)
+当宿主管理子 Agent 归属时，自动 `spawn` 空闲复盘会通过 DSH 托管的子 Agent 执行，由标题为 `Mnemon · Idle review` 的空白任务会话承载。复盘运行时隐藏在主侧栏和原对话的子 Agent 列表之外。空白任务会话不发出模型请求。完成后，DSH 归档保留任务历史。启动时 Mnemon 会核对会话日志，再补归档遗留在「未分组」的静默自动复盘记录（含托管子会话与未登记子代理前的空白空壳），以及宿主中途重启或崩溃遗留的中断/无父会话 `mnemon-run-v1-*` 子会话与未完成 `mnemon-task-v1-*` 空壳。已完成的手动恢复任务，以及已固定、分组、正在使用、改名或被用户继续的会话会保留。 [Issue #687](https://github.com/omdsh-dev/dsh-mnemon/issues/687)、[Issue #763](https://github.com/omdsh-dev/dsh-mnemon/issues/763)
 
 ### 已发布的 DSH 0.2.2 RC2
 

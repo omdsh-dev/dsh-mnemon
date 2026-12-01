@@ -962,15 +962,14 @@ export class MnemonLifecycle {
   start(): () => void {
     this.coordinator.setIsolatedReviewRunner?.(request => this.runIsolatedReview(request))
     const repair = new AbortController()
-    const repairScope = this.config.idleReview.silent && activationOwned(this.ctx.subagents) && typeof this.ctx.inject === 'function'
-      ? this.ctx.inject(['workspaceRegistry', 'sessionQuery'], ctx => {
-        if (this.config.idleReview.silent && !repair.signal.aborted) {
-          void archiveOrphanedIdleReviews(ctx, repair.signal).catch(() => undefined)
+    const repairScope = typeof this.ctx.inject === 'function'
+      ? this.ctx.inject(['agents', 'workspaceRegistry', 'sessionQuery'], ctx => {
+        if (!repair.signal.aborted) {
+          void archiveOrphanedIdleReviews(ctx, repair.signal, { includeIdleReviews: () => this.config.idleReview.silent }).catch(() => undefined)
         }
       }) as { dispose?(): unknown } | undefined
       : undefined
     const stopChanged = this.runtimeSource?.onChanged?.(() => {
-      if (!this.config.idleReview.silent) repair.abort()
       for (const policy of this.workspacePolicies.values()) policy.update()
       for (const memory of this.memoryTurns.values()) if (memory.excluded) memory.end()
       for (const { lifecycle } of this.owners.values()) lifecycle.configurationChanged()
@@ -1718,6 +1717,7 @@ export class MnemonLifecycle {
     const owner = await this.ctx.agents.create({ sessionId: ownerId, meta, agentOptions, signal: request.signal, setup: mountPreset })
     let run: HostSubagentRun | undefined
     try {
+      titleTask(owner.agent, 'Mnemon · Idle review')
       run = await withReservedChild(owner.agent, () => startSubagent(this.ctx.subagents, this.ctx.agents, request.provider, {
         parent: owner.agent, label: 'Idle review', cwd, prompt, agentOptions, maxDepth: 1, signal: request.signal,
       }, this.ctx, setup), true, request.sessionId)

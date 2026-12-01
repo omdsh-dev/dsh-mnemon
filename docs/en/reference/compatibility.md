@@ -46,7 +46,7 @@ What those hosts needed is kept under [Older DSH hosts](#older-dsh-hosts). How e
 
 ### Published DSH 0.2.2 RC5
 
-Automatic `spawn` idle review uses a DSH-managed child under a blank task owner when the Host manages subagent ownership. The reviewer stays out of the main sidebar and the reviewed conversation's Subagent list while it runs. The task owner makes no model requests. After completion, DSH's archive retains the task history. On startup, Mnemon also archives leftover ungrouped review records after verifying their original task prompt. Pinned, grouped, active or user-continued sessions are preserved. [Issue #687](https://github.com/omdsh-dev/dsh-mnemon/issues/687)
+Automatic `spawn` idle review uses a DSH-managed child under a blank task owner titled `Mnemon · Idle review` when the Host manages subagent ownership. The reviewer stays out of the main sidebar and the reviewed conversation's Subagent list while it runs. The task owner makes no model requests. After completion, DSH's archive retains the task history. On startup, Mnemon also archives leftover ungrouped silent review records (including managed children and blank pre-catalog stubs) as well as interrupted or parentless `mnemon-run-v1-*` workers and their incomplete `mnemon-task-v1-*` shells after verifying their logs. Completed user-restored tasks and pinned, grouped, active, renamed, or user-continued sessions are preserved. [Issue #687](https://github.com/omdsh-dev/dsh-mnemon/issues/687), [Issue #763](https://github.com/omdsh-dev/dsh-mnemon/issues/763)
 
 ### Published DSH 0.2.2 RC2
 
