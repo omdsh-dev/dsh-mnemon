@@ -6,6 +6,7 @@
 
 ## v0.5
 
+- [v0.5.59 · 工作区路径、后台会话与技能建议](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.59) · 路径末尾有空格的工作区能正确读写文档、发现技能。DSH 重启后会归档中断的 Mnemon 后台任务。删除已处理的技能建议时会保留已采纳的技能及其版本历史。
 - [v0.5.58 · 重启后按期备份，设置页读取失败可重试](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.58)
 - [v0.5.57 · 更轻的 Starter 前端包](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.57)
 - [v0.5.56 · 统一界面提示与更清晰的运行时记忆报错](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.56)
