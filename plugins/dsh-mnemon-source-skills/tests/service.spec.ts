@@ -564,6 +564,53 @@ describe('model picks', () => {
     expect(store.draftPreferences().suggestionModels).toEqual({})
   })
 
+  it('deletes processed suggestions across adopted, dismissed, expired, and invalidated states while preserving adopted skills and versions (#768)', async () => {
+    const releasePath = join(home, 'skills', 'release-notes', 'SKILL.md')
+    const lintPath = join(home, 'skills', 'changelog-lint', 'SKILL.md')
+    write(releasePath, skill('release-notes'))
+    write(lintPath, skill('changelog-lint'))
+    const store = service()
+    const input = review()
+    input.suggestions = [
+      { ...input.suggestions[0]!, skillName: 'release-notes', action: 'update' },
+      { ...input.suggestions[0]!, skillName: 'dismissed-skill', action: 'create' },
+      { ...input.suggestions[0]!, skillName: 'expired-skill', action: 'create' },
+      { ...input.suggestions[0]!, skillName: 'changelog-lint', action: 'update' },
+    ]
+    await store.recordReview(workspace, input)
+    const byName = new Map(store.suggestions().map(entry => [entry.skillName, entry.id]))
+    const adoptedContent = skill('release-notes', 'Grouped by component.')
+    const draft = await store.recordDraft(workspace, {
+      suggestionId: byName.get('release-notes')!,
+      skillName: 'release-notes',
+      content: adoptedContent,
+      notes: 'Adopted update.',
+      changes: ['Grouped'],
+      guidance: [],
+    })
+    await store.adoptDraft(workspace, draft.id)
+    await store.dismissSuggestion(byName.get('dismissed-skill')!)
+    const lintHash = store.skill(workspace, 'user-dsh:changelog-lint').hash
+    await store.deleteSkill(workspace, { key: 'user-dsh:changelog-lint', expectedHash: lintHash })
+    const ledgerPath = join(data, 'skills', 'ledger.json')
+    const ledger = JSON.parse(readFileSync(ledgerPath, 'utf8')) as LedgerFile
+    ledger.suggestions.find(entry => entry.id === byName.get('expired-skill'))!.expiresAt = '2001-01-01T00:00:00.000Z'
+    writeFileSync(ledgerPath, JSON.stringify(ledger))
+
+    expect(new Set(store.suggestions().map(entry => entry.status))).toEqual(new Set(['adopted', 'dismissed', 'expired', 'invalidated']))
+    const versionsBefore = store.versions('user-dsh:release-notes')
+    const casesBefore = store.cases()
+    for (const id of byName.values()) {
+      expect(await store.deleteSuggestion(id)).toEqual({ deleted: id })
+    }
+    expect(store.suggestions()).toEqual([])
+    expect(store.drafts()).toEqual([])
+    expect(readFileSync(releasePath, 'utf8')).toBe(adoptedContent)
+    expect(store.versions('user-dsh:release-notes')).toEqual(versionsBefore)
+    expect(store.cases()).toEqual(casesBefore)
+    expect(store.trajectories().every(entry => entry.suggestionIds.length === 0)).toBe(true)
+  })
+
   it('removes deleted suggestion links and counts from every review and trajectory without deleting evidence', async () => {
     write(join(home, 'skills', 'release-notes', 'SKILL.md'), skill('release-notes'))
     const store = service()
