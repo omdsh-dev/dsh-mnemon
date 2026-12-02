@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
-import { CONTINUATION_TEXT, startWithContinuationTurns } from '../src/host/continuation-turn.ts'
+import { CONTINUATION_TEXT, RESULT_RETRY_TEXT, startWithContinuationTurns } from '../src/host/continuation-turn.ts'
 import type { HostAgent, HostPreStepDecision, HostSubagentActivation, HostSubagentResult, HostSubagentRun, HostSubagentsService, HostUserMessage, ToolExecution } from '../src/host/dsh.ts'
 import { startGuardedChild, startGuardedReview } from '../src/host/review-tools.ts'
 import { childComposition, startSubagent } from '../src/host/subagent-start.ts'
@@ -549,11 +549,49 @@ describe('continuation turns for delegated children', () => {
     expect(await child.requestError()({ turn: 1, step: 1, failure, signal: live }, next)).toEqual({ kind: 'retry' })
     expect(child.append).toHaveBeenCalledExactlyOnceWith('user/message', expect.objectContaining({
       source: { kind: 'dsh-mnemon', form: 'instructions' },
-      content: [{ type: 'text', text: expect.stringContaining('Do not repeat completed writes') }],
+      content: [{ type: 'text', text: RESULT_RETRY_TEXT }],
     }), { surfaceOp: 'append' })
+    expect(RESULT_RETRY_TEXT).toContain('Do not repeat completed writes')
+    expect(RESULT_RETRY_TEXT).toContain(']}}')
+    expect(RESULT_RETRY_TEXT).not.toContain('including every final brace and bracket')
     for (const step of [1, 2]) await child.requestError()({ turn: 1, step, failure, signal: live }, next)
     expect(next).toHaveBeenCalledTimes(2)
     expect(child.append).toHaveBeenCalledOnce()
+  })
+
+  it('sends trailing-character guidance once even when a skill file quotes a provider refusal (issue 772)', async () => {
+    const { child } = await started()
+    const next = vi.fn(async () => undefined)
+    const failure = {
+      code: 'MALFORMED_RESPONSE',
+      message: 'Tool call "mnemon_subagent_result": Unexpected non-whitespace character after JSON at position 24198 (line 1 column 24199)\n\nReceived arguments:\n{"requestId":"req-1","result":{"files":[{"path":"agents/openai.yaml","action":"upsert","content":"Troubleshooting: No user query found in messages"}]}}}',
+    }
+    expect(await child.requestError()({ turn: 1, step: 2, failure, signal: live }, next)).toEqual({ kind: 'retry' })
+    expect(child.append).toHaveBeenCalledExactlyOnceWith('user/message', expect.objectContaining({
+      source: { kind: 'dsh-mnemon', form: 'instructions' },
+      content: [{ type: 'text', text: expect.stringContaining('extra trailing character after valid JSON') }],
+    }), { surfaceOp: 'append' })
+    const appended = (child.append.mock.calls[0]![1] as HostUserMessage).content[0]!
+    expect(appended.type === 'text' ? appended.text : '').toContain(']}}')
+    expect(appended.type === 'text' ? appended.text : '').toContain(']}}}')
+    expect(appended.type === 'text' ? appended.text : '').not.toContain('agents/openai.yaml')
+    await child.requestError()({ turn: 1, step: 2, failure, signal: live }, next)
+    expect(next).toHaveBeenCalledOnce()
+    expect(child.append).toHaveBeenCalledOnce()
+  })
+
+  it('does not classify trailing-character text inside untrusted Received arguments as a trailing-JSON error (issue 772)', async () => {
+    const { child } = await started()
+    const next = vi.fn(async () => undefined)
+    const failure = {
+      code: 'MALFORMED_RESPONSE',
+      message: 'Tool call "mnemon_subagent_result": Expected comma or closing brace at position 647\n\nReceived arguments:\n{"requestId":"req-1","result":{"notes":"Unexpected non-whitespace character after JSON"}}',
+    }
+    expect(await child.requestError()({ turn: 1, step: 1, failure, signal: live }, next)).toEqual({ kind: 'retry' })
+    expect(child.append).toHaveBeenCalledExactlyOnceWith('user/message', expect.objectContaining({
+      source: { kind: 'dsh-mnemon', form: 'instructions' },
+      content: [{ type: 'text', text: RESULT_RETRY_TEXT }],
+    }), { surfaceOp: 'append' })
   })
 
   it.each([

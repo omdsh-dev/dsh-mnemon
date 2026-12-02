@@ -120,9 +120,14 @@ export function missingSubagentResultMessage(failure: CapturedToolFailure | unde
     : `${base} (last tool error in ${name}: ${failure.detail})`
 }
 
+function stripReceivedArguments(value: string): string {
+  const index = value.search(/\r?\n\r?\nReceived arguments:\r?\n/u)
+  return index < 0 ? value : value.slice(0, index)
+}
+
 export function subagentFailureDetail(run: HostSubagentRun | undefined, result: HostSubagentResult): string | undefined {
   if (typeof result.diagnostic === 'string') {
-    const diagnostic = safeFailureDetail(result.diagnostic)
+    const diagnostic = safeFailureDetail(stripReceivedArguments(result.diagnostic))
     if (diagnostic !== '') return diagnostic
   }
   const events = run?.localAgent === undefined ? [] : reverseSessionEvents(run.localAgent.session)
@@ -133,7 +138,7 @@ export function subagentFailureDetail(run: HostSubagentRun | undefined, result: 
     const error = (reason as Record<string, unknown>).error
     if (typeof error !== 'object' || error === null || Array.isArray(error)) continue
     const code = typeof (error as Record<string, unknown>).code === 'string' ? String((error as Record<string, unknown>).code) : ''
-    const message = typeof (error as Record<string, unknown>).message === 'string' ? String((error as Record<string, unknown>).message) : ''
+    const message = typeof (error as Record<string, unknown>).message === 'string' ? stripReceivedArguments(String((error as Record<string, unknown>).message)) : ''
     const detail = safeFailureDetail([code, message].filter(Boolean).join(': '))
     if (detail !== '') return detail
   }

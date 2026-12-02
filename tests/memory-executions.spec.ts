@@ -321,6 +321,24 @@ describe('large session hot paths (issue 632)', () => {
       stopReason: 'error',
       diagnostic: 'Authorization: Bearer tok_1234567890 api_key=mysecret sk-secret123456',
     })).toBe('Authorization: Bearer [redacted] api_key=[redacted] [redacted]')
+    expect(subagentFailureDetail({
+      localAgent: {
+        session: longSession([{
+          type: 'turn/end',
+          data: {
+            turn: 1,
+            reason: {
+              error: {
+                code: 'MALFORMED_RESPONSE',
+                message: 'Tool call "mnemon_subagent_result": Unexpected non-whitespace character after JSON at position 24198 (line 1 column 24199)\n\nReceived arguments:\n{"requestId":"req-1","result":{"content":"private skill body"}}',
+              },
+            },
+          },
+        }]),
+      },
+    } as never, { output: [], stopReason: 'error' })).toBe(
+      'MALFORMED_RESPONSE: Tool call "mnemon_subagent_result": Unexpected non-whitespace character after JSON at position 24198 (line 1 column 24199)',
+    )
     expect(toolFailureDetail({
       isError: true,
       error: { message: 'Local sandbox unavailable', info: { code: 'SANDBOX_UNAVAILABLE' } },
