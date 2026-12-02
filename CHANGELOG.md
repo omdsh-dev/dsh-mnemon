@@ -6,6 +6,7 @@ This file summarizes each release. Full release notes and published artifacts ar
 
 ## v0.5
 
+- [v0.5.60 · Skill drafts with attachments](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.60) · When a model adds an extra closing brace after an attachment list, the subagent gets one targeted retry. Draft errors show the parsing failure and omit the raw tool arguments.
 - [v0.5.59 · Workspace paths, background sessions and skill suggestions](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.59) · Workspaces with trailing spaces keep their own documents and skills. DSH archives abandoned Mnemon tasks after a restart. You can delete processed skill suggestions and keep the adopted skill and its history.
 - [v0.5.58 · Automatic backups after a restart and settings recovery](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.58)
 - [v0.5.57 · Smaller Starter browser bundle](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.57)
