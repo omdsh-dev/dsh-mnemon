@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import LlmRuntime, { LlmAdapter, createUserMessage, type ContentBlock, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { LlmAdapter, LlmError, createUserMessage, type ContentBlock, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionQueryEngine from '@deepseek-ai/dsh-session-query'
@@ -1511,4 +1511,138 @@ describe('remember target host (#387)', () => {
     expect(error.message).toContain('memory subagent completed without recording its result (last tool error in mnemon_remember:')
     expect(error.message).toContain(`Memory Space ${JSON.stringify(h.trials)} is switched off`)
   })
+})
+
+describe('malformed completion result host (#772)', () => {
+  const disposers: Array<() => Promise<void>> = []
+  afterEach(async () => { for (const dispose of disposers.splice(0)) await dispose() })
+
+  async function host(stream: (options: GenerateOptions, call: number) => AsyncIterable<StreamChunk>) {
+    const f = await compositionFixture()
+    const ctx = new Context()
+    let calls = 0
+    const seen: GenerateOptions[] = []
+    class ScriptedAdapter extends LlmAdapter {
+      override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+        seen.push(options)
+        yield* stream(options, ++calls)
+      }
+    }
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(JsonlSessionPersistence, { root: join(f.root, 'sessions'), compression: 'none' })
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(SystemPrompt)
+    await loadTools(ctx)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await loadWorkingDirectory(ctx)
+    await ctx.plugin(SubagentRuntime)
+    await ctx.plugin(spawn, { providerName: 'spawn' })
+    ctx.llm.registerAdapter(['scripted'], new ScriptedAdapter())
+    const dshHost = ctx as unknown as HostContextShape
+    const coordinator = new MnemonSubagentCoordinator(dshHost.subagents, f.live, dshHost)
+    const lifecycle = new MnemonLifecycle(dshHost, coordinator, f.config, f.live)
+    registerTools(dshHost, f.live, coordinator, f.extensions)
+    const stop = lifecycle.start()
+    disposers.push(async () => { stop(); await ctx.fiber.dispose(); await f.dispose() })
+    const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'scripted', model: 'fixture' }, { cwd: f.workspace })
+    return { coordinator, parent: parent as unknown as HostAgent, seen }
+  }
+
+  const schema = {
+    type: 'object',
+    properties: {
+      content: { type: 'string' },
+      notes: { type: 'string' },
+      changes: { type: 'array', items: { type: 'string' } },
+      files: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: { path: { type: 'string' }, action: { type: 'string' }, content: { type: 'string' } },
+          required: ['path', 'action'],
+        },
+      },
+    },
+    required: ['content', 'notes', 'changes'],
+  }
+
+  it('recovers a skill draft after an extra trailing brace following files[] and keeps repeated failures bounded', async () => {
+    const recovered = await host(async function* (options, call) {
+      const system = JSON.stringify(options.messages.filter(message => message.role === 'system'))
+      const requestId = system.match(/requestId `([^`]+)`/u)?.[1]
+      if (requestId === undefined) throw new Error('missing completion requestId')
+      const valid = JSON.stringify({
+        requestId,
+        result: {
+          content: '---\nname: bundle-skill\ndescription: Bundle skill.\n---\n',
+          notes: 'Updated supporting yaml.',
+          changes: ['Updated agents/openai.yaml'],
+          files: [{ path: 'agents/openai.yaml', action: 'upsert', content: 'version: 1\n' }],
+        },
+      })
+      if (call === 1) {
+        const malformed = `${valid}}`
+        const id = 'call-1' as Extract<StreamChunk, { type: 'tool-call-delta' }>['id']
+        yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+        yield { type: 'tool-call-delta', index: 0, id, name: 'mnemon_subagent_result', argumentsDelta: malformed }
+        throw new LlmError(
+          `Tool call "mnemon_subagent_result": Unexpected non-whitespace character after JSON at position ${valid.length} (line 1 column ${valid.length + 1})\n\nReceived arguments:\n${malformed}`,
+          'MALFORMED_RESPONSE',
+        )
+      }
+      const id = `call-${call}` as Extract<StreamChunk, { type: 'tool-call-delta' }>['id']
+      yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+      yield { type: 'tool-call-delta', index: 0, id, name: 'mnemon_subagent_result', argumentsDelta: valid }
+      yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: 'mnemon_subagent_result', arguments: valid } }
+      yield { type: 'usage', usage: { inputTokens: 10, outputTokens: 5 } }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
+    })
+
+    const result = await recovered.coordinator.skillTask(
+      recovered.parent,
+      'Mnemon skill draft',
+      'Draft bundle-skill with agents/openai.yaml.',
+      schema,
+      'Write the skill bundle.',
+      new AbortController().signal,
+    )
+    expect(recovered.seen).toHaveLength(2)
+    expect(JSON.stringify(recovered.seen[1]!.messages)).toContain('extra trailing character after valid JSON')
+    expect(result.structured).toEqual({
+      content: '---\nname: bundle-skill\ndescription: Bundle skill.\n---\n',
+      notes: 'Updated supporting yaml.',
+      changes: ['Updated agents/openai.yaml'],
+      files: [{ path: 'agents/openai.yaml', action: 'upsert', content: 'version: 1\n' }],
+    })
+
+    const repeated = await host(async function* (options, call) {
+      const system = JSON.stringify(options.messages.filter(message => message.role === 'system'))
+      const requestId = system.match(/requestId `([^`]+)`/u)?.[1]
+      const malformed = `${JSON.stringify({ requestId, result: { content: 'private-body', notes: '', changes: [], files: [{ path: 'agents/openai.yaml', action: 'upsert', content: 'x' }] } })}}`
+      const id = `call-${call}` as Extract<StreamChunk, { type: 'tool-call-delta' }>['id']
+      yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+      yield { type: 'tool-call-delta', index: 0, id, name: 'mnemon_subagent_result', argumentsDelta: malformed }
+      throw new LlmError(
+        `Tool call "mnemon_subagent_result": Unexpected non-whitespace character after JSON at position ${malformed.length - 1} (line 1 column ${malformed.length})\n\nReceived arguments:\n${malformed}`,
+        'MALFORMED_RESPONSE',
+      )
+    })
+
+    const error = await repeated.coordinator.skillTask(
+      repeated.parent,
+      'Mnemon skill draft',
+      'Draft bundle-skill.',
+      schema,
+      'Write the skill bundle.',
+      new AbortController().signal,
+    ).then(() => undefined, caught => caught)
+    expect(repeated.seen).toHaveLength(2)
+    expect(error).toBeInstanceOf(Error)
+    if (!(error instanceof Error)) throw new Error('expected skillTask to reject')
+    expect(error.message).toContain('MALFORMED_RESPONSE: Tool call "mnemon_subagent_result": Unexpected non-whitespace character after JSON')
+    expect(error.message).not.toContain('Received arguments:')
+    expect(error.message).not.toContain('private-body')
+  }, 30_000)
 })

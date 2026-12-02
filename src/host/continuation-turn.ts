@@ -7,7 +7,14 @@ export const CONTINUATION_TEXT = 'Continue from the tool results above.'
 
 const NO_USER_QUERY = /no user query found in messages/iu
 const MALFORMED_RESULT = /^Tool call "mnemon_subagent_result": /u
-export const RESULT_RETRY_TEXT = 'The model adapter rejected the mnemon_subagent_result arguments before executing the call. Submit only the result again, using the same requestId and the required result schema. Use complete valid JSON: close the result object and then the outer arguments object, including every final brace and bracket. Do not repeat completed writes or other work. Do not return a plain-text answer.'
+const TRAILING_JSON_CHARACTER = /\bunexpected non-whitespace character after json\b/iu
+export const RESULT_RETRY_TEXT = 'The model adapter rejected the mnemon_subagent_result arguments before executing the call. Submit only the result again, using the same requestId and the required result schema. Use complete valid JSON: after the last value in result, write one closing brace for result and one more for the outer arguments object (when result ends with an array, end with ]}}, never ]} or ]}}}). Do not repeat completed writes or other work. Do not return a plain-text answer.'
+export const RESULT_RETRY_TRAILING_TEXT = 'The model adapter rejected the mnemon_subagent_result arguments because of an extra trailing character after valid JSON (such as an extra closing brace). Submit only the result again, using the same requestId and the required result schema. Do not add an extra closing brace: after the last value in result, write one closing brace for result and one more for the outer arguments object (when result ends with an array, end with ]}}, never ]}}}). Do not repeat completed writes or other work. Do not return a plain-text answer.'
+
+function resultRetryText(failureMessage: string): string {
+  const header = failureMessage.split(/\r?\n/u, 1)[0] ?? ''
+  return TRAILING_JSON_CHARACTER.test(header) ? RESULT_RETRY_TRAILING_TEXT : RESULT_RETRY_TEXT
+}
 
 export interface ContinuationHost {
   agents?: { isOwnedBy?(id: string, parent: HostAgent): boolean; get?(id: string): HostAgent | undefined }
@@ -45,13 +52,14 @@ function continueAfterRefusal(agent: HostAgent): Array<() => unknown> {
       const step = `${payload.turn}:${payload.step}`
       const session = agent.session
       if (payload.signal.aborted || typeof session.append !== 'function') return next()
-      if (!retriedResult && payload.failure?.code === 'MALFORMED_RESPONSE' && MALFORMED_RESULT.test(payload.failure.message ?? '')) {
+      const failureMessage = payload.failure?.message ?? ''
+      if (!retriedResult && payload.failure?.code === 'MALFORMED_RESPONSE' && MALFORMED_RESULT.test(failureMessage)) {
         retriedResult = true
-        session.append('user/message', createPluginMessage(RESULT_RETRY_TEXT, 'instructions'), { surfaceOp: 'append' })
+        session.append('user/message', createPluginMessage(resultRetryText(failureMessage), 'instructions'), { surfaceOp: 'append' })
         return { kind: 'retry' }
       }
       if (payload.step < 2 || retried.has(step)
-        || !NO_USER_QUERY.test(payload.failure?.message ?? '')) return next()
+        || !NO_USER_QUERY.test(failureMessage)) return next()
       retried.add(step)
       refused = true
       session.append('user/message', turn(), { surfaceOp: 'append' })

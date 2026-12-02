@@ -985,6 +985,24 @@ describe('skill evolution in the Host', () => {
     expect(readFileSync(file, 'utf8')).toBe(original)
   })
 
+  it('reports malformed completion-tool JSON failures without suggesting token-budget changes (#772)', async () => {
+    const { skills, host, runTask } = evolution([
+      () => new SubagentStoppedError(
+        'error',
+        32_768,
+        'MALFORMED_RESPONSE: Tool call "mnemon_subagent_result": Unexpected non-whitespace character after JSON at position 24198 (line 1 column 24199)',
+      ),
+    ])
+    await skills.draft(source, undefined, { skill: 'release-notes' })
+    await vi.waitFor(() => expect(host.warn).toHaveBeenCalledOnce())
+    expect(runTask).toHaveBeenCalledOnce()
+    const error = host.warn.mock.calls[0]![1] as Error
+    expect(error.message).toContain('invalid mnemon_subagent_result JSON')
+    expect(error.message).toContain('Unexpected non-whitespace character after JSON at position 24198')
+    expect(error.message).not.toContain('skills.draftMaxTokens')
+    expect(error.message).not.toContain('skills.draftRetryMaxTokens')
+  })
+
   it.each([
     new SubagentStoppedError('cancelled', 32_768),
     new Error('provider rejected max_tokens'),
