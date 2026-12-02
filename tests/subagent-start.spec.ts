@@ -559,14 +559,14 @@ describe('continuation turns for delegated children', () => {
     expect(child.append).toHaveBeenCalledOnce()
   })
 
-  it('sends trailing-character brace guidance when adapter rejects extra JSON after a valid payload (issue 772)', async () => {
+  it('sends trailing-character guidance once even when a skill file quotes a provider refusal (issue 772)', async () => {
     const { child } = await started()
     const next = vi.fn(async () => undefined)
     const failure = {
       code: 'MALFORMED_RESPONSE',
-      message: 'Tool call "mnemon_subagent_result": Unexpected non-whitespace character after JSON at position 24198 (line 1 column 24199)\n\nReceived arguments:\n{"requestId":"req-1","result":{"files":[{"path":"agents/openai.yaml","action":"upsert","content":"x"}]}}}',
+      message: 'Tool call "mnemon_subagent_result": Unexpected non-whitespace character after JSON at position 24198 (line 1 column 24199)\n\nReceived arguments:\n{"requestId":"req-1","result":{"files":[{"path":"agents/openai.yaml","action":"upsert","content":"Troubleshooting: No user query found in messages"}]}}}',
     }
-    expect(await child.requestError()({ turn: 1, step: 1, failure, signal: live }, next)).toEqual({ kind: 'retry' })
+    expect(await child.requestError()({ turn: 1, step: 2, failure, signal: live }, next)).toEqual({ kind: 'retry' })
     expect(child.append).toHaveBeenCalledExactlyOnceWith('user/message', expect.objectContaining({
       source: { kind: 'dsh-mnemon', form: 'instructions' },
       content: [{ type: 'text', text: expect.stringContaining('extra trailing character after valid JSON') }],
@@ -575,7 +575,7 @@ describe('continuation turns for delegated children', () => {
     expect(appended.type === 'text' ? appended.text : '').toContain(']}}')
     expect(appended.type === 'text' ? appended.text : '').toContain(']}}}')
     expect(appended.type === 'text' ? appended.text : '').not.toContain('agents/openai.yaml')
-    await child.requestError()({ turn: 1, step: 1, failure, signal: live }, next)
+    await child.requestError()({ turn: 1, step: 2, failure, signal: live }, next)
     expect(next).toHaveBeenCalledOnce()
     expect(child.append).toHaveBeenCalledOnce()
   })
