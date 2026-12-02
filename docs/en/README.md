@@ -41,6 +41,7 @@ dsh-mnemon gives DeepSeek Harness three kinds of memory: **runtime memory** in e
 
 ## What is new
 
+- Skill drafts with attachments get clearer recovery instructions when the model submits malformed JSON. The same subagent can resubmit its result once. [v0.5.60](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.60)
 - Workspaces with trailing spaces retain their paths, interrupted background sessions are archived after a restart, and processed skill suggestions can be deleted from the Evolution tab. [v0.5.59](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.59)
 - [v0.5.58](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.58) · Automatic Git backups use the last sync time after a restart. The settings page retries transient read failures and shows the reason if it still cannot load.
 - [v0.5.57](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.57) · Reduces the Starter browser bundle while keeping all eight settings languages and the standalone Memory Spaces workbench translations.
