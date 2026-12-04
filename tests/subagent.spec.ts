@@ -2383,6 +2383,14 @@ describe('What delegated children read', () => {
     })
     const coordinator = new MnemonSubagentCoordinator(writeHost.value, runtimeSource(), resultTools.value)
 
+    await expect(coordinator.remember(owner, { content: 'Before tool registration.' }, new AbortController().signal))
+      .rejects.toThrow(/required memory tools/i)
+    expect(writeHost.start).not.toHaveBeenCalled()
+    const registered = new Map([
+      'mnemon_memory_bodies', 'mnemon_recall', 'mnemon_remember',
+      'mnemon_document_search', 'mnemon_runtime_memory', 'mnemon_document_create',
+    ].map(name => [name, true]))
+    coordinator.trackRegisteredTools(registered)
     await coordinator.remember(owner, { content: 'Keep build baseline durable.' }, new AbortController().signal)
 
     const writeCall = (writeHost.start.mock.calls[0] as unknown as [string, { toolFilter: { allow: string[] } }])[1]
@@ -2401,6 +2409,7 @@ describe('What delegated children read', () => {
     const reviewHost = subagents({ summary: 'Nothing to keep.', action: 'skipped', memoryBodyIds: [] }, 'completed', ['spawn', 'fork'])
     const reviewTools = toolRegistry()
     const reviewCoordinator = new MnemonSubagentCoordinator(reviewTools.withReviewPublication(reviewHost.value), runtimeSource(), reviewTools.value)
+    reviewCoordinator.trackRegisteredTools(registered)
     expect(reviewCoordinator.canReview(owner)).toBe(true)
     await expect(reviewCoordinator.review(owner, new AbortController().signal)).resolves.toMatchObject({ delegated: true, action: 'skipped' })
     const reviewCall = (reviewHost.start.mock.calls[0] as unknown as [string, { toolFilter: { allow: string[] } }])[1]

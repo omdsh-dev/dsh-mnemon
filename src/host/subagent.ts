@@ -859,9 +859,7 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
     const registry = parent.ctx?.tools
     if (typeof registry?.get !== 'function') return [...tools]
     if (isPtcRootRegistry(registry, parent)) {
-      return this.registeredTools === undefined
-        ? [...tools]
-        : tools.filter(name => this.registeredTools!.has(name))
+      return tools.filter(name => this.registeredTools?.has(name))
     }
     return tools.filter(name => registry.get!(name, parent) !== undefined)
   }

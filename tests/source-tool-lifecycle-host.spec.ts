@@ -27,6 +27,12 @@ const spawn = await import(requireDsh.resolve('@deepseek-ai/dsh-subagent-spawn-i
 const fork = await import(requireDsh.resolve('@deepseek-ai/dsh-subagent-fork-in-process'))
 type Reply = string | { name: string; args: Record<string, unknown> }
 type Respond = (options: GenerateOptions) => Reply | Promise<Reply>
+
+function nativeToolEntries(ctx: Context) {
+  const tools = ctx.tools as typeof ctx.tools & { getAll?(): readonly unknown[] }
+  return tools.getAll?.() ?? tools.schemas()
+}
+
 class ScriptedAdapter extends LlmAdapter {
   private calls = 0
   constructor(private readonly respond: Respond) { super() }
@@ -255,7 +261,7 @@ it.each(['absent', 'read-only', 'scoped'] as const)('skips review without a writ
     await f.turn('A synthetic checkpoint with no applicable writable target.')
     await expect(f.coordinator.review(f.parent, new AbortController().signal)).resolves.toMatchObject({ delegated: false, action: 'skipped' })
     expect(childRequests).toBe(0)
-    if (state !== 'absent') expect(f.ctx.tools.schemas()).toHaveLength(17)
+    if (state !== 'absent') expect(nativeToolEntries(f.ctx)).toHaveLength(17)
   } finally { await f.dispose() }
 }, 20_000)
 
@@ -279,7 +285,7 @@ it('keeps a surviving in-flight Source call alive while another family is remove
     const pending = f.turn('Save this synthetic fact.')
     await entered.promise
     await f.releases[2]!()
-    expect(f.ctx.tools.schemas()).toHaveLength(7)
+    expect(nativeToolEntries(f.ctx)).toHaveLength(7)
     expect(callSignal?.aborted).toBe(false)
     release.resolve()
     await pending
@@ -298,7 +304,7 @@ it('keeps global tool families while a workspace View selects only Runtime', asy
     expect(requests[0]).toHaveLength(17)
     const turn = await f.graph.composableTurns.beginTurn('narrow-view', { storage: 'custom', workspaceId: f.workspace, agentId: f.parent.id, sessionId: f.parent.id })
     expect(turn.view.actionOffers.map(offer => offer.sourceInstanceKey)).toEqual(['source:mnemon-source-runtime'])
-    expect(f.ctx.tools.schemas()).toHaveLength(17)
+    expect(nativeToolEntries(f.ctx)).toHaveLength(17)
     f.graph.composableTurns.endTurn(turn.turnId)
   } finally { await f.dispose() }
 }, 20_000)
