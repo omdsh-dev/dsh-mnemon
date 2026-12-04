@@ -3,9 +3,13 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { HostAgent, HostSubagentStartRequest, HostSubagentsService, ToolExecution } from '../src/host/dsh.ts'
+import type { HostAgent, HostContextShape, HostSubagentStartRequest, HostSubagentsService, ToolExecution } from '../src/host/dsh.ts'
 import type { Insight, MemoryPlacementCandidate, PreparedMemoryPlacement } from 'dsh-mnemon-source-memory-spaces/contracts'
 import type { DocumentMutationResult, DocumentView } from 'dsh-mnemon-source-documents/contracts'
+import { COMPOSABLE_MEMORY_API_VERSION } from '../src/core/contracts/index.ts'
+import { MemoryRuntime } from '../src/core/runtime.ts'
+import { defineMemorySource } from '../src/sdk/index.ts'
+import { registerTools } from '../src/host/tools.ts'
 import type { MnemonRuntimeGraph } from '../src/host/runtime.ts'
 import { agentScope } from '../src/host/runtime.ts'
 import { AgentMemoryTurn } from '../src/host/agent-memory-turn.ts'
@@ -2344,5 +2348,209 @@ describe('What delegated children read', () => {
     expect(persona).toContain(']}}')
     expect(persona).toContain(']}}}')
     expect(persona).not.toContain('a result ending in an array still needs the enclosing closing braces')
+  })
+
+  it('grants registered memory tools to delegated write and review children under a DSH 0.2.3 PTC root (#777)', async () => {
+    const ptcTools = {
+      setRoot: () => () => {},
+      get: (name: string) => name === 'run_code' ? { name } : undefined,
+    }
+    const owner = { ...parent(), ctx: { ...parent().ctx, tools: ptcTools } } as unknown as HostAgent
+    const guards: Array<(execution: ToolExecution) => string | undefined> = []
+    const child = {
+      ...parent('subagent'),
+      id: 'ptc-write-child',
+      ctx: {
+        tools: {
+          ...ptcTools,
+          guard: (callback: (execution: ToolExecution) => string | undefined) => {
+            guards.push(callback)
+            return () => {}
+          },
+        },
+      },
+    } as unknown as HostAgent
+    const resultTools = toolRegistry()
+    const writeHost = subagents({ action: 'skipped', summary: 'No write needed.', memoryBodyIds: [], documentIds: [] }, 'completed', ['spawn'], child)
+    writeHost.start.mockImplementationOnce(async () => {
+      resultTools.publish(child, owner)
+      return {
+        id: child.id,
+        localAgent: child,
+        result: Promise.resolve({ output: [], structured: { action: 'skipped', summary: 'No write needed.', memoryBodyIds: [], documentIds: [] }, stopReason: 'completed' }),
+        dispose: writeHost.dispose,
+      }
+    })
+    const coordinator = new MnemonSubagentCoordinator(writeHost.value, runtimeSource(), resultTools.value)
+
+    await coordinator.remember(owner, { content: 'Keep build baseline durable.' }, new AbortController().signal)
+
+    const writeCall = (writeHost.start.mock.calls[0] as unknown as [string, { toolFilter: { allow: string[] } }])[1]
+    expect(writeCall.toolFilter.allow).toEqual(expect.arrayContaining([
+      'mnemon_memory_bodies',
+      'mnemon_recall',
+      'mnemon_remember',
+      'mnemon_subagent_result',
+    ]))
+    expect(writeCall.toolFilter.allow).not.toContain('mnemon_forget')
+    expect(guards).toHaveLength(1)
+    expect(guards[0]!({ name: 'mnemon_remember', arguments: { memoryBodyId: 'project', content: 'x' }, agent: child, signal: new AbortController().signal })).toBeUndefined()
+    expect(guards[0]!({ name: 'run_code', agent: child, signal: new AbortController().signal })).toBeUndefined()
+    expect(guards[0]!({ name: 'cua', agent: child, signal: new AbortController().signal })).toContain('cannot execute "cua"')
+
+    const reviewHost = subagents({ summary: 'Nothing to keep.', action: 'skipped', memoryBodyIds: [] }, 'completed', ['spawn', 'fork'])
+    const reviewTools = toolRegistry()
+    const reviewCoordinator = new MnemonSubagentCoordinator(reviewTools.withReviewPublication(reviewHost.value), runtimeSource(), reviewTools.value)
+    expect(reviewCoordinator.canReview(owner)).toBe(true)
+    await expect(reviewCoordinator.review(owner, new AbortController().signal)).resolves.toMatchObject({ delegated: true, action: 'skipped' })
+    const reviewCall = (reviewHost.start.mock.calls[0] as unknown as [string, { toolFilter: { allow: string[] } }])[1]
+    expect(reviewCall.toolFilter.allow).toEqual(expect.arrayContaining([
+      'mnemon_document_search',
+      'mnemon_runtime_memory',
+      'mnemon_document_create',
+      'mnemon_subagent_result',
+    ]))
+  })
+
+  it('restricts PTC-root delegated tools to live registerTools families when optional Sources are absent (#777)', async () => {
+    const contributions = new MemoryRuntime()
+    const stubSource = (typeId: string) => defineMemorySource({
+      manifest: { apiVersion: COMPOSABLE_MEMORY_API_VERSION, kind: 'source', typeId, packageName: 'test-source', role: 'external-memory', capabilities: ['project'], consistency: 'exact-snapshot' },
+      create: context => ({
+        facts: () => ({ sourceInstanceKey: context.sourceInstanceKey, sourceTypeId: typeId, role: 'external-memory', availability: 'ready', revision: '1', capabilities: ['project'], routeIds: [], actionIds: [] }),
+        project: () => ({ fragments: [] }),
+      }),
+    })
+    contributions.service.installContributions({ sources: [stubSource('runtime')] }, { instanceId: 'runtime' })
+    const host = subagents({ summary: 'Reviewed.', action: 'skipped', memoryBodyIds: [], documentIds: [] }, 'completed', ['spawn', 'fork'])
+    const resultTools = toolRegistry()
+    const coordinator = new MnemonSubagentCoordinator(resultTools.withReviewPublication(host.value), runtimeSource(), resultTools.value)
+    const stopTools = registerTools({ tools: { register: () => () => {} } } as unknown as HostContextShape, runtimeSource(), coordinator, contributions)
+    const owner = {
+      ...parent(),
+      ctx: {
+        ...parent().ctx,
+        tools: {
+          setRoot: () => () => {},
+          get: (name: string) => name === 'run_code' ? { name } : undefined,
+        },
+      },
+    } as unknown as HostAgent
+
+    try {
+      await expect(coordinator.review(owner, new AbortController().signal)).resolves.toMatchObject({ delegated: true, action: 'skipped' })
+      const reviewCall = (host.start.mock.calls[0] as unknown as [string, { toolFilter: { allow: string[] } }])[1]
+      expect(reviewCall.toolFilter.allow).toEqual(['mnemon_runtime_memory', 'mnemon_subagent_result'])
+
+      await expect(coordinator.remember(owner, { content: 'Should fail fast without memory-spaces tools.' }, new AbortController().signal))
+        .rejects.toThrow(/required memory tools/i)
+      expect(host.start).toHaveBeenCalledTimes(1)
+
+      contributions.service.installContributions({ sources: [stubSource('memory-spaces')] }, { instanceId: 'memory-spaces' })
+      host.start.mockImplementationOnce(async () => {
+        const writeChild = resultTools.reviewChild('ptc-registered-write', owner)
+        return {
+          id: writeChild.id,
+          localAgent: writeChild,
+          result: Promise.resolve({ output: [], structured: { summary: 'Saved.', action: 'skipped', memoryBodyIds: [], documentIds: [] }, stopReason: 'completed' }),
+          dispose: host.dispose,
+        }
+      })
+      await coordinator.remember(owner, { content: 'Now memory-spaces tools are registered.' }, new AbortController().signal)
+      const writeCall = (host.start.mock.calls[1] as unknown as [string, { toolFilter: { allow: string[] } }])[1]
+      expect(writeCall.toolFilter.allow).toEqual(expect.arrayContaining([
+        'mnemon_memory_bodies',
+        'mnemon_recall',
+        'mnemon_remember',
+        'mnemon_subagent_result',
+      ]))
+    } finally {
+      stopTools()
+      coordinator.dispose()
+      await contributions.dispose()
+    }
+  })
+
+  it('fails fast before spawning a delegated write child when required memory tools are unavailable (#777)', async () => {
+    const host = subagents({ action: 'skipped', summary: 'Should not run.', memoryBodyIds: [], documentIds: [] }, 'completed', ['spawn'])
+    const coordinator = new MnemonSubagentCoordinator(host.value, runtimeSource(), toolRegistry().value)
+    const emptyNativeOwner = {
+      ...parent(),
+      ctx: { ...parent().ctx, tools: { get: () => undefined } },
+    } as unknown as HostAgent
+
+    await expect(coordinator.remember(emptyNativeOwner, { content: 'No tools exposed.' }, new AbortController().signal))
+      .rejects.toThrow(/required memory tools/i)
+    expect(host.start).not.toHaveBeenCalled()
+
+    const readOnlyOwner = {
+      ...parent(),
+      ctx: { ...parent().ctx, tools: { get: (name: string) => ['mnemon_memory_bodies', 'mnemon_recall'].includes(name) ? { name } : undefined } },
+    } as unknown as HostAgent
+    await expect(coordinator.remember(readOnlyOwner, { content: 'Missing remember tool.' }, new AbortController().signal))
+      .rejects.toThrow(/mnemon_remember/i)
+    expect(host.start).not.toHaveBeenCalled()
+
+    const answerHost = subagents({ answer: 'SQLite', citations: [] }, 'completed', ['spawn'])
+    const answerCoordinator = new MnemonSubagentCoordinator(answerHost.value, runtimeSource(), toolRegistry().value)
+    await expect(answerCoordinator.answer(emptyNativeOwner, 'Which store?', [], new AbortController().signal))
+      .resolves.toMatchObject({ answer: 'SQLite' })
+    expect(answerHost.start).toHaveBeenCalledOnce()
+  })
+
+  it('allows run_code transport only for PTC roots on DSH 0.2.3 text-only children (#777)', async () => {
+    const owner = parent()
+    const resultTools = toolRegistry()
+    const makeRootRegistryChild = (id: string, ptcRoot: boolean) => {
+      const guards: Array<(execution: ToolExecution) => string | undefined> = []
+      const child = {
+        ...parent('subagent'),
+        id,
+        session: {
+          header: { origin: 'subagent' },
+          snapshotEvents: () => [],
+          eventAt: () => undefined,
+          surface: { nodes: [] },
+          append: () => {},
+        },
+        ctx: {
+          get: (name: string) => name === 'agentPresets' ? { composedPreset: () => ptcRoot ? 'ptc' : 'native' } : undefined,
+          tools: {
+            setRoot: () => () => {},
+            get: (name: string) => ptcRoot && name === 'run_code' ? { name } : undefined,
+            guard: (callback: (execution: ToolExecution) => string | undefined) => {
+              guards.push(callback)
+              return () => {}
+            },
+          },
+        },
+      } as unknown as HostAgent
+      return { child, guards }
+    }
+
+    const ptcChild = makeRootRegistryChild('root-ptc-skill', true)
+    const nativeChild = makeRootRegistryChild('root-native-skill', false)
+    const host = subagents({ ok: true }, 'completed', ['spawn'])
+    host.start
+      .mockImplementationOnce(async () => {
+        resultTools.publish(ptcChild.child, owner)
+        return { id: ptcChild.child.id, localAgent: ptcChild.child, result: Promise.resolve({ output: [], structured: { ok: true }, stopReason: 'completed' }), dispose: host.dispose }
+      })
+      .mockImplementationOnce(async () => {
+        resultTools.publish(nativeChild.child, owner)
+        return { id: nativeChild.child.id, localAgent: nativeChild.child, result: Promise.resolve({ output: [], structured: { ok: true }, stopReason: 'completed' }), dispose: host.dispose }
+      })
+    const coordinator = new MnemonSubagentCoordinator(host.value, runtimeSource(), resultTools.value)
+    const schema = { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false }
+
+    await coordinator.skillTask(owner, 'Skill draft PTC', 'Write a draft', schema, 'Write skills.', new AbortController().signal)
+    await coordinator.skillTask(owner, 'Skill draft native', 'Write a draft', schema, 'Write skills.', new AbortController().signal)
+
+    expect(ptcChild.guards[0]!({ name: 'run_code', agent: ptcChild.child, signal: new AbortController().signal })).toBeUndefined()
+    expect(ptcChild.guards[0]!({ name: 'mnemon_subagent_result', agent: ptcChild.child, signal: new AbortController().signal })).toBeUndefined()
+    expect(ptcChild.guards[0]!({ name: 'cua', agent: ptcChild.child, signal: new AbortController().signal })).toContain('cannot execute "cua"')
+
+    expect(nativeChild.guards[0]!({ name: 'run_code', agent: nativeChild.child, signal: new AbortController().signal })).toContain('cannot execute "run_code"')
+    expect(nativeChild.guards[0]!({ name: 'cua', agent: nativeChild.child, signal: new AbortController().signal })).toContain('cannot execute "cua"')
   })
 })

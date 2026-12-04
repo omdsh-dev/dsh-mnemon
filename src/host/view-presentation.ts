@@ -5,6 +5,7 @@ import type { MemoryViewInspection } from './view-protocol.ts'
 import type { HostAgent } from './dsh.ts'
 import type { MnemonRuntimeGraph } from './runtime.ts'
 import { memoryTools, namedToolInstance } from './protocol.ts'
+import { isPtcRootRegistry } from './tool-execution.ts'
 
 function namedBindings(kind: 'route' | 'action', available?: ReadonlySet<string>): Record<string, Record<string, string>> {
   const bindings: Record<string, Record<string, string>> = {}
@@ -23,8 +24,8 @@ const NAMED_SOURCE_TYPES = [...new Set([...Object.keys(ROUTE_TOOLS), ...Object.k
 
 function availableMemoryTools(agent?: HostAgent): ReadonlySet<string> | undefined {
   const tools = agent?.ctx?.tools
-  return typeof tools?.get !== 'function' ? undefined
-    : new Set(memoryTools().filter(([name]) => tools.get!(name, agent) !== undefined).map(([name]) => name))
+  if (typeof tools?.get !== 'function' || isPtcRootRegistry(tools, agent)) return undefined
+  return new Set(memoryTools().filter(([name]) => tools.get!(name, agent) !== undefined).map(([name]) => name))
 }
 
 export function modelMemoryWake(graph: MnemonRuntimeGraph, turn: ComposableMemoryTurn, includeRuntime = true, agent?: HostAgent, presentation?: ComposableMemoryView) {

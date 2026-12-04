@@ -244,6 +244,38 @@ describe('memory tool table', () => {
     expect(offers.flatMap(offer => name === 'mnemon_view_route' ? offer.routes : offer.actions).length).toBeGreaterThan(0)
     expect(offers.flatMap(offer => name === 'mnemon_view_route' ? offer.actions : offer.routes)).toEqual([])
   })
+
+  it('retains View tool listings when a DSH 0.2.3 PTC root exposes only run_code through tools.get (#777)', async () => {
+    const f = await compositionFixture()
+    fixtures.push(f)
+    await f.memorySpace()
+    const turn = await f.graph.composableTurns.beginTurn('root:ptc-root', { storage: 'custom', workspaceId: f.workspace, agentId: 'root' })
+    const ptcAgent = {
+      ctx: {
+        tools: {
+          setRoot: () => undefined,
+          get: (name: string) => name === 'run_code' ? { name } : undefined,
+        },
+      },
+    } as unknown as HostAgent
+
+    const ptcWake = modelMemoryWake(f.graph, turn, true, ptcAgent)
+    expect(ptcWake.text).toContain('MNEMON VIEW TOOLS (available in this View):')
+    expect(ptcWake.text).toContain('mnemon_remember')
+    expect(ptcWake.text).toContain('mnemon_recall')
+    expect(unofferedViewId(f.graph, turn, 'action', 'remember', ptcAgent)).toContain('mnemon_remember')
+
+    const restrictedNativeAgent = {
+      ctx: {
+        tools: {
+          setRoot: () => undefined,
+          get: (name: string) => name === 'mnemon_recall' ? { name } : undefined,
+        },
+      },
+    } as unknown as HostAgent
+    const nativeWake = modelMemoryWake(f.graph, turn, true, restrictedNativeAgent)
+    expect(nativeWake.text.split('\n').find(line => line.startsWith('MNEMON VIEW TOOLS'))).toBe('MNEMON VIEW TOOLS (available in this View): mnemon_recall')
+  })
 })
 
 describe('Host tool execution contracts', () => {
@@ -321,6 +353,24 @@ describe('Host tool execution contracts', () => {
       signal: input.signal,
     }])
     expect('agent' in (received[0] as Record<string, unknown>)).toBe(false)
+  })
+
+  it('uses batch tool execution when DSH 0.2.3 exposes setRoot instead of setExecutor (#777)', async () => {
+    const received: unknown[] = []
+    const result = { isError: false }
+    const tools: HostTools = {
+      setRoot: () => undefined,
+      execute: (async (value: unknown) => {
+        received.push(value)
+        return { results: [{ callId: input.callId, result }], additionalContexts: [], concluded: false }
+      }) as unknown as NonNullable<HostTools['execute']>,
+    }
+    expect(usesToolBatchExecution(tools)).toBe(true)
+    expect(await executeHostTool(tools, input)).toBe(result)
+    expect(received).toEqual([{
+      calls: [{ type: 'tool-call', id: 'synthetic-admission', name: 'mnemon_subagent_result', arguments: '{"requestId":"synthetic-challenge","result":{}}' }],
+      agent: input.agent, signal: input.signal,
+    }])
   })
 })
 

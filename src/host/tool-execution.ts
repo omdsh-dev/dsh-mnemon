@@ -1,10 +1,18 @@
-import type { HostAgentContext, HostToolExecutionInput } from './dsh.ts'
+import type { HostAgent, HostAgentContext, HostToolExecutionInput } from './dsh.ts'
 
 type HostTools = NonNullable<HostAgentContext['tools']>
 type Outcome = { isError: boolean; error?: { info?: { code?: string } } }
 
+export function usesRootToolRegistry(tools: HostTools | undefined): boolean {
+  return typeof tools?.setRoot === 'function'
+}
+
 export function usesToolBatchExecution(tools: HostTools): boolean {
-  return typeof tools.setExecutor === 'function'
+  return typeof tools.setExecutor === 'function' || usesRootToolRegistry(tools)
+}
+
+export function isPtcRootRegistry(tools: HostTools | undefined, agent?: HostAgent): boolean {
+  return usesRootToolRegistry(tools) && tools?.get?.('run_code', agent) !== undefined
 }
 
 export async function executeHostTool(tools: HostTools, input: HostToolExecutionInput): Promise<Outcome> {
