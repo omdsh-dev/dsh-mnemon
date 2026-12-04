@@ -159,6 +159,71 @@ describe('live runtime routing and workspace persistence', () => {
       expect(existsSync(join(parent, 'ws-trailing'))).toBe(false)
     })
 
+    it('degrades Documents cleanly across Host RPC and View wake when a registered workspace directory is deleted and recovers when recreated', async () => {
+      const globalRoot = directory()
+      const parent = directory()
+      const missingWorkspace = join(parent, 'deleted-workspace')
+      mkdirSync(missingWorkspace)
+      vi.stubEnv('MNEMON_DATA_DIR', globalRoot)
+      const session = agent('session-missing', missingWorkspace)
+      const workspaces = [{ id: 'workspace-missing', title: 'Deleted', path: missingWorkspace }]
+      const agents = { get: (id: string) => id === session.id ? session : undefined, roots: () => [session] }
+      const config = resolveConfig({ displayMode: 'builtin', cliPath: '/fake/mnemon', storageScope: 'global' })
+      const value = await compositionFixture(config, {
+        agents, workspaceRegistry: { get: id => workspaces.find(workspace => workspace.id === id), list: () => workspaces },
+      })
+      fixtures.push(value)
+      const coordinator = new MnemonSubagentCoordinator({ run: vi.fn(), start: vi.fn() } as unknown as HostSubagentsService, value.live)
+      const lifecycle = new MnemonLifecycle({ agents } as HostContextShape, coordinator, value.live.config, value.live)
+      const write = createWriteHandler(value.live, lifecycle)
+      const read = createReadHandler(value.live, lifecycle)
+      await expect(write('document', { workspaceId: 'workspace-missing', action: 'create', title: 'Kept Doc', content: 'persisted' })).resolves.toMatchObject({ ok: true })
+      const readyCatalog = await read('source-management-catalog', { workspaceId: 'workspace-missing' })
+      expect(readyCatalog.ok).toBe(true)
+      const docsKey = (readyCatalog.ok ? (readyCatalog.value as { sources: Array<{ sourceTypeId: string; sourceInstanceKey: string }> }).sources.find(source => source.sourceTypeId === 'documents')?.sourceInstanceKey : undefined)!
+
+      rmSync(missingWorkspace, { recursive: true, force: true })
+
+      const missingCatalog = await read('source-management-catalog', { workspaceId: 'workspace-missing' })
+      expect(missingCatalog).toMatchObject({
+        ok: true,
+        value: {
+          sources: expect.arrayContaining([expect.objectContaining({
+            sourceInstanceKey: docsKey,
+            availability: 'unavailable',
+            revision: 'unavailable:workspace-unavailable',
+            hints: { reason: 'workspace-unavailable' },
+          })]),
+        },
+      })
+      expect((missingCatalog.ok ? (missingCatalog.value as { diagnostics?: unknown }).diagnostics : undefined)).toBeUndefined()
+      expect(JSON.stringify(missingCatalog)).not.toContain(missingWorkspace)
+
+      const managementRead = await read('source-management-read', { workspaceId: 'workspace-missing', sourceInstanceKey: docsKey, operation: 'snapshot', input: null })
+      expect(managementRead).toMatchObject({ ok: false })
+      if (!managementRead.ok) {
+        expect(managementRead.error.message).toContain('workspace-unavailable')
+        expect(managementRead.error.message).toContain(missingWorkspace)
+        expect(managementRead.error.message).not.toContain('facts() failed')
+      }
+
+      const graph = value.live.forAgent(session)
+      const turn = await graph.composableTurns.beginTurn('session-missing:1', agentScope(session, graph.config))
+      try {
+        expect(turn.view.diagnostics ?? []).toEqual([])
+        expect(turn.view.consistency.sourceRevisions[docsKey]).toBe('unavailable:workspace-unavailable')
+        const wake = presentMemoryWake(graph.memoryComposition.generation(turn.view.runtimeGeneration)!, turn.view)
+        expect(wake.text).not.toContain(missingWorkspace)
+        expect(wake.text).not.toContain('source-facts-failed')
+      } finally {
+        graph.composableTurns.endTurn(turn.turnId)
+      }
+
+      mkdirSync(missingWorkspace)
+      await expect(read('source-management-read', { workspaceId: 'workspace-missing', sourceInstanceKey: docsKey, operation: 'snapshot', input: null }))
+        .resolves.toMatchObject({ ok: true, value: { value: { workspaceRoot: missingWorkspace, activeCount: 1 } } })
+    })
+
     it('has one composition and no duplicate controllers, catalog or kernel', async () => {
       const { graph } = await fixture()
       expect(graph.memoryComposition.inspect().evaluation.state).toBe('ready')

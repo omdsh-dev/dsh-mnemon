@@ -184,6 +184,10 @@ function parseRecord(value: unknown): DocumentRecord | undefined {
   }
 }
 
+function codedError(code: string, message: string): Error {
+  return Object.assign(new Error(message), { code })
+}
+
 export class DocumentController {
   readonly workspaceRoot: string
   readonly storageRoot: string
@@ -206,7 +210,7 @@ export class DocumentController {
     storageRoot?: string,
   ) {
     this.workspaceRoot = resolve(workspaceRoot)
-    if (!existsSync(this.workspaceRoot) || !statSync(this.workspaceRoot).isDirectory()) throw new Error(`document workspace is unavailable: ${this.workspaceRoot}`)
+    if (!existsSync(this.workspaceRoot) || !statSync(this.workspaceRoot).isDirectory()) throw codedError('workspace-unavailable', `document workspace is unavailable: ${this.workspaceRoot}`)
     if (!Number.isSafeInteger(limitBytes) || limitBytes < 1) throw new Error('active document limit must be a positive integer')
     this.storageRoot = storageRoot === undefined ? join(this.workspaceRoot, '.mnemon') : resolve(storageRoot)
     this.managedRelativePrefix = storageRoot === undefined ? ['.mnemon', DOCUMENTS_DIRECTORY].join('/') : DOCUMENTS_DIRECTORY
@@ -476,9 +480,9 @@ export class DocumentController {
     }
     this.indexCache = undefined
     const raw = JSON.parse(readFileSync(this.indexPath, 'utf8')) as unknown
-    if (!isRecord(raw) || raw.version !== DOCUMENTS_VERSION || !Array.isArray(raw.documents)) throw new Error(`invalid document index: ${this.indexPath}`)
+    if (!isRecord(raw) || raw.version !== DOCUMENTS_VERSION || !Array.isArray(raw.documents)) throw codedError('invalid-index', `invalid document index: ${this.indexPath}`)
     const documents = raw.documents.map(parseRecord)
-    if (documents.some(record => record === undefined)) throw new Error(`invalid document record in ${this.indexPath}`)
+    if (documents.some(record => record === undefined)) throw codedError('invalid-index', `invalid document record in ${this.indexPath}`)
     const index: DocumentIndex = { version: DOCUMENTS_VERSION, documents: documents as DocumentRecord[] }
     const revision = indexRevision(index)
     this.indexRevisions.set(index, revision)
@@ -637,7 +641,7 @@ export class DocumentController {
         try {
           if (Date.now() - statSync(this.lockPath).mtimeMs > DOCUMENTS_LOCK_STALE_MS) rmSync(this.lockPath, { force: true })
         } catch {}
-        if (Date.now() >= deadline) throw new Error(`timed out waiting for document lock: ${this.lockPath}`)
+        if (Date.now() >= deadline) throw codedError('lock-timeout', `timed out waiting for document lock: ${this.lockPath}`)
         sleepSync(LOCK_RETRY_MS)
       }
     }
@@ -669,5 +673,12 @@ export class DocumentManager {
       this.controllers.set(key, controller)
     }
     return controller
+  }
+
+  evict(workspaceRoot: string): void {
+    const root = resolve(workspaceRoot)
+    const storageRoot = this.storageRoot?.()
+    const key = storageRoot === undefined ? root : `${resolve(storageRoot)}\0${root}`
+    this.controllers.delete(key)
   }
 }
