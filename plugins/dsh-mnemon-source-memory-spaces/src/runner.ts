@@ -5,9 +5,9 @@ import type { ResolvedMemorySpacesConfig as ResolvedConfig } from './config.ts'
 import { ProcessError, runProcess, type ProcessFailureReason, type ProcessOptions, type ProcessRunner } from './providers/process.ts'
 import { withMemoryStorageLock } from 'dsh-mnemon/extension-sdk'
 import { embeddingApiKey, type EmbeddingCredentialReader } from './embedding-credentials.ts'
-import { findMnemonCommand, invalidateMnemonCommandCache, isMnemonExecutable, resolveMnemonInvocation } from './native-cli.ts'
+import { findMnemonCommand, invalidateMnemonCommandCache, isMnemonExecutable, mnemonNpmPackageVersion, resolveMnemonInvocation } from './native-cli.ts'
 
-export type MnemonCliFailure = ProcessFailureReason | 'no-database'
+export type MnemonCliFailure = ProcessFailureReason | 'no-database' | 'crash'
 
 export class MnemonCliError extends Error {
   constructor(message: string, readonly reason?: MnemonCliFailure) {
@@ -42,6 +42,61 @@ export interface MnemonRunner {
 }
 
 const EMBEDDING_ENVIRONMENT_KEYS = new Set(['MNEMON_EMBED_ENDPOINT', 'MNEMON_EMBED_MODEL', 'MNEMON_EMBED_API_KEY', 'MNEMON_EMBED_PROTOCOL'])
+const VERSION_PROBE_TIMEOUT_MS = 3_000
+const UPGRADE_CLI_HINT = 'Upgrade @mnemon-dev/mnemon (npm install -g @mnemon-dev/mnemon@latest) or point MNEMON_CLI_PATH or mnemon.cliPath to a working binary.'
+
+const WINDOWS_NTSTATUS_NAMES = new Map<number, string>([
+  [0xC0000005, 'STATUS_ACCESS_VIOLATION'],
+  [0xC000001D, 'STATUS_ILLEGAL_INSTRUCTION'],
+  [0xC000007B, 'STATUS_INVALID_IMAGE_FORMAT'],
+  [0xC00000FD, 'STATUS_STACK_OVERFLOW'],
+  [0xC0000135, 'STATUS_DLL_NOT_FOUND'],
+  [0xC0000139, 'STATUS_ENTRYPOINT_NOT_FOUND'],
+  [0xC0000142, 'STATUS_DLL_INIT_FAILED'],
+  [0xC0000409, 'STATUS_STACK_BUFFER_OVERRUN'],
+])
+
+function windowsNtStatus(exitCode: number | null): { hex: string; name?: string } | undefined {
+  if (exitCode === null || !Number.isInteger(exitCode)) return undefined
+  if (exitCode >= 0 && exitCode < 0xC0000000) return undefined
+  if (exitCode < 0 && (exitCode < -0x40000000 || exitCode > -0x30000001)) return undefined
+  const code = exitCode >>> 0
+  if (code < 0xC0000000 || code > 0xCFFFFFFF) return undefined
+  const hex = `0x${code.toString(16).toUpperCase().padStart(8, '0')}`
+  const name = WINDOWS_NTSTATUS_NAMES.get(code)
+  return name === undefined ? { hex } : { hex, name }
+}
+
+function parseCliVersion(stdout: string): string | undefined {
+  const first = stdout.trim().split(/\r?\n/u)[0]?.trim()
+  if (first === undefined || first === '') return undefined
+  const version = first.replace(/^mnemon version\s+/iu, '').trim()
+  return /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/u.test(version) ? version.replace(/^v/u, '') : undefined
+}
+
+function singleLineExcerpt(value: string, maxChars = 200): string {
+  const line = value.split(/\r?\n/u).map(part => part.trim()).find(part => part !== '') ?? ''
+  return line.length <= maxChars ? line : `${line.slice(0, maxChars - 1)}…`
+}
+
+function formatExitSummary(exitCode: number | null, signal?: NodeJS.Signals | null): { summary: string; crashed: boolean } {
+  if (signal !== undefined && signal !== null) return { summary: `signal ${signal}`, crashed: true }
+  const ntStatus = windowsNtStatus(exitCode)
+  if (ntStatus !== undefined) {
+    const decoded = ntStatus.name === undefined ? ntStatus.hex : `${ntStatus.hex} ${ntStatus.name}`
+    return { summary: `exit ${String(exitCode)} (${decoded})`, crashed: true }
+  }
+  if (exitCode === null) return { summary: 'no exit code', crashed: true }
+  return { summary: `exit ${String(exitCode)}`, crashed: false }
+}
+
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true
+}
+
+function formatCliIdentity(command: string, version?: string): string {
+  return version === undefined ? `CLI: ${JSON.stringify(command)}` : `CLI: ${JSON.stringify(command)}, version ${version}`
+}
 
 function processFailureMessage(error: unknown, args: readonly string[]): string {
   const detail = error instanceof Error ? error.message : String(error)
@@ -104,9 +159,37 @@ export function createRunner(config: ResolvedConfig, processRunner: ProcessRunne
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(options.maxOutputBytes === undefined ? {} : { maxOutputBytes: options.maxOutputBytes }),
     }
+    const resolvedCommand = currentCommand()
+    const probeVersion = async (): Promise<{ ok: boolean; version?: string; detail?: string }> => {
+      if (isAborted(options.signal)) return { ok: false }
+      try {
+        const probe = resolveMnemonInvocation(resolvedCommand, ['--version'])
+        const probeOptions: ProcessOptions = {
+          timeoutMs: Math.min(options.timeoutMs ?? config.timeoutMs, VERSION_PROBE_TIMEOUT_MS),
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+          ...(probe.env === undefined ? {} : { env: probe.env }),
+        }
+        const probeResult = await processRunner(probe.command, probe.args, probeOptions)
+        if (probeResult.exitCode === 0) {
+          const version = parseCliVersion(probeResult.stdout)
+          if (version !== undefined) return { ok: true, version }
+          const detail = singleLineExcerpt(safeError(probeResult.stdout || probeResult.stderr))
+          return { ok: false, detail: detail === '' ? 'unrecognized version output' : detail }
+        }
+        const probeExit = formatExitSummary(probeResult.exitCode, probeResult.signal)
+        const probeOutput = singleLineExcerpt(safeError(probeResult.stderr.trim() || probeResult.stdout.trim()))
+        return {
+          ok: false,
+          detail: probeOutput === '' ? `--version failed with ${probeExit.summary}` : `--version failed with ${probeExit.summary}: ${probeOutput}`,
+        }
+      } catch (probeError) {
+        const detail = singleLineExcerpt(safeError(probeError instanceof Error ? probeError.message : String(probeError)))
+        return { ok: false, ...(detail === '' ? {} : { detail: `--version failed: ${detail}` }) }
+      }
+    }
     let result
     try {
-      const invocation = resolveMnemonInvocation(currentCommand(), argv, environment)
+      const invocation = resolveMnemonInvocation(resolvedCommand, argv, environment)
       result = await processRunner(invocation.command, invocation.args,
         { ...processOptions, ...(invocation.env === undefined ? {} : { env: invocation.env }) })
     } catch (error) {
@@ -115,8 +198,32 @@ export function createRunner(config: ResolvedConfig, processRunner: ProcessRunne
       throw new MnemonCliError(safeError(processFailureMessage(error, args)), reason)
     }
     if (result.exitCode !== 0) {
-      const detail = safeError(result.stderr.trim() || result.stdout.trim() || 'no output')
-      throw new MnemonCliError(`mnemon ${args.join(' ')} exited ${String(result.exitCode)}: ${detail}`)
+      if (isAborted(options.signal)) {
+        throw new MnemonCliError(`mnemon command aborted: ${String(options.signal?.reason ?? 'cancelled')}`, 'aborted')
+      }
+      const output = safeError(result.stderr.trim() || result.stdout.trim())
+      const { summary, crashed } = formatExitSummary(result.exitCode, result.signal)
+      if (!crashed && output !== '') {
+        throw new MnemonCliError(`mnemon ${args.join(' ')} exited ${String(result.exitCode)}: ${output}`)
+      }
+      invalidateMnemonCommandCache()
+      const packageVersion = mnemonNpmPackageVersion(resolvedCommand)
+      const isVersionCheck = args.length === 1 && args[0] === '--version'
+      const probe = isVersionCheck ? { ok: false } : await probeVersion()
+      const version = probe.version ?? packageVersion
+      const identity = formatCliIdentity(resolvedCommand, version)
+      if (crashed) {
+        const detail = output === '' ? '' : `: ${singleLineExcerpt(output)}`
+        const message = !probe.ok
+          ? `mnemon ${args.join(' ')} failed: Mnemon CLI crashed on startup with ${summary}${detail} (${identity}). ${UPGRADE_CLI_HINT}`
+          : `mnemon ${args.join(' ')} crashed with ${summary}${detail} (${identity}). ${UPGRADE_CLI_HINT}`
+        throw new MnemonCliError(message, 'crash')
+      }
+      if (!probe.ok) {
+        const cause = probe.detail === undefined ? `exited ${String(result.exitCode)}: no output` : `exited ${String(result.exitCode)}; ${probe.detail}`
+        throw new MnemonCliError(`mnemon ${args.join(' ')} failed: Mnemon CLI could not start (${cause}) (${identity}). ${UPGRADE_CLI_HINT}`, 'crash')
+      }
+      throw new MnemonCliError(`mnemon ${args.join(' ')} exited ${String(result.exitCode)}: no output (${identity})`)
     }
     return result.stdout
   }

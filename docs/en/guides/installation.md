@@ -202,7 +202,7 @@ Go works on macOS and Linux:
 go install github.com/mnemon-dev/mnemon@latest
 ```
 
-For a manual installation on Windows, the official release provides ZIP archives for AMD64 and ARM64. The following PowerShell installs v0.2.9 under the auto-discovered per-user Programs directory and verifies it against the published checksum:
+For a manual installation on Windows, the official release provides ZIP archives for AMD64 and ARM64. Replace `$version` with the latest release tag (`0.2.15` or newer is recommended on Windows, as `0.2.9` can crash on startup with `0xC0000005` on some hosts). The following PowerShell installs the selected release under the auto-discovered per-user Programs directory and verifies it against the published checksum:
 
 ```powershell
 $version = '0.2.9'
