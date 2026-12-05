@@ -41,7 +41,7 @@ Model tools, lifecycle hooks, and system scheduling use an `automatic` trigger. 
 
 ## Model tools
 
-The availability list in each model-facing memory View follows DSH's tool visibility for that Agent. In PTC mode it checks the callable SDK scope, rather than treating the single `run_code` model schema as the whole tool set. Hidden named tools are not advertised; generic Route/Action IDs are offered only when their dispatch tool is visible. This does not change the pinned View, permissions or stored context, and execution-time guards still apply. Hosts without scoped lookup retain the previous presentation.
+The availability list in each model-facing memory View follows DSH's tool visibility for that Agent. In PTC mode it checks the callable SDK scope, rather than treating the single `run_code` model schema as the whole tool set. PTC roots with `setRoot()` expose only `run_code` through `tools.get()`. Mnemon reads the Agent-scoped bindings with `executable(name, agent)` when available or the optional `registered(name, agent)` lookup present in DSH 0.2.3-alpha.3. It intersects these bindings with its live registrations for delegated operations. A read-only session lists its read tools and skips write reminders and automatic write reviews. Changing the scope refreshes the View tool listing even with session-start snapshots. If a PTC root lacks scoped lookup, Mnemon omits unverified tools and skips automatic review. Explicit delegation still uses live registrations and DSH's inherited restrictions and execution guards.
 
 ### Read-only tools
 

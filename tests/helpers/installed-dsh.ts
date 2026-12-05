@@ -36,7 +36,17 @@ export const dsh021 = isDsh021(dshVersion)
  */
 export async function loadTools(ctx: Context, mode: 'native' | 'both' = 'native', host: NodeJS.Require = requireDsh): Promise<(scope: Context) => Promise<void>> {
   const { default: ToolRuntime } = await import(host.resolve('@deepseek-ai/dsh-tools'))
-  if (typeof ToolRuntime.prototype.setExecutor !== 'function') {
+  const prototype = ToolRuntime.prototype as { setExecutor?: unknown; setRoot?: unknown }
+  if (typeof prototype.setRoot === 'function') {
+    const [native, ptc] = await Promise.all([
+      import(host.resolve('@deepseek-ai/dsh-tool-registry-native')),
+      import(host.resolve('@deepseek-ai/dsh-tool-registry-ptc')),
+    ])
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(native)
+    return async scope => { await scope.plugin(ptc) }
+  }
+  if (typeof prototype.setExecutor !== 'function') {
     await ctx.plugin(ToolRuntime, { mode })
     return async scope => { scope.tools.presentAs('ptc') }
   }
@@ -51,8 +61,8 @@ export async function loadTools(ctx: Context, mode: 'native' | 'both' = 'native'
 
 /** Execute a single fixture probe through the Host's real guarded execution pipeline. */
 export async function executeTool(ctx: Context, input: ToolExecutionInput): Promise<ToolExecutionResult> {
-  const tools = ctx.tools as typeof ctx.tools & { setExecutor?: unknown }
-  if (typeof tools.setExecutor !== 'function') return tools.execute(input)
+  const tools = ctx.tools as typeof ctx.tools & { setExecutor?: unknown; setRoot?: unknown }
+  if (typeof tools.setExecutor !== 'function' && typeof tools.setRoot !== 'function') return tools.execute(input)
   // The executor-based Host accepts model-call batches, including for calls outside a turn.
   const batchTools = tools as unknown as {
     execute(input: unknown): Promise<{ results: { callId: string; result: ToolExecutionResult }[] }>

@@ -25,7 +25,8 @@ import { archiveOrphanedIdleReviews, archiveTaskSession, isIdleReviewOwner } fro
 import { scoreReviewActivity } from './review-activity.ts'
 import { confineReadOnlyPolicy, idleReviewBlockReason } from './review-tools.ts'
 import { TurnActivityProjection, type TurnMemoryActivitySnapshot } from './activity.ts'
-import { applyMemoryViewGuidance } from './guidance.ts'
+import { applyMemoryViewGuidance, READ_ONLY_ROUTING, scopedInstruction } from './guidance.ts'
+import { readOnlyPtcMemory } from './tool-execution.ts'
 import { modelMemoryWake } from './view-presentation.ts'
 import { strategyDrives, viewStrategy } from './strategy-workflows.ts'
 import { mainStrategyTypeId } from './main-strategy.ts'
@@ -217,14 +218,14 @@ function assistantMessageText(events: Iterable<HostSessionEvent>, messageId: str
   return null
 }
 
-function guidedReminder(config: ResolvedConfig, guidance?: import('../core/contracts/view.ts').MemoryViewGuidance): string | undefined {
+function guidedReminder(config: ResolvedConfig, guidance: import('../core/contracts/view.ts').MemoryViewGuidance | undefined, readOnly: boolean): string | undefined {
   const read = config.recallMode === 'guided'
-  const write = config.writeEnabled && config.writebackMode === 'guided'
+  const write = !readOnly && config.writeEnabled && config.writebackMode === 'guided'
   const chosen = read && write ? guidance?.reminders?.both : read ? guidance?.reminders?.read : write ? guidance?.reminders?.write : undefined
-  if (chosen !== undefined) return chosen
+  if (chosen !== undefined) return scopedInstruction(chosen, readOnly, READ_ONLY_ROUTING)
   const instructions = [
-    ...(config.recallMode === 'guided' ? ['Use mnemon_view_route only when relevant evidence is missing.'] : []),
-    ...(config.writeEnabled && config.writebackMode === 'guided' ? ['Use mnemon_view_action only for an intended memory change; require a write receipt.'] : []),
+    ...(read ? [readOnly ? READ_ONLY_ROUTING : 'Use mnemon_view_route only when relevant evidence is missing.'] : []),
+    ...(write ? ['Use mnemon_view_action only for an intended memory change; require a write receipt.'] : []),
   ]
   if (instructions.length === 0) return undefined
   return '[MNEMON] ' + instructions.join(' ') + ' Use only ids offered by the current View and follow each Source\'s semantics. Otherwise use none.'
@@ -446,11 +447,12 @@ class MnemonAgentLifecycle {
       this.mark('prime')
     }
     if (this.cueAlreadyVisible()) return { kind: 'enter', messages: withSnapshot(decision.messages) }
-    const reminder = guidedReminder(this.config, this.memoryTurn?.current?.context.view.guidance)
+    const readOnly = readOnlyPtcMemory(this.agent)
+    const reminder = guidedReminder(this.config, this.memoryTurn?.current?.context.view.guidance, readOnly)
     if (reminder === undefined) return { kind: 'enter', messages: withSnapshot(decision.messages) }
     this.guidedTurns.add(payload.turn)
     if (this.config.recallMode === 'guided') this.counters.recallCues += 1
-    if (this.config.writebackMode === 'guided' && this.config.writeEnabled) this.counters.writebackCues += 1
+    if (!readOnly && this.config.writebackMode === 'guided' && this.config.writeEnabled) this.counters.writebackCues += 1
     this.mark(this.config.recallMode === 'guided' ? 'recall' : 'writeback')
     return { kind: 'enter', messages: withSnapshot([...decision.messages, createPluginMessage(reminder, 'instructions')]) }
   }
@@ -463,7 +465,7 @@ class MnemonAgentLifecycle {
     if (context.signal?.aborted === true || openAgentTurn(this.agent) !== turn) return next()
     await this.memoryTurn?.begin(turn, context.signal)
     const assembled = await next()
-    return applyMemoryViewGuidance(assembled, this.memoryTurn?.current?.context.view, this.config.routingGuidance)
+    return applyMemoryViewGuidance(assembled, this.memoryTurn?.current?.context.view, this.config.routingGuidance, this.agent)
   }
 
   private releaseView(turn?: number): void {
@@ -548,8 +550,8 @@ class MnemonAgentLifecycle {
     const wake = this.config.lifecycleEnabled && !this.memoryTurn?.excluded ? this.memoryWake(presentation) : undefined
     const ranges = wake === undefined ? undefined : runtimeSnapshotRanges(wake)
     const refresh = this.config.runtimeMemory.snapshotRefresh
-    return prepareMemorySnapshot(this.agent.session, wake?.text, wake === undefined ? undefined : memorySnapshotState(view, refresh),
-      { ...options, freeze: refresh === 'session-start', ...(ranges === undefined ? {} : { runtimeRanges: ranges }) })
+    return prepareMemorySnapshot(this.agent.session, wake?.text, wake === undefined ? undefined : memorySnapshotState(view, refresh, this.agent),
+      { ...options, readOnlyPtc: readOnlyPtcMemory(this.agent), freeze: refresh === 'session-start', ...(ranges === undefined ? {} : { runtimeRanges: ranges }) })
   }
 
   private restoreSnapshotAfterCompaction(active: PendingMemorySnapshot, authority: SnapshotAuthority | undefined): void {
@@ -559,7 +561,7 @@ class MnemonAgentLifecycle {
       try {
         const pinnedView = this.memoryTurn?.current?.context.view
         const pinnedRecall = (this.config.runtimeMemory.bm25Recall || this.config.runtimeMemory.indexPush) ? bm25View(pinnedView) : undefined
-        const pinned = memorySnapshotState(pinnedRecall?.view ?? pinnedView, this.config.runtimeMemory.snapshotRefresh)
+        const pinned = memorySnapshotState(pinnedRecall?.view ?? pinnedView, this.config.runtimeMemory.snapshotRefresh, this.agent)
         const currentState = authority?.state
         const authorized = pinned !== undefined && currentState?.boundary === pinned.boundary
           && currentState.branchVisibility === pinned.branchVisibility
@@ -1533,7 +1535,7 @@ export class MnemonLifecycle {
           if (context.agent !== undefined && context.agent !== agent) return next()
           const turn = openAgentTurn(agent)
           if (turn !== undefined) await memory.begin(turn, context.signal)
-          return applyMemoryViewGuidance(await next(), memory.current?.context.view, this.config.routingGuidance)
+          return applyMemoryViewGuidance(await next(), memory.current?.context.view, this.config.routingGuidance, agent)
         }) as never))
         stops.push(agent.ctx.on('agent/pre-step', (async (payload: PreStepPayload, next: () => Promise<HostPreStepDecision>) => {
           const decision = await next()

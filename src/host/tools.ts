@@ -59,6 +59,7 @@ export function registerTools(ctx: HostContextShape, runtimeSource: MnemonAgentR
   registerRuntimeTools(catalog, helpers, coordinator)
   registerMemorySpaceWriteTools(catalog, helpers, coordinator)
   const registered = new Map<string, () => unknown>()
+  const releaseTracking = typeof coordinator?.trackRegisteredTools === 'function' ? coordinator.trackRegisteredTools(registered) : undefined
   let active = true
   let ready = initialReady === undefined
   const reconcile = (snapshot: ReturnType<MemoryRuntime['contributionSnapshot']>) => {
@@ -81,6 +82,7 @@ export function registerTools(ctx: HostContextShape, runtimeSource: MnemonAgentR
     if (!active) return
     active = false
     unsubscribe()
+    releaseTracking?.()
     for (const release of registered.values()) release()
     registered.clear()
   }

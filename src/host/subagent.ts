@@ -16,7 +16,7 @@ import { DEFAULT_MEMORY_VIEW_BUDGET, type ComposableMemoryView, type MemoryEvide
 import { agentScope, type MnemonAgentRuntimeSource, type MnemonRuntimeGraph } from './runtime.ts'
 import type { ComposableMemoryTurn } from '../core/turns.ts'
 import { confineReadOnlyPolicy, idleReviewBlockReason, presentNativeTools, reviewLayerPolicy, startGuardedChild, startGuardedReview, type ReviewToolHost } from './review-tools.ts'
-import { usesToolBatchExecution } from './tool-execution.ts'
+import { isPtcRootRegistry, ptcBindingVisible, usesRootToolRegistry, usesToolBatchExecution } from './tool-execution.ts'
 import { reviewCheckpoint } from './review-checkpoint.ts'
 import { startWithContinuationTurns } from './continuation-turn.ts'
 import { assertAgentMemoryIncluded } from './workspace-exclusion.ts'
@@ -209,11 +209,32 @@ function writeLanded(value: Record<string, unknown>): boolean {
 function requiresPtcTransport(agent: HostAgent): boolean {
   const tools = agent.ctx?.tools
   if (tools === undefined) return false
+  if (usesRootToolRegistry(tools)) return isPtcRootRegistry(tools, agent)
   if (usesToolBatchExecution(tools)) {
     const presets = agent.ctx?.get?.('agentPresets') as { composedPreset?(ctx: unknown): string | undefined } | undefined
     return presets?.composedPreset?.(agent.ctx) !== undefined
   }
   return tools.get?.('run_code', agent) !== undefined
+}
+
+function requireDelegatedTools(
+  operation: DelegatedOperation,
+  requested: readonly string[],
+  available: readonly string[],
+  requiredTools?: readonly string[],
+): void {
+  if (requested.length === 0) return
+  if (available.length === 0) {
+    throw new Error(
+      `dsh-mnemon: delegated ${operation} cannot start because the parent Agent exposes none of the required memory tools (${requested.join(', ')}). Check that the owning Memory Source plugin is enabled and that the current Agent preset or tool restriction exposes Mnemon memory tools.`,
+    )
+  }
+  if (requiredTools === undefined || requiredTools.length === 0) return
+  if (!requiredTools.some(name => available.includes(name))) {
+    throw new Error(
+      `dsh-mnemon: delegated ${operation} cannot start because the parent Agent does not expose any required completion tool (${requiredTools.join(', ')}). Check that the owning Memory Source plugin is enabled and that the current Agent preset or tool restriction exposes it.`,
+    )
+  }
 }
 
 export function isSubagent(agent: HostAgent | undefined): boolean {
@@ -232,6 +253,7 @@ export class MnemonSubagentCoordinator {
   private readonly finishedChildren = new Set<string>()
   private readonly standaloneReviewIds = new Set<string>()
   private isolatedReviewRunner: IsolatedReviewRunner | undefined
+  private registeredTools: ReadonlyMap<string, unknown> | undefined
   private readonly continuations = new Map<HostAgent, () => unknown>()
   private readonly continuationOwners = new WeakMap<HostAgent, TaskContinuation>()
   private readonly providerNames = new Set(['spawn', 'fork'])
@@ -292,6 +314,11 @@ export class MnemonSubagentCoordinator {
 
   setIsolatedReviewRunner(runner: IsolatedReviewRunner | undefined): void {
     this.isolatedReviewRunner = runner
+  }
+
+  trackRegisteredTools(registered: ReadonlyMap<string, unknown>): () => void {
+    this.registeredTools = registered
+    return () => { if (this.registeredTools === registered) this.registeredTools = undefined }
   }
 
   dispose(): unknown {
@@ -828,15 +855,19 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
     return this.reviewAdmission.status(parent)
   }
 
-  private availableTools(parent: HostAgent, tools: readonly string[]): string[] {
+  private availableTools(parent: HostAgent, tools: readonly string[], purpose: 'delegation' | 'review' = 'delegation'): string[] {
     const registry = parent.ctx?.tools
-    return typeof registry?.get === 'function' ? tools.filter(name => registry.get!(name, parent) !== undefined) : [...tools]
+    if (typeof registry?.get !== 'function') return [...tools]
+    if (isPtcRootRegistry(registry, parent)) {
+      return tools.filter(name => this.registeredTools?.has(name) && (ptcBindingVisible(registry, parent, name) ?? (purpose === 'delegation')))
+    }
+    return tools.filter(name => registry.get!(name, parent) !== undefined)
   }
 
   private reviewTools(parent: HostAgent): string[] {
     const config = this.runtimeSource.config
     if (!config.writeEnabled) return []
-    return this.availableTools(parent, REVIEW_TOOLS).filter(tool => {
+    return this.availableTools(parent, REVIEW_TOOLS, 'review').filter(tool => {
       if (tool === 'mnemon_document_search') return true
       const type = memoryTool(tool)!.sourceTypeId!
       return (tool !== 'mnemon_runtime_memory' || config.idleReview.runtimeMemory) && allowsParticipation(config, type, 'write', 'automatic')
@@ -1048,7 +1079,9 @@ This is the only completion channel for this run. Do not finish with a plain-tex
     if (runner === undefined) throw new Error('dsh-mnemon isolated review runner is unavailable')
     const sessionId = `mnemon-review-v1-${randomUUID()}`
     const maxTokens = this.runtimeSource.config.idleReview.maxTokens
-    const allowedTools = [...this.availableTools(parent, tools), RESULT_TOOL_NAME]
+    const available = this.availableTools(parent, tools)
+    requireDelegatedTools('review', tools, available, recovery?.terminalTools)
+    const allowedTools = [...available, RESULT_TOOL_NAME]
     const allowedWithPtc = new Set([...allowedTools, 'run_code'])
     const layerPolicy = reviewLayerPolicy()
     const capture = this.openResultCapture('review', outputSchema, signal, recovery, persona)
@@ -1134,6 +1167,8 @@ This is the only completion channel for this run. Do not finish with a plain-tex
         signal = execution.signal
       }
       if (this.disposed) throw new Error('dsh-mnemon subagent coordinator is disposed')
+      const available = this.availableTools(parent, tools)
+      requireDelegatedTools(operation, tools, available, recovery?.terminalTools)
       capture = this.openResultCapture(operation, outputSchema, signal, recovery, persona)
       const perOpMaxTokens = operation === 'migration' || operation === 'compaction' || operation === 'reconcile'
         ? this.maintenanceMaxTokens?.() ?? 8_192
@@ -1146,7 +1181,7 @@ This is the only completion channel for this run. Do not finish with a plain-tex
       const baseAgentOptions = perOpMaxTokens === undefined ? undefined : { maxTokens: perOpMaxTokens }
       const resolvedAgentOptions = fixed === undefined ? baseAgentOptions : { ...(baseAgentOptions ?? {}), provider: fixed.provider, model: fixed.model }
       const host = this.resultRuntime
-      const allowedTools = [...this.availableTools(parent, tools), resultToolName]
+      const allowedTools = [...available, resultToolName]
       const start = () => startWithContinuationTurns(host, parent, () => {
         if (operation === 'review') { signal.throwIfAborted(); admission?.() }
         return startSubagent(this.subagents, host.agents, provider, {
@@ -1162,7 +1197,7 @@ This is the only completion channel for this run. Do not finish with a plain-tex
         }, host)
       })
       if (operation === 'review') {
-        run = await startGuardedReview(this.resultRuntime, parent, [...tools, resultToolName], start, child => { capture!.setRunId(child.id) }, reviewLayerPolicy())
+        run = await startGuardedReview(this.resultRuntime, parent, allowedTools, start, child => { capture!.setRunId(child.id) }, reviewLayerPolicy())
       } else {
         const allowed = new Set(allowedTools)
         const textOnly = tools.length === 0

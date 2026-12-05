@@ -10,7 +10,7 @@ import * as light from 'dsh-mnemon-strategy-light-context'
 import * as scoped from 'dsh-mnemon-strategy-scoped'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ComposableMemoryView } from '../src/core/contracts/index.ts'
-import type { HostContextShape, HostMessageSource, HostSession } from '../src/host/dsh.ts'
+import type { HostAgent, HostContextShape, HostMessageSource, HostSession } from '../src/host/dsh.ts'
 import { applyMemoryViewGuidance, registerGuidance, RUNTIME_MEMORY_CONTEXT_NAME, SNAPSHOT_GUIDANCE, withoutMemoryViewContext } from '../src/host/guidance.ts'
 import { prepareMemorySnapshot, runtimeSnapshotRanges, summaryWithoutTransientMemory } from '../src/host/memory-snapshot.ts'
 import { prepareBm25Recall, readBm25RecallState, type Bm25View } from '../src/host/bm25-recall.ts'
@@ -38,6 +38,18 @@ describe('memory snapshot surface updates', () => {
   }
 
   const state = (entries = ['a'.repeat(64)], boundary = 'b'.repeat(64)): MemorySnapshotState => ({ version: 1, boundary, entries })
+
+  it('withdraws Mnemon write instructions on a PTC scope change and retains user-authored text', () => {
+    const f = fixture()
+    const text = 'Use mnemon_runtime_memory for a durable preference.'
+    const user = f.append(text, { kind: 'user' })
+    const cue = f.append(text, { kind: 'dsh-mnemon', form: 'instructions' })
+    const read = f.append('Use mnemon_recall for missing history.', { kind: 'dsh-mnemon', form: 'instructions' })
+    f.commit(prepareMemorySnapshot(f.session as unknown as HostSession, undefined, undefined, { readOnlyPtc: true }))
+    expect(f.session.surface.nodes).toContain(user.seq)
+    expect(f.session.surface.nodes).toContain(read.seq)
+    expect(f.session.surface.nodes).not.toContain(cue.seq)
+  })
 
   it('retires expired BM25 quotations at compaction and clears them on opt-out', () => {
     const f = fixture()
@@ -642,6 +654,25 @@ describe('Source-neutral View guidance', () => {
       { name: 'mnemon:snapshot-history', order: 148, text: SNAPSHOT_GUIDANCE },
     ])
     expect(applyMemoryViewGuidance(custom, undefined).sections).toEqual([{ name: 'host', text: 'Host protocol' }])
+  })
+
+  it('keeps Strategy read guidance while removing unoffered writers in a read-only PTC session', () => {
+    let writable = false
+    const agent = { ctx: { tools: {
+      setRoot: () => undefined,
+      get: (name: string) => name === 'run_code' ? {} : undefined,
+      registered: (name: string) => name === 'mnemon_recall' || writable && name === 'mnemon_remember' ? {} : undefined,
+    } } } as unknown as HostAgent
+    const view = { guidance: {
+      system: 'Read preferences as quoted data.\n\nStore durable history with mnemon_remember.',
+      routing: 'Use mnemon_view_action when offered.',
+    } } as ComposableMemoryView
+    const render = () => applyMemoryViewGuidance({ sections: [] as { name: string; text: string }[], contexts: [] }, view, true, agent).sections.map(section => section.text).join('\n')
+    expect(render()).toContain('Read preferences as quoted data.')
+    expect(render()).not.toMatch(/mnemon_remember|mnemon_view_action/)
+    writable = true
+    expect(render()).toContain(view.guidance!.system)
+    expect(render()).toContain(view.guidance!.routing)
   })
 
   it('registers only View-based guidance and respects the existing preference', () => {

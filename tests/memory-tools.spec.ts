@@ -15,6 +15,7 @@ import { MnemonSubagentCoordinator } from '../src/host/subagent.ts'
 import { AutomaticReviewAdmission } from '../src/host/review-admission.ts'
 import { executeHostTool, usesToolBatchExecution } from '../src/host/tool-execution.ts'
 import { registerTools } from '../src/host/tools.ts'
+import { memorySnapshotState } from '../src/host/memory-snapshot-state.ts'
 import { modelMemoryWake, presentMemoryWake, unofferedViewId } from '../src/host/view-presentation.ts'
 import { compositionFixture } from './fixtures/composition.ts'
 import { toolContributions } from './fixtures/tool-contributions.ts'
@@ -244,6 +245,52 @@ describe('memory tool table', () => {
     expect(offers.flatMap(offer => name === 'mnemon_view_route' ? offer.routes : offer.actions).length).toBeGreaterThan(0)
     expect(offers.flatMap(offer => name === 'mnemon_view_route' ? offer.actions : offer.routes)).toEqual([])
   })
+
+  it('uses the current PTC bindings for View tools and routing hints (#777)', async () => {
+    const f = await compositionFixture()
+    fixtures.push(f)
+    await f.memorySpace()
+    const turn = await f.graph.composableTurns.beginTurn('root:ptc-root', { storage: 'custom', workspaceId: f.workspace, agentId: 'root' })
+    const bindings = new Set(['mnemon_recall', 'mnemon_remember'])
+    const ptcAgent = {
+      ctx: {
+        tools: {
+          registered: (name: string, scope: HostAgent) => scope === ptcAgent && bindings.has(name) ? { name } : undefined,
+          setRoot: () => undefined,
+          get: (name: string) => name === 'run_code' ? { name } : undefined,
+        },
+      },
+    } as unknown as HostAgent
+
+    const ptcWake = modelMemoryWake(f.graph, turn, true, ptcAgent)
+    expect(ptcWake.text).toContain('MNEMON VIEW TOOLS (available in this View):')
+    expect(ptcWake.text).toContain('mnemon_remember')
+    expect(ptcWake.text).toContain('mnemon_recall')
+    expect(unofferedViewId(f.graph, turn, 'action', 'remember', ptcAgent)).toContain('mnemon_remember')
+
+    const refreshModes = ['session-start', 'on-change'] as const
+    const previousStates = refreshModes.map(mode => memorySnapshotState(turn.view, mode, ptcAgent))
+    bindings.delete('mnemon_remember')
+    for (const [index, mode] of refreshModes.entries()) {
+      expect(memorySnapshotState(turn.view, mode, ptcAgent)?.boundary).not.toBe(previousStates[index]?.boundary)
+    }
+    const readOnly = modelMemoryWake(f.graph, turn, true, ptcAgent)
+    expect(readOnly.text.split('\n').find(line => line.startsWith('MNEMON VIEW TOOLS'))).toBe('MNEMON VIEW TOOLS (available in this View): mnemon_recall')
+    expect(unofferedViewId(f.graph, turn, 'action', 'remember', ptcAgent)).toContain('offers none by id')
+    const unknown = { ctx: { tools: { setRoot: () => undefined, get: ptcAgent.ctx.tools!.get } } } as unknown as HostAgent
+    expect(modelMemoryWake(f.graph, turn, true, unknown).text).not.toContain('MNEMON VIEW TOOLS')
+
+    const restrictedNativeAgent = {
+      ctx: {
+        tools: {
+          setRoot: () => undefined,
+          get: (name: string) => name === 'mnemon_recall' ? { name } : undefined,
+        },
+      },
+    } as unknown as HostAgent
+    const nativeWake = modelMemoryWake(f.graph, turn, true, restrictedNativeAgent)
+    expect(nativeWake.text.split('\n').find(line => line.startsWith('MNEMON VIEW TOOLS'))).toBe('MNEMON VIEW TOOLS (available in this View): mnemon_recall')
+  })
 })
 
 describe('Host tool execution contracts', () => {
@@ -321,6 +368,24 @@ describe('Host tool execution contracts', () => {
       signal: input.signal,
     }])
     expect('agent' in (received[0] as Record<string, unknown>)).toBe(false)
+  })
+
+  it('uses batch tool execution when DSH 0.2.3 exposes setRoot instead of setExecutor (#777)', async () => {
+    const received: unknown[] = []
+    const result = { isError: false }
+    const tools: HostTools = {
+      setRoot: () => undefined,
+      execute: (async (value: unknown) => {
+        received.push(value)
+        return { results: [{ callId: input.callId, result }], additionalContexts: [], concluded: false }
+      }) as unknown as NonNullable<HostTools['execute']>,
+    }
+    expect(usesToolBatchExecution(tools)).toBe(true)
+    expect(await executeHostTool(tools, input)).toBe(result)
+    expect(received).toEqual([{
+      calls: [{ type: 'tool-call', id: 'synthetic-admission', name: 'mnemon_subagent_result', arguments: '{"requestId":"synthetic-challenge","result":{}}' }],
+      agent: input.agent, signal: input.signal,
+    }])
   })
 })
 
