@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Message } from '@deepseek-ai/dsh-llm'
 import type { MemoryWake } from '../core/contracts/index.ts'
 import type { HostSession, HostUserMessage } from './dsh.ts'
+import { mentionsMemoryWriter } from './memory-tools.ts'
 import { prepareBm25Recall, readBm25RecallState, type Bm25RecallState, type Bm25View } from './bm25-recall.ts'
 import { createPluginMessage, isBm25RecallSource, isMnemonMessageSource, MNEMON_PLUGIN_SOURCE } from './plugin-message.ts'
 import { readMemorySnapshotState, retainsSnapshotEntries, type MemorySnapshotState, type RuntimeSnapshotRange } from './memory-snapshot-state.ts'
@@ -116,6 +117,7 @@ export function summaryWithoutTransientMemory(messages: readonly Message[], auth
 }
 
 export interface MemorySnapshotOptions {
+  readOnlyPtc?: boolean
   deferRetirement?: boolean
   checkpoint?: boolean
   freeze?: boolean
@@ -130,18 +132,23 @@ export function prepareMemorySnapshot(session: HostSession, text: string | undef
 } {
   const current = text?.trim() === '' ? undefined : text
   const recalls: { seq: number; state: Bm25RecallState }[] = []
-  const unreadableRecalls: number[] = []
+  const retiredMessages: number[] = []
   const snapshots = session.surface.nodes.flatMap(seq => {
     const event = session.eventAt(seq)
     if (event?.type !== 'user/message') return []
     if (isBm25RecallSource(event.data.source)) {
       const state = readBm25RecallState(event.data.source)
-      if (state === undefined) unreadableRecalls.push(seq)
+      if (state === undefined) retiredMessages.push(seq)
       else recalls.push({ seq, state })
       return []
     }
-    const text = snapshotText(event.data)
     const source = event.data.source as { form?: unknown; snapshot?: unknown; runtimeRanges?: unknown } | undefined
+    if (options.readOnlyPtc && isMnemonMessageSource(source) && source?.form === 'instructions'
+      && Array.isArray(event.data.content) && event.data.content.some(block => block.type === 'text' && mentionsMemoryWriter(block.text))) {
+      retiredMessages.push(seq)
+      return []
+    }
+    const text = snapshotText(event.data)
     return text === undefined ? [] : [{
       seq, text, state: source?.form === 'memory-snapshot' ? readMemorySnapshotState(source.snapshot) : undefined,
       runtimeRanges: readRuntimeRanges(source?.runtimeRanges, text),
@@ -172,7 +179,7 @@ export function prepareMemorySnapshot(session: HostSession, text: string | undef
     : compatible && withinBudget ? snapshots
     : state === undefined && unchanged ? [latest!] : []
   const recall = prepareBm25Recall(recalls, options.recall?.view, options.recall?.query, options.recall?.checkpoint === true)
-  const stale = [...snapshots.filter(snapshot => !retained.includes(snapshot)).map(snapshot => snapshot.seq), ...unreadableRecalls, ...recall.retire]
+  const stale = [...snapshots.filter(snapshot => !retained.includes(snapshot)).map(snapshot => snapshot.seq), ...retiredMessages, ...recall.retire]
   const message = current === undefined || frozen || (unchanged && retained.includes(latest!))
     ? undefined : createPluginMessage(current, 'memory-snapshot', {
         ...(state === undefined ? {} : { snapshot: state }),

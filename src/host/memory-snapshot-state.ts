@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { ComposableMemoryView } from '../core/contracts/index.ts'
 import { canonicalMemoryJson } from '../core/definitions.ts'
+import type { HostAgent } from './dsh.ts'
+import { ptcMemoryBindings } from './tool-execution.ts'
 import type { RuntimeSnapshotRefreshMode } from './protocol/config.ts'
 
 export interface MemorySnapshotState {
@@ -52,7 +54,7 @@ export function readMemorySnapshotState(value: unknown): MemorySnapshotState | u
   }
 }
 
-export function memorySnapshotState(view: ComposableMemoryView | undefined, refresh: RuntimeSnapshotRefreshMode = 'on-change'): MemorySnapshotState | undefined {
+export function memorySnapshotState(view: ComposableMemoryView | undefined, refresh: RuntimeSnapshotRefreshMode = 'on-change', agent?: HostAgent): MemorySnapshotState | undefined {
   if (view === undefined) return undefined
   const entries: string[] = []
   const branchVisibility: string[] = []
@@ -110,12 +112,14 @@ export function memorySnapshotState(view: ComposableMemoryView | undefined, refr
   })
   const routes = grantIds.size === 0 ? view.routes
     : view.routes.map(route => ({ ...route, readGrantId: grantIds.get(route.readGrantId) ?? route.readGrantId }))
+  const bindings = ptcMemoryBindings(agent)
   return {
     version: 1,
     boundary: digest({
       generation: view.runtimeGeneration, scope: view.scope,
       strategy: [view.strategyInstanceKey, view.strategyTypeId, view.strategyExtensions ?? []],
       projection, routes, actions: view.actionOffers, grants,
+      ...(bindings === undefined ? {} : { ptcBindings: bindings }),
       guidance: view.guidance ?? null, diagnostics: view.diagnostics ?? [],
     }),
     entries: entries.sort(),

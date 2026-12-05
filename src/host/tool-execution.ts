@@ -1,4 +1,5 @@
 import type { HostAgent, HostAgentContext, HostToolExecutionInput } from './dsh.ts'
+import { memoryTool, memoryTools } from './memory-tools.ts'
 
 type HostTools = NonNullable<HostAgentContext['tools']>
 type Outcome = { isError: boolean; error?: { info?: { code?: string } } }
@@ -13,6 +14,22 @@ export function usesToolBatchExecution(tools: HostTools): boolean {
 
 export function isPtcRootRegistry(tools: HostTools | undefined, agent?: HostAgent): boolean {
   return usesRootToolRegistry(tools) && tools?.get?.('run_code', agent) !== undefined
+}
+
+export function ptcBindingVisible(tools: HostTools, agent: HostAgent, name: string): boolean | undefined {
+  const lookup = tools.executable ?? tools.registered
+  return typeof lookup === 'function' ? lookup.call(tools, name, agent) !== undefined : undefined
+}
+
+export function ptcMemoryBindings(agent?: HostAgent): string[] | undefined {
+  const tools = agent?.ctx?.tools
+  if (agent === undefined || tools === undefined || !isPtcRootRegistry(tools, agent)) return undefined
+  return memoryTools().map(([name]) => name).filter(name => ptcBindingVisible(tools, agent, name) === true)
+}
+
+export function readOnlyPtcMemory(agent?: HostAgent): boolean {
+  const bindings = ptcMemoryBindings(agent)
+  return bindings !== undefined && !bindings.some(name => memoryTool(name)?.kind === 'write')
 }
 
 export async function executeHostTool(tools: HostTools, input: HostToolExecutionInput): Promise<Outcome> {

@@ -2351,7 +2351,9 @@ describe('What delegated children read', () => {
   })
 
   it('grants registered memory tools to delegated write and review children under a DSH 0.2.3 PTC root (#777)', async () => {
+    let readOnly = false
     const ptcTools = {
+      registered: (name: string, scope: HostAgent) => scope === owner && (!readOnly || name === 'mnemon_document_search') ? { name } : undefined,
       setRoot: () => () => {},
       get: (name: string) => name === 'run_code' ? { name } : undefined,
     }
@@ -2419,6 +2421,11 @@ describe('What delegated children read', () => {
       'mnemon_document_create',
       'mnemon_subagent_result',
     ]))
+
+    readOnly = true
+    expect(reviewCoordinator.canReview(owner)).toBe(false)
+    await expect(reviewCoordinator.review(owner, new AbortController().signal)).resolves.toMatchObject({ delegated: false, action: 'skipped' })
+    expect(reviewHost.start).toHaveBeenCalledTimes(1)
   })
 
   it('restricts PTC-root delegated tools to live registerTools families when optional Sources are absent (#777)', async () => {
@@ -2440,6 +2447,7 @@ describe('What delegated children read', () => {
       ctx: {
         ...parent().ctx,
         tools: {
+          registered: (name: string, scope: HostAgent) => scope === owner ? { name } : undefined,
           setRoot: () => () => {},
           get: (name: string) => name === 'run_code' ? { name } : undefined,
         },
@@ -2456,8 +2464,9 @@ describe('What delegated children read', () => {
       expect(host.start).toHaveBeenCalledTimes(1)
 
       contributions.service.installContributions({ sources: [stubSource('memory-spaces')] }, { instanceId: 'memory-spaces' })
+      const opaqueRoot = { ...owner, ctx: { ...owner.ctx, tools: { setRoot: () => () => {}, get: owner.ctx.tools!.get } } } as HostAgent
       host.start.mockImplementationOnce(async () => {
-        const writeChild = resultTools.reviewChild('ptc-registered-write', owner)
+        const writeChild = resultTools.reviewChild('ptc-registered-write', opaqueRoot)
         return {
           id: writeChild.id,
           localAgent: writeChild,
@@ -2465,7 +2474,8 @@ describe('What delegated children read', () => {
           dispose: host.dispose,
         }
       })
-      await coordinator.remember(owner, { content: 'Now memory-spaces tools are registered.' }, new AbortController().signal)
+      expect(coordinator.canReview(opaqueRoot)).toBe(false)
+      await coordinator.remember(opaqueRoot, { content: 'Now memory-spaces tools are registered.' }, new AbortController().signal)
       const writeCall = (host.start.mock.calls[1] as unknown as [string, { toolFilter: { allow: string[] } }])[1]
       expect(writeCall.toolFilter.allow).toEqual(expect.arrayContaining([
         'mnemon_memory_bodies',

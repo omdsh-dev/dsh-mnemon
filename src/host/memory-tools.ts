@@ -37,3 +37,9 @@ export function memoryTool(name: string): (MemoryToolEntry & { readonly label: M
 export function memoryTools(): Array<[MemoryToolName, MemoryToolEntry]> {
   return Object.entries(MEMORY_TOOLS) as Array<[MemoryToolName, MemoryToolEntry]>
 }
+
+const writeToolNames = memoryTools().filter(([, tool]) => tool.kind === 'write').map(([name]) => name)
+
+export function mentionsMemoryWriter(text: string): boolean {
+  return writeToolNames.some(name => text.includes(name))
+}

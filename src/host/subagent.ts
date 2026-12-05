@@ -16,7 +16,7 @@ import { DEFAULT_MEMORY_VIEW_BUDGET, type ComposableMemoryView, type MemoryEvide
 import { agentScope, type MnemonAgentRuntimeSource, type MnemonRuntimeGraph } from './runtime.ts'
 import type { ComposableMemoryTurn } from '../core/turns.ts'
 import { confineReadOnlyPolicy, idleReviewBlockReason, presentNativeTools, reviewLayerPolicy, startGuardedChild, startGuardedReview, type ReviewToolHost } from './review-tools.ts'
-import { isPtcRootRegistry, usesRootToolRegistry, usesToolBatchExecution } from './tool-execution.ts'
+import { isPtcRootRegistry, ptcBindingVisible, usesRootToolRegistry, usesToolBatchExecution } from './tool-execution.ts'
 import { reviewCheckpoint } from './review-checkpoint.ts'
 import { startWithContinuationTurns } from './continuation-turn.ts'
 import { assertAgentMemoryIncluded } from './workspace-exclusion.ts'
@@ -855,11 +855,11 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
     return this.reviewAdmission.status(parent)
   }
 
-  private availableTools(parent: HostAgent, tools: readonly string[]): string[] {
+  private availableTools(parent: HostAgent, tools: readonly string[], purpose: 'delegation' | 'review' = 'delegation'): string[] {
     const registry = parent.ctx?.tools
     if (typeof registry?.get !== 'function') return [...tools]
     if (isPtcRootRegistry(registry, parent)) {
-      return tools.filter(name => this.registeredTools?.has(name))
+      return tools.filter(name => this.registeredTools?.has(name) && (ptcBindingVisible(registry, parent, name) ?? (purpose === 'delegation')))
     }
     return tools.filter(name => registry.get!(name, parent) !== undefined)
   }
@@ -867,7 +867,7 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
   private reviewTools(parent: HostAgent): string[] {
     const config = this.runtimeSource.config
     if (!config.writeEnabled) return []
-    return this.availableTools(parent, REVIEW_TOOLS).filter(tool => {
+    return this.availableTools(parent, REVIEW_TOOLS, 'review').filter(tool => {
       if (tool === 'mnemon_document_search') return true
       const type = memoryTool(tool)!.sourceTypeId!
       return (tool !== 'mnemon_runtime_memory' || config.idleReview.runtimeMemory) && allowsParticipation(config, type, 'write', 'automatic')

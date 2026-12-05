@@ -5,7 +5,7 @@ import type { MemoryViewInspection } from './view-protocol.ts'
 import type { HostAgent } from './dsh.ts'
 import type { MnemonRuntimeGraph } from './runtime.ts'
 import { memoryTools, namedToolInstance } from './protocol.ts'
-import { isPtcRootRegistry } from './tool-execution.ts'
+import { ptcMemoryBindings } from './tool-execution.ts'
 
 function namedBindings(kind: 'route' | 'action', available?: ReadonlySet<string>): Record<string, Record<string, string>> {
   const bindings: Record<string, Record<string, string>> = {}
@@ -24,8 +24,8 @@ const NAMED_SOURCE_TYPES = [...new Set([...Object.keys(ROUTE_TOOLS), ...Object.k
 
 function availableMemoryTools(agent?: HostAgent): ReadonlySet<string> | undefined {
   const tools = agent?.ctx?.tools
-  if (typeof tools?.get !== 'function' || isPtcRootRegistry(tools, agent)) return undefined
-  return new Set(memoryTools().filter(([name]) => tools.get!(name, agent) !== undefined).map(([name]) => name))
+  if (agent === undefined || typeof tools?.get !== 'function') return undefined
+  return new Set(ptcMemoryBindings(agent) ?? memoryTools().map(([name]) => name).filter(name => tools.get!(name, agent) !== undefined))
 }
 
 export function modelMemoryWake(graph: MnemonRuntimeGraph, turn: ComposableMemoryTurn, includeRuntime = true, agent?: HostAgent, presentation?: ComposableMemoryView) {
@@ -62,14 +62,16 @@ export function unofferedViewId(graph: MnemonRuntimeGraph, turn: ComposableMemor
   if (typeof id !== 'string' || id === '') return `${label} needs ${kind === 'route' ? 'routeId' : 'offerId'}, the exact id of one it offers`
   if (offered.some(entry => entry.id === id)) return undefined
   const generation = graph.memoryComposition.generation(view.runtimeGeneration)
-  const bindings = generation === undefined ? {} : memoryWakeBindings(generation, view, availableMemoryTools(agent))
+  const available = availableMemoryTools(agent)
+  const bindings = generation === undefined ? {} : memoryWakeBindings(generation, view, available)
   const named = (kind === 'route' ? bindings.routes : bindings.actions) ?? {}
   const short = id.split('/').at(-1)!
   const tools = [...new Set(offered
     .filter(entry => named[entry.id] !== undefined && (entry.operation === short || entry.id.split('/').at(-1) === short))
     .map(entry => named[entry.id]!))]
   if (tools.length > 0) return `${label} is unavailable: ${id}; this View offers it as ${tools.join(' and ')}, so call that tool`
-  const shown = offered.filter(entry => named[entry.id] === undefined).map(entry => entry.id)
+  const dispatch = kind === 'route' ? 'mnemon_view_route' : 'mnemon_view_action'
+  const shown = available?.has(dispatch) === false ? [] : offered.filter(entry => named[entry.id] === undefined).map(entry => entry.id)
   if (shown.length === 0) return `${label} is unavailable: ${id}; MNEMON VIEW ROUTES offers none by id this turn, only the named tools in MNEMON VIEW TOOLS`
   const near = shown.filter(candidate => candidate.split('/').at(-1) === short)
   if (near.length === 1) return `${label} is unavailable: ${id}; ids are exact as MNEMON VIEW ROUTES lists them: ${JSON.stringify(near[0])}`
