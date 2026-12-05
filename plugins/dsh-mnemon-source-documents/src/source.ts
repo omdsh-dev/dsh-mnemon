@@ -132,11 +132,16 @@ export function createDocumentsMemorySource(config: Config = {}): MemorySourceDe
           sourceInstanceKey: context.sourceInstanceKey, sourceTypeId: 'documents', role: 'narrative', availability: 'unavailable',
           revision: 'unavailable:no-workspace', capabilities: ['status'], routeIds: [], actionIds: [], hints: { reason: 'no-workspace' },
         }
+        const controller = documents.findWorkspace(root)
+        if (controller === undefined) return {
+          sourceInstanceKey: context.sourceInstanceKey, sourceTypeId: 'documents', role: 'narrative', availability: 'unavailable',
+          revision: 'unavailable:workspace-unavailable', capabilities: ['status'], routeIds: [], actionIds: [], hints: { reason: 'workspace-unavailable' },
+        }
         if (request.scenario.startsWith('management.') && request.scenario !== 'management.catalog') return {
           sourceInstanceKey: context.sourceInstanceKey, sourceTypeId: 'documents', role: 'narrative', availability: 'ready',
-          revision: documents.forWorkspace(root).revision(), capabilities: ['status', 'project', 'search', 'read', 'write'], routeIds: ['search'], actionIds: ['manage', 'create'],
+          revision: controller.revision(), capabilities: ['status', 'project', 'search', 'read', 'write'], routeIds: ['search'], actionIds: ['manage', 'create'],
         }
-        const current = snapshot(root, effective.bm25IndexPush && request.scenario === 'agent.root-turn')
+        const current = controller.catalog(effective.bm25IndexPush && request.scenario === 'agent.root-turn')
         prepared.set(request.scope, current)
         const active = current.documents.filter(document => document.status === 'active' && document.healthy)
         return {

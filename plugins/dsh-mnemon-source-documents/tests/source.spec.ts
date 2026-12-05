@@ -5,7 +5,9 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { MemoryJsonValue } from 'dsh-mnemon/contracts'
+import type { Context } from '@deepseek-ai/cordis'
+import { COMPOSABLE_MEMORY_API_VERSION, type MemoryJsonValue } from 'dsh-mnemon/contracts'
+import { defineMemoryStrategy, installMemory } from 'dsh-mnemon/extension-sdk'
 import { MemoryCompositionRunner } from 'dsh-mnemon/testing'
 import { DocumentController } from '../src/controller.ts'
 import type { DocumentMutationResult, DocumentRecord, DocumentSnapshot } from '../src/contracts.ts'
@@ -120,6 +122,212 @@ describe('standalone documents Source', () => {
       await expect(runner.executeManagement({
         sourceInstanceKey: 'source:work', scope: { storage: 'custom', workspaceId: '   ' }, mode: 'read', operation: 'snapshot', input: null, confirmed: false,
       })).rejects.toThrow('unavailable')
+    } finally {
+      await runner.dispose()
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('degrades cleanly when a workspace directory is deleted, renamed, or not a directory, and recovers when recreated', async () => {
+    const optionalStrategy = {
+      inject: ['mnemonMemory'],
+      apply(ctx: Context) {
+        installMemory(ctx, { strategies: [defineMemoryStrategy({
+          manifest: {
+            apiVersion: COMPOSABLE_MEMORY_API_VERSION, kind: 'strategy', typeId: 'test-optional',
+            packageName: 'test-optional-strategy', deterministic: true, supportedSourceRoles: ['narrative'],
+            maxSources: 4, maxRoutes: 4, maxActions: 4,
+          },
+          compose: (_request, sources) => ({
+            strategyTypeId: 'test-optional',
+            explanation: 'Optional narrative strategy.',
+            sources: sources
+              .filter(source => source.availability !== 'unavailable')
+              .map(source => ({
+                sourceInstanceKey: source.sourceInstanceKey,
+                required: false,
+                projection: { mode: 'routed', maxCharacters: 2048 },
+                routeIds: source.routeIds,
+                actionIds: source.actionIds,
+              })),
+          }),
+        })] })
+      },
+    }
+    const directory = mkdtempSync(join(tmpdir(), 'mnemon-documents-missing-workspace-'))
+    const workspace = join(directory, 'workspace')
+    const renamed = join(directory, 'workspace-renamed')
+    const neverExisted = join(directory, 'never-existed')
+    const regularFile = join(directory, 'not-a-directory')
+    mkdirSync(workspace)
+    writeFileSync(regularFile, 'plain file', 'utf8')
+    const runner = new MemoryCompositionRunner()
+    try {
+      await runner.mount(optionalStrategy, { instanceId: 'strategy' })
+      await runner.mount(plugin, { instanceId: 'work', config: { dataDir: join(directory, 'data') } })
+      await runner.mount(plugin, { instanceId: 'local', config: { dataDir: join(workspace, '.mnemon') } })
+      const scope = { storage: 'custom' as const, workspaceId: workspace }
+      const local = { sourceInstanceKey: 'source:local', scope }
+      const readLocal = () => runner.executeManagement({ ...local, mode: 'read', operation: 'snapshot', input: null, confirmed: false })
+
+      const uncachedTurn = await runner.beginTurn({ scope: { storage: 'custom', workspaceId: neverExisted } })
+      try {
+        expect(uncachedTurn.view.diagnostics ?? []).toEqual([])
+        expect(uncachedTurn.view.consistency.sourceRevisions['source:work']).toBe('unavailable:workspace-unavailable')
+        expect(JSON.stringify({ diagnostics: uncachedTurn.view.diagnostics, projection: uncachedTurn.view.projection })).not.toContain(neverExisted)
+      } finally { uncachedTurn.release() }
+
+      const initial = await runner.executeManagement({
+        sourceInstanceKey: 'source:work', scope, mode: 'read', operation: 'snapshot', input: null, confirmed: false,
+      })
+      await runner.executeManagement({
+        sourceInstanceKey: 'source:work', scope, mode: 'mutate', operation: 'mutate', confirmed: true, expectedRevision: initial.revision,
+        input: { action: 'create', title: 'Kept across outage', content: 'persisted narrative' },
+      })
+      await runner.executeManagement({ ...local, mode: 'mutate', operation: 'mutate', confirmed: true,
+        expectedRevision: (await readLocal()).revision, input: { action: 'create', title: 'Local original', content: 'original narrative' },
+      })
+
+      renameSync(workspace, renamed)
+
+      const missingTurn = await runner.beginTurn({ scope })
+      try {
+        expect(missingTurn.view.diagnostics ?? []).toEqual([])
+        expect(missingTurn.view.consistency.sourceRevisions['source:work']).toBe('unavailable:workspace-unavailable')
+        expect(missingTurn.view.consistency.sourceRevisions['source:local']).toBe('unavailable:workspace-unavailable')
+        expect(JSON.stringify({ diagnostics: missingTurn.view.diagnostics, projection: missingTurn.view.projection })).not.toContain(workspace)
+      } finally { missingTurn.release() }
+
+      const catalog = await runner.managementCatalog(scope)
+      expect(catalog.diagnostics).toBeUndefined()
+      expect(catalog.sources).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          sourceInstanceKey: 'source:work',
+          availability: 'unavailable',
+          revision: 'unavailable:workspace-unavailable',
+          hints: { reason: 'workspace-unavailable' },
+        }),
+      ]))
+      expect(JSON.stringify(catalog)).not.toContain(workspace)
+
+      const managementError = await runner.executeManagement({
+        sourceInstanceKey: 'source:work', scope, mode: 'read', operation: 'snapshot', input: null, confirmed: false,
+      }).catch(error => error)
+      expect(managementError).toBeInstanceOf(Error)
+      expect((managementError as Error).message).toContain('workspace-unavailable')
+      expect((managementError as Error).message).toContain(workspace)
+      expect((managementError as Error).message).not.toContain('facts() failed')
+
+      const fileCatalog = await runner.managementCatalog({ storage: 'custom', workspaceId: regularFile })
+      expect(fileCatalog.diagnostics).toBeUndefined()
+      expect(fileCatalog.sources).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          sourceInstanceKey: 'source:work',
+          availability: 'unavailable',
+          revision: 'unavailable:workspace-unavailable',
+          hints: { reason: 'workspace-unavailable' },
+        }),
+      ]))
+
+      mkdirSync(workspace)
+
+      const recoveredTurn = await runner.beginTurn({ scope })
+      try {
+        expect(recoveredTurn.view.diagnostics ?? []).toEqual([])
+        expect(recoveredTurn.view.routes.some(route => route.sourceInstanceKey === 'source:work')).toBe(true)
+        expect(recoveredTurn.view.routes.some(route => route.sourceInstanceKey === 'source:local')).toBe(true)
+      } finally { recoveredTurn.release() }
+
+      const recovered = await runner.executeManagement({
+        sourceInstanceKey: 'source:work', scope, mode: 'read', operation: 'snapshot', input: null, confirmed: false,
+      })
+      expect(recovered.value).toMatchObject({ workspaceRoot: workspace, activeCount: 1 })
+      expect((await readLocal()).value).toMatchObject({ workspaceRoot: workspace, activeCount: 0 })
+
+      renameSync(workspace, join(directory, 'first-replacement'))
+      mkdirSync(workspace)
+      expect((await readLocal()).value).toMatchObject({ activeCount: 0 })
+
+      renameSync(workspace, join(directory, 'second-replacement'))
+      renameSync(renamed, workspace)
+      expect((await readLocal()).value).toMatchObject({ activeCount: 1, documents: [{ title: 'Local original' }] })
+    } finally {
+      await runner.dispose()
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('reports sanitized invalid-json and invalid-index failure reasons with preserved cause when documents index.json is corrupt', async () => {
+    const optionalStrategy = {
+      inject: ['mnemonMemory'],
+      apply(ctx: Context) {
+        installMemory(ctx, { strategies: [defineMemoryStrategy({
+          manifest: {
+            apiVersion: COMPOSABLE_MEMORY_API_VERSION, kind: 'strategy', typeId: 'test-optional',
+            packageName: 'test-optional-strategy', deterministic: true, supportedSourceRoles: ['narrative'],
+            maxSources: 4, maxRoutes: 4, maxActions: 4,
+          },
+          compose: (_request, sources) => ({
+            strategyTypeId: 'test-optional',
+            explanation: 'Optional narrative strategy.',
+            sources: sources
+              .filter(source => source.availability !== 'unavailable')
+              .map(source => ({
+                sourceInstanceKey: source.sourceInstanceKey,
+                required: false,
+                projection: { mode: 'routed', maxCharacters: 2048 },
+                routeIds: source.routeIds,
+                actionIds: source.actionIds,
+              })),
+          }),
+        })] })
+      },
+    }
+    const directory = mkdtempSync(join(tmpdir(), 'mnemon-documents-corrupt-index-'))
+    const workspace = join(directory, 'workspace')
+    const dataDir = join(directory, 'data')
+    mkdirSync(workspace)
+    mkdirSync(join(dataDir, 'documents'), { recursive: true })
+    const runner = new MemoryCompositionRunner()
+    try {
+      await runner.mount(optionalStrategy, { instanceId: 'strategy' })
+      await runner.mount(plugin, { instanceId: 'work', config: { dataDir } })
+      const scope = { storage: 'custom' as const, workspaceId: workspace }
+
+      writeFileSync(join(dataDir, 'documents', 'index.json'), '{broken', 'utf8')
+      const syntaxTurn = await runner.beginTurn({ scope })
+      try {
+        expect(syntaxTurn.view.diagnostics).toEqual([{
+          code: 'source-facts-failed',
+          contributionInstanceKey: 'source:work',
+          message: 'Memory Source source:work facts() failed (invalid-json)',
+        }])
+        expect(JSON.stringify({ diagnostics: syntaxTurn.view.diagnostics, projection: syntaxTurn.view.projection })).not.toContain(dataDir)
+        expect(JSON.stringify({ diagnostics: syntaxTurn.view.diagnostics, projection: syntaxTurn.view.projection })).not.toContain(workspace)
+      } finally { syntaxTurn.release() }
+      const syntaxManagementError = await runner.executeManagement({
+        sourceInstanceKey: 'source:work', scope, mode: 'read', operation: 'snapshot', input: null, confirmed: false,
+      }).catch(error => error)
+      expect((syntaxManagementError as Error).message).toContain('(invalid-json)')
+      expect((syntaxManagementError as Error).cause).toBeInstanceOf(Error)
+      expect(((syntaxManagementError as Error).cause as Error).cause).toBeInstanceOf(SyntaxError)
+
+      writeFileSync(join(dataDir, 'documents', 'index.json'), JSON.stringify({ version: 999, documents: [] }), 'utf8')
+      const schemaTurn = await runner.beginTurn({ scope })
+      try {
+        expect(schemaTurn.view.diagnostics).toEqual([{
+          code: 'source-facts-failed',
+          contributionInstanceKey: 'source:work',
+          message: 'Memory Source source:work facts() failed (invalid-index)',
+        }])
+        expect(JSON.stringify({ diagnostics: schemaTurn.view.diagnostics, projection: schemaTurn.view.projection })).not.toContain(dataDir)
+        expect(JSON.stringify({ diagnostics: schemaTurn.view.diagnostics, projection: schemaTurn.view.projection })).not.toContain(workspace)
+      } finally { schemaTurn.release() }
+      const schemaManagementError = await runner.executeManagement({
+        sourceInstanceKey: 'source:work', scope, mode: 'read', operation: 'snapshot', input: null, confirmed: false,
+      }).catch(error => error)
+      expect((schemaManagementError as Error).message).toContain('(invalid-index)')
+      expect((((schemaManagementError as Error).cause as Error)?.cause as Error)?.message).toContain('invalid document index')
     } finally {
       await runner.dispose()
       rmSync(directory, { recursive: true, force: true })
