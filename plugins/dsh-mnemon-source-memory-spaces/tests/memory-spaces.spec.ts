@@ -134,6 +134,20 @@ describe('MemorySpaceRegistry', () => {
     expect(process).toHaveBeenCalledWith(FAKE_CLI, expect.arrayContaining(['--store', 'default', 'store', 'create', 'default']), expect.anything())
   })
 
+  it('leaves no space persisted and surfaces decoded CLI crash diagnostics when store creation crashes (#782)', async () => {
+    const dataDir = temporaryDirectory()
+    const process = vi.fn<ProcessRunner>(async () => ({ stdout: '', stderr: '', exitCode: 3221225477 }))
+    const runner = createRunner(resolveMemorySpacesConfig({ cliPath: FAKE_CLI, dataDir }), process)
+    const registry = createRegistry(runner, true)
+
+    const error = await registry.create({ name: 'Default', description: 'Durable workspace facts.' }).then(() => undefined, caught => caught as Error & { reason?: string })
+    expect(error).toMatchObject({ name: 'MnemonCliError', reason: 'crash' })
+    expect(error!.message).toContain('0xC0000005 STATUS_ACCESS_VIOLATION')
+    expect(error!.message).toContain(JSON.stringify(FAKE_CLI))
+    expect(error!.message).toContain('npm install -g @mnemon-dev/mnemon@latest')
+    expect(registry.list()).toEqual([])
+  })
+
   it('removes the native store before deleting its catalog entry', async () => {
     const dataDir = temporaryDirectory()
     const storeDirectory = join(dataDir, 'data', 'project')

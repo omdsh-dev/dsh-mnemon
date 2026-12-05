@@ -5,6 +5,7 @@ export interface ProcessResult {
   stdout: string
   stderr: string
   exitCode: number | null
+  signal?: NodeJS.Signals | null
 }
 
 export interface ProcessOptions {
@@ -87,10 +88,10 @@ export const runProcess: ProcessRunner = (command, args, options) => new Promise
   child.on('error', (error) => {
     finish(new ProcessError(`failed to launch ${label} (${JSON.stringify(command)}): ${error.message}`, 'launch'))
   })
-  child.on('close', (exitCode) => {
+  child.on('close', (exitCode, signal) => {
     stdout += stdoutDecoder.end()
     stderr += stderrDecoder.end()
-    finish(null, { stdout, stderr, exitCode })
+    finish(null, { stdout, stderr, exitCode, ...(signal === null || signal === undefined ? {} : { signal }) })
   })
 
   const timeout = setTimeout(() => {

@@ -291,6 +291,133 @@ describe('Mnemon CLI output caps and failure messages', () => {
     const plain = vi.fn<ProcessRunner>(async () => { throw new Error('spawn mnemon ENOENT') })
     await expect(fixture(plain).runner.runJson(['status'])).rejects.toThrow(/^spawn mnemon ENOENT\. Install/u)
   })
+
+  it('decodes Windows NTSTATUS startup crashes, probes --version, and reports CLI path, npm version, and upgrade command (#782)', async () => {
+    const root = temporaryDirectory()
+    const packageRoot = join(root, 'node_modules', '@mnemon-dev', 'mnemon')
+    const launcher = join(packageRoot, 'bin', 'mnemon.js')
+    mkdirSync(join(packageRoot, 'bin'), { recursive: true })
+    writeFileSync(join(packageRoot, 'package.json'), JSON.stringify({ name: '@mnemon-dev/mnemon', version: '0.2.9', bin: { mnemon: 'bin/mnemon.js' } }))
+    writeFileSync(launcher, '#!/usr/bin/env node\n')
+    const shim = join(root, 'mnemon.cmd')
+    writeFileSync(shim, '@"%dp0%\\node_modules\\@mnemon-dev\\mnemon\\bin\\mnemon.js" %*')
+    chmodSync(shim, 0o755)
+    const run = vi.fn<ProcessRunner>(async () => ({ stdout: '', stderr: '', exitCode: 3221225477 }))
+    const runner = createRunner(resolveConfig({ cliPath: shim, dataDir: root }), run)
+
+    const error = await runner.runText(['store', 'create', 'default'], { store: 'default' }).then(() => undefined, caught => caught as Error & { reason?: string })
+    expect(error).toMatchObject({ name: 'MnemonCliError', reason: 'crash' })
+    expect(error!.message).not.toContain('\n')
+    expect(error!.message).toContain('0xC0000005 STATUS_ACCESS_VIOLATION')
+    expect(error!.message).toContain('crashed on startup')
+    expect(error!.message).toContain(JSON.stringify(shim))
+    expect(error!.message).toContain('version 0.2.9')
+    expect(error!.message).toContain('npm install -g @mnemon-dev/mnemon@latest')
+    expect(error!.message).toContain('MNEMON_CLI_PATH or mnemon.cliPath')
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(run.mock.calls[1]?.[1]).toEqual([launcher, '--version'])
+  })
+
+  it.each([
+    { exitCode: -1073741819, decoded: '0xC0000005 STATUS_ACCESS_VIOLATION' },
+    { exitCode: 3221225781, decoded: '0xC0000135 STATUS_DLL_NOT_FOUND' },
+    { exitCode: 3221226505, decoded: '0xC0000409 STATUS_STACK_BUFFER_OVERRUN' },
+    { exitCode: 3221225999, decoded: '0xC000020F' },
+  ])('decodes Windows NTSTATUS $exitCode as $decoded without recursing on --version (#782)', async ({ exitCode, decoded }) => {
+    const run = vi.fn<ProcessRunner>(async () => ({ stdout: '', stderr: '', exitCode }))
+    const { command, runner } = fixture(run)
+
+    const error = await runner.runText(['--version'], { globalFlags: false }).then(() => undefined, caught => caught as Error & { reason?: string })
+    expect(error).toMatchObject({ name: 'MnemonCliError', reason: 'crash' })
+    expect(error!.message).toContain(decoded)
+    expect(error!.message).toContain(JSON.stringify(command))
+    expect(error!.message).toContain('npm install -g @mnemon-dev/mnemon@latest')
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports POSIX signal crashes with probed CLI version and upgrade hint (#782)', async () => {
+    const run = vi.fn<ProcessRunner>()
+      .mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: null, signal: 'SIGSEGV' })
+      .mockResolvedValueOnce({ stdout: 'mnemon version 0.2.9\n', stderr: '', exitCode: 0 })
+    const { command, runner } = fixture(run)
+
+    const error = await runner.runText(['store', 'create', 'default'], { store: 'default' }).then(() => undefined, caught => caught as Error & { reason?: string })
+    expect(error).toMatchObject({ name: 'MnemonCliError', reason: 'crash' })
+    expect(error!.message).toContain('signal SIGSEGV')
+    expect(error!.message).toContain(JSON.stringify(command))
+    expect(error!.message).toContain('version 0.2.9')
+    expect(error!.message).toContain('npm install -g @mnemon-dev/mnemon@latest')
+    expect(run).toHaveBeenCalledTimes(2)
+  })
+
+  it('diagnoses empty-output startup failures with redacted --version probe output (#782)', async () => {
+    const root = temporaryDirectory()
+    const command = join(root, 'mnemon.exe')
+    const run = vi.fn<ProcessRunner>()
+      .mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 1 })
+      .mockResolvedValueOnce({ stdout: '', stderr: 'SyntaxError: corrupt targets.json for sk-secret-probe\nsecond line', exitCode: 1 })
+    const runner = createRunner(resolveConfig({
+      cliPath: command,
+      dataDir: root,
+      embedding: { enabled: true, endpoint: 'http://127.0.0.1:11434', model: 'm', apiKey: 'sk-secret-probe' },
+    }), run)
+
+    const error = await runner.runText(['store', 'create', 'default'], { store: 'default' }).then(() => undefined, caught => caught as Error & { reason?: string })
+    expect(error).toMatchObject({ name: 'MnemonCliError', reason: 'crash' })
+    expect(error!.message).not.toContain('\n')
+    expect(error!.message).not.toContain('sk-secret-probe')
+    expect(error!.message).toContain('SyntaxError: corrupt targets.json for [redacted]')
+    expect(error!.message).toContain(JSON.stringify(command))
+    expect(error!.message).toContain('npm install -g @mnemon-dev/mnemon@latest')
+  })
+
+  it('keeps non-crash empty-output failures distinct when --version succeeds and skips probing when stderr is present (#782)', async () => {
+    const emptyWithHealthyCli = vi.fn<ProcessRunner>()
+      .mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 1 })
+      .mockResolvedValueOnce({ stdout: 'mnemon version 0.2.15\n', stderr: '', exitCode: 0 })
+    const first = fixture(emptyWithHealthyCli)
+    const emptyError = await first.runner.runText(['store', 'create', 'default'], { store: 'default' }).then(() => undefined, caught => caught as Error & { reason?: string })
+    expect(emptyError).toMatchObject({ name: 'MnemonCliError' })
+    expect(emptyError!.reason).toBeUndefined()
+    expect(emptyError!.message).toBe(`mnemon store create default exited 1: no output (CLI: ${JSON.stringify(first.command)}, version 0.2.15)`)
+    expect(emptyError!.message).not.toContain('npm install')
+
+    const ordinaryFailure = vi.fn<ProcessRunner>(async () => ({ stdout: '', stderr: 'Error: unknown flag: --verbose', exitCode: 1 }))
+    const second = fixture(ordinaryFailure)
+    await expect(second.runner.runText(['recall', 'test', '--verbose'])).rejects.toMatchObject({
+      name: 'MnemonCliError',
+      message: 'mnemon recall test --verbose exited 1: Error: unknown flag: --verbose',
+    })
+    expect(ordinaryFailure).toHaveBeenCalledTimes(1)
+  })
+
+  it('invalidates CLI discovery cache after a crash so removing a shadowed install immediately picks up the next PATH binary (#782)', async () => {
+    const root = temporaryDirectory()
+    const firstRoot = join(root, 'first-root')
+    const secondRoot = join(root, 'second-root')
+    mkdirSync(firstRoot, { recursive: true })
+    mkdirSync(secondRoot, { recursive: true })
+    const binaryName = process.platform === 'win32' ? 'mnemon.exe' : 'mnemon'
+    const firstBinary = join(firstRoot, binaryName)
+    const secondBinary = join(secondRoot, binaryName)
+    writeFileSync(firstBinary, 'broken')
+    writeFileSync(secondBinary, 'healthy')
+    chmodSync(firstBinary, 0o755)
+    chmodSync(secondBinary, 0o755)
+    vi.stubEnv('PATH', `${firstRoot}${process.platform === 'win32' ? ';' : ':'}${secondRoot}`)
+    vi.stubEnv('MNEMON_CLI_PATH', '')
+    const run = vi.fn<ProcessRunner>(async command => (
+      command === firstBinary
+        ? { stdout: '', stderr: '', exitCode: 3221225477 }
+        : { stdout: 'Created store\n', stderr: '', exitCode: 0 }
+    ))
+    const runner = createRunner(resolveConfig({ dataDir: root }), run)
+
+    await expect(runner.runText(['store', 'create', 'default'], { store: 'default' })).rejects.toThrow(JSON.stringify(firstBinary))
+    rmSync(firstBinary)
+    await expect(runner.runText(['store', 'create', 'default'], { store: 'default' })).resolves.toBe('Created store\n')
+    expect(runner.command).toBe(secondBinary)
+  })
 })
 
 describe('Source-owned CLI configuration and serialization', () => {

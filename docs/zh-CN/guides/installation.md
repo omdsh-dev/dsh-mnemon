@@ -202,7 +202,7 @@ macOS 和 Linux 可以通过 Go 安装：
 go install github.com/mnemon-dev/mnemon@latest
 ```
 
-Windows 手工安装时，官方发行包同时提供 AMD64 与 ARM64 ZIP。下面的 PowerShell 会把 v0.2.9 安装到可自动发现的用户 Programs 目录，并用官方 checksum 校验下载内容：
+Windows 手工安装时，官方发行包同时提供 AMD64 与 ARM64 ZIP。请将 `$version` 替换为最新的发布版本号（Windows 建议 `0.2.15` 或更高版本，部分主机上的 `0.2.9` 会在启动时以 `0xC0000005` 崩溃）。下面的 PowerShell 会把选定版本安装到可自动发现的用户 Programs 目录，并用官方 checksum 校验下载内容：
 
 ```powershell
 $version = '0.2.9'
