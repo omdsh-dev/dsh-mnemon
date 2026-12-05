@@ -376,6 +376,7 @@ it.each([
   { mode: 'native', outcome: 'missing-service' },
   { mode: 'ptc', outcome: 'allowed-once' },
   { mode: 'ptc', outcome: 'rejected' },
+  { mode: 'ptc', outcome: 'never' },
   { mode: 'native', outcome: 'off' },
 ])('confirms Document replacement before writing on the real Host ($mode / $outcome, #140)', async ({ mode, outcome }) => {
   let calls = 0
@@ -411,8 +412,52 @@ it.each([
     const allowed = outcome === 'allowed-once' || outcome === 'off'
     expect(await f.graph.source('documents').read('document', { id })).toMatchObject({ content: allowed ? 'Synthetic approved replacement.' : 'Synthetic original content.' })
     expect(asks).toBe(['never', 'missing-service', 'off', 'deny-rule'].includes(outcome) ? 0 : 1)
+    const askedEvents = f.session.snapshotEvents().filter(event => event.type === 'approval/asked')
     const decided = f.session.snapshotEvents().filter(event => event.type === 'approval/decided')
-    expect(decided).toHaveLength(['missing-service', 'off', 'deny-rule'].includes(outcome) ? 0 : 1)
+    expect(askedEvents).toHaveLength(['never', 'missing-service', 'off', 'deny-rule'].includes(outcome) ? 0 : 1)
+    expect(decided).toHaveLength(['never', 'missing-service', 'off', 'deny-rule'].includes(outcome) ? 0 : 1)
+    if (outcome === 'never') {
+      const results = JSON.stringify(f.session.snapshotEvents().filter(event => event.type === 'tool/result'))
+      expect(results).toContain('confirmWrites')
+      expect(results).toContain('never')
+      expect(results).not.toContain('the user rejected tool')
+    }
+  } finally { await f.dispose() }
+}, 20_000)
+
+it('blocks writes with an explicit policy reason when a session overrides approval to never and prompts again after switching back to ask (#775)', async () => {
+  let calls = 0
+  let asks = 0
+  const f = await harness(() => {
+    const step = calls++
+    if (step === 0) return { name: 'mnemon_runtime_memory', args: { action: 'add', target: 'memory', content: 'Blocked while approval policy is never.' } }
+    if (step === 1) return 'Memory write was blocked by approval policy.'
+    if (step === 2) return { name: 'mnemon_runtime_memory', args: { action: 'add', target: 'memory', content: 'Allowed once approval prompts are enabled.' } }
+    return 'Memory write succeeded after approval.'
+  }, undefined, false, { confirmWrites: true, idleReview: { enabled: false } })
+  try {
+    const Approval = await import(requireDsh.resolve('@deepseek-ai/dsh-user-approval'))
+    await f.ctx.plugin(Approval.default, { policy: 'ask' })
+    f.ctx.on('approval/request' as never, (async () => { asks++; return 'allowed-once' }) as never)
+    Approval.setApprovalPolicy(f.session, 'never')
+
+    await f.turn('Try writing while the session approval policy is never.')
+    expect(asks).toBe(0)
+    expect(f.session.snapshotEvents().filter(event => event.type === 'approval/asked')).toHaveLength(0)
+    expect(f.session.snapshotEvents().filter(event => event.type === 'approval/decided')).toHaveLength(0)
+    expect(await f.graph.source('runtime').read('snapshot')).toMatchObject({ entries: [] })
+    const firstTurnResults = JSON.stringify(f.session.snapshotEvents().filter(event => event.type === 'tool/result'))
+    expect(firstTurnResults).toContain('confirmWrites')
+    expect(firstTurnResults).toContain('never')
+    expect(firstTurnResults).not.toContain('the user rejected tool')
+
+    Approval.setApprovalPolicy(f.session, 'ask')
+    await f.turn('Try writing after returning the session approval policy to ask.')
+    expect(asks).toBe(1)
+    expect(f.session.snapshotEvents().filter(event => event.type === 'approval/decided')).toHaveLength(1)
+    expect(await f.graph.source('runtime').read('snapshot')).toMatchObject({
+      entries: [{ content: 'Allowed once approval prompts are enabled.' }],
+    })
   } finally { await f.dispose() }
 }, 20_000)
 

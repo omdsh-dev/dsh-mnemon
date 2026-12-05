@@ -10,6 +10,7 @@ import {
 } from "../src/core/contracts/index.ts"
 import type { InstalledMemoryPlugin, InstalledMemorySource, InstalledMemoryStrategy, MemoryContributionSnapshot } from '../src/core/contributions.ts'
 import { defineMemoryPlugin, evaluateMemoryComposition } from '../src/core/index.ts'
+import { readSource, SourceReadFailure } from '../src/core/source-calls.ts'
 import {
   defineMemorySource,
   defineMemoryStrategy,
@@ -626,6 +627,76 @@ describe('Source composition failure boundaries', () => {
     expect(catalog.diagnostics).toEqual(turn.view.diagnostics)
     expect(JSON.stringify({ view: turn.view, catalog })).not.toContain('DO-NOT-EXPOSE')
     await expect(runner.beginTurn()).resolves.toHaveProperty('view')
+  })
+
+  it('preserves SourceReadFailure cause and allowlisted reason codes without leaking paths or secrets', async () => {
+    const permissionError = Object.assign(new Error('EACCES: permission denied, stat "/private/secret/workspace"'), { code: 'EACCES' })
+    const wrappedPermission = await readSource('source:docs', 'facts', 50, () => { throw permissionError }).catch(error => error)
+    expect(wrappedPermission).toBeInstanceOf(SourceReadFailure)
+    expect((wrappedPermission as SourceReadFailure).cause).toBe(permissionError)
+    expect((wrappedPermission as SourceReadFailure).diagnostic).toEqual({
+      code: 'source-facts-failed',
+      contributionInstanceKey: 'source:docs',
+      message: 'Memory Source source:docs facts() failed (EACCES)',
+    })
+
+    const syntaxError = new SyntaxError('Unexpected token } in /private/index.json')
+    const wrappedSyntax = await readSource('source:docs', 'facts', 50, () => { throw syntaxError }).catch(error => error)
+    expect(wrappedSyntax).toBeInstanceOf(SourceReadFailure)
+    expect((wrappedSyntax as SourceReadFailure).cause).toBe(syntaxError)
+    expect((wrappedSyntax as SourceReadFailure).diagnostic.message).toBe('Memory Source source:docs facts() failed (invalid-json)')
+
+    const spoofedError = Object.assign(new Error('https://private.example?token=DO-NOT-EXPOSE'), { code: '/private/path?token=DO-NOT-EXPOSE' })
+    const wrappedSpoofed = await readSource('source:docs', 'facts', 50, () => { throw spoofedError }).catch(error => error)
+    expect(wrappedSpoofed).toBeInstanceOf(SourceReadFailure)
+    expect((wrappedSpoofed as SourceReadFailure).cause).toBe(spoofedError)
+    expect((wrappedSpoofed as SourceReadFailure).diagnostic.message).toBe('Memory Source source:docs facts() failed')
+
+    const { runner, mount } = await fixture()
+    await mount('denied', () => ({ facts() { throw permissionError } }))
+    await mount('missing-ws', context => ({
+      facts() {
+        return {
+          sourceInstanceKey: context.sourceInstanceKey,
+          sourceTypeId: 'notes',
+          role: 'notes',
+          availability: 'unavailable',
+          revision: 'unavailable:workspace-unavailable',
+          capabilities: [],
+          routeIds: [],
+          actionIds: [],
+          hints: { reason: 'workspace-unavailable' },
+        }
+      },
+    }))
+    const deletedWorkspace = '/private/deleted-workspace-779'
+    const scope = { storage: 'custom' as const, workspaceId: deletedWorkspace }
+    const turn = await runner.beginTurn({ scope })
+    expect(turn.view.diagnostics).toEqual([{
+      code: 'source-facts-failed',
+      contributionInstanceKey: 'source:denied',
+      message: 'Memory Source source:denied facts() failed (EACCES)',
+    }])
+    const catalog = await runner.managementCatalog(scope)
+    expect(catalog.diagnostics).toEqual(turn.view.diagnostics)
+    expect(JSON.stringify({ view: turn.view, catalog })).not.toContain('/private/secret/workspace')
+    expect(JSON.stringify({ diagnostics: turn.view.diagnostics, projection: turn.view.projection, catalog })).not.toContain(deletedWorkspace)
+
+    const deniedManagementError = await runner.executeManagement({
+      sourceInstanceKey: 'source:denied', scope, mode: 'read', operation: 'inspect', input: null, confirmed: false,
+    }).catch(error => error)
+    expect(deniedManagementError).toBeInstanceOf(Error)
+    expect((deniedManagementError as Error).message).toContain('facts() failed (EACCES)')
+    expect((deniedManagementError as Error).message).not.toContain('/private/secret/workspace')
+    expect((deniedManagementError as Error).cause).toBeInstanceOf(SourceReadFailure)
+    expect(((deniedManagementError as Error).cause as SourceReadFailure).cause).toBe(permissionError)
+
+    const missingWorkspaceError = await runner.executeManagement({
+      sourceInstanceKey: 'source:missing-ws', scope, mode: 'read', operation: 'inspect', input: null, confirmed: false,
+    }).catch(error => error)
+    expect(missingWorkspaceError).toBeInstanceOf(Error)
+    expect((missingWorkspaceError as Error).message).toContain('workspace-unavailable')
+    expect((missingWorkspaceError as Error).message).toContain(deletedWorkspace)
   })
 
   it('fails closed when the Strategy requires a Source with unavailable facts', async () => {
