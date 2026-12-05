@@ -165,8 +165,10 @@ describe('standalone documents Source', () => {
     try {
       await runner.mount(optionalStrategy, { instanceId: 'strategy' })
       await runner.mount(plugin, { instanceId: 'work', config: { dataDir: join(directory, 'data') } })
-      await runner.mount(plugin, { instanceId: 'local' })
+      await runner.mount(plugin, { instanceId: 'local', config: { dataDir: join(workspace, '.mnemon') } })
       const scope = { storage: 'custom' as const, workspaceId: workspace }
+      const local = { sourceInstanceKey: 'source:local', scope }
+      const readLocal = () => runner.executeManagement({ ...local, mode: 'read', operation: 'snapshot', input: null, confirmed: false })
 
       const uncachedTurn = await runner.beginTurn({ scope: { storage: 'custom', workspaceId: neverExisted } })
       try {
@@ -182,10 +184,9 @@ describe('standalone documents Source', () => {
         sourceInstanceKey: 'source:work', scope, mode: 'mutate', operation: 'mutate', confirmed: true, expectedRevision: initial.revision,
         input: { action: 'create', title: 'Kept across outage', content: 'persisted narrative' },
       })
-      const localInitial = await runner.executeManagement({
-        sourceInstanceKey: 'source:local', scope, mode: 'read', operation: 'snapshot', input: null, confirmed: false,
+      await runner.executeManagement({ ...local, mode: 'mutate', operation: 'mutate', confirmed: true,
+        expectedRevision: (await readLocal()).revision, input: { action: 'create', title: 'Local original', content: 'original narrative' },
       })
-      expect(localInitial.value).toMatchObject({ activeCount: 0 })
 
       renameSync(workspace, renamed)
 
@@ -241,10 +242,15 @@ describe('standalone documents Source', () => {
         sourceInstanceKey: 'source:work', scope, mode: 'read', operation: 'snapshot', input: null, confirmed: false,
       })
       expect(recovered.value).toMatchObject({ workspaceRoot: workspace, activeCount: 1 })
-      const recoveredLocal = await runner.executeManagement({
-        sourceInstanceKey: 'source:local', scope, mode: 'read', operation: 'snapshot', input: null, confirmed: false,
-      })
-      expect(recoveredLocal.value).toMatchObject({ workspaceRoot: workspace, activeCount: 0 })
+      expect((await readLocal()).value).toMatchObject({ workspaceRoot: workspace, activeCount: 0 })
+
+      renameSync(workspace, join(directory, 'first-replacement'))
+      mkdirSync(workspace)
+      expect((await readLocal()).value).toMatchObject({ activeCount: 0 })
+
+      renameSync(workspace, join(directory, 'second-replacement'))
+      renameSync(renamed, workspace)
+      expect((await readLocal()).value).toMatchObject({ activeCount: 1, documents: [{ title: 'Local original' }] })
     } finally {
       await runner.dispose()
       rmSync(directory, { recursive: true, force: true })

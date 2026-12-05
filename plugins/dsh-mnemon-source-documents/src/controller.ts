@@ -188,6 +188,17 @@ function codedError(code: string, message: string): Error {
   return Object.assign(new Error(message), { code })
 }
 
+function workspaceIdentity(root: string): string | undefined {
+  try {
+    const stat = statSync(root, { bigint: true })
+    return stat.isDirectory() ? `${stat.dev}:${stat.ino}:${stat.birthtimeNs}` : undefined
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined
+    throw error
+  }
+}
+
 export class DocumentController {
   readonly workspaceRoot: string
   readonly storageRoot: string
@@ -210,7 +221,7 @@ export class DocumentController {
     storageRoot?: string,
   ) {
     this.workspaceRoot = resolve(workspaceRoot)
-    if (!existsSync(this.workspaceRoot) || !statSync(this.workspaceRoot).isDirectory()) throw codedError('workspace-unavailable', `document workspace is unavailable: ${this.workspaceRoot}`)
+    if (workspaceIdentity(this.workspaceRoot) === undefined) throw codedError('workspace-unavailable', `document workspace is unavailable: ${this.workspaceRoot}`)
     if (!Number.isSafeInteger(limitBytes) || limitBytes < 1) throw new Error('active document limit must be a positive integer')
     this.storageRoot = storageRoot === undefined ? join(this.workspaceRoot, '.mnemon') : resolve(storageRoot)
     this.managedRelativePrefix = storageRoot === undefined ? ['.mnemon', DOCUMENTS_DIRECTORY].join('/') : DOCUMENTS_DIRECTORY
@@ -655,7 +666,7 @@ export class DocumentController {
 }
 
 export class DocumentManager {
-  private readonly controllers = new Map<string, DocumentController>()
+  private readonly controllers = new Map<string, { identity: string; controller: DocumentController }>()
 
   constructor(
     private readonly limitBytes = DOCUMENTS_ACTIVE_LIMIT_BYTES,
@@ -664,21 +675,24 @@ export class DocumentManager {
   ) {}
 
   forWorkspace(workspaceRoot: string): DocumentController {
-    const root = resolve(workspaceRoot)
-    const storageRoot = this.storageRoot?.()
-    const key = storageRoot === undefined ? root : `${resolve(storageRoot)}\0${root}`
-    let controller = this.controllers.get(key)
-    if (controller === undefined) {
-      controller = new DocumentController(root, this.limitBytes, this.now, storageRoot)
-      this.controllers.set(key, controller)
-    }
+    const controller = this.findWorkspace(workspaceRoot)
+    if (controller === undefined) throw codedError('workspace-unavailable', `document workspace is unavailable: ${resolve(workspaceRoot)}`)
     return controller
   }
 
-  evict(workspaceRoot: string): void {
+  findWorkspace(workspaceRoot: string): DocumentController | undefined {
     const root = resolve(workspaceRoot)
     const storageRoot = this.storageRoot?.()
     const key = storageRoot === undefined ? root : `${resolve(storageRoot)}\0${root}`
-    this.controllers.delete(key)
+    const identity = workspaceIdentity(root)
+    if (identity === undefined) {
+      this.controllers.delete(key)
+      return undefined
+    }
+    const cached = this.controllers.get(key)
+    if (cached?.identity === identity) return cached.controller
+    const controller = new DocumentController(root, this.limitBytes, this.now, storageRoot)
+    this.controllers.set(key, { identity, controller })
+    return controller
   }
 }

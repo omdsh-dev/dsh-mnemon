@@ -1,6 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { statSync } from 'node:fs'
-import { resolve } from 'node:path'
 import type { MemoryEvidenceItem, MemoryJsonValue, MemoryReadGrant, MemorySourceDefinition } from 'dsh-mnemon/contracts'
 import { COMPOSABLE_MEMORY_API_VERSION } from 'dsh-mnemon/contracts'
 import { defineMemorySource, createMemoryMutationReceipt as receipt, memoryInputRecord as record, memoryInputStringArray as stringArray, memoryInputText as text, truncateMemoryText as truncate } from 'dsh-mnemon/extension-sdk'
@@ -12,16 +10,6 @@ import { documentEvidence } from './evidence.ts'
 function workspace(scope: { workspaceId?: string }): string | undefined {
   const value = scope.workspaceId
   return value === undefined || value.trim() === '' ? undefined : value
-}
-
-function workspaceAvailable(root: string): boolean {
-  try {
-    return statSync(resolve(root)).isDirectory()
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code
-    if (code === 'ENOENT' || code === 'ENOTDIR') return false
-    throw error
-  }
 }
 
 function grantIds(grant: MemoryReadGrant, includeArchived = false): string[] {
@@ -144,18 +132,16 @@ export function createDocumentsMemorySource(config: Config = {}): MemorySourceDe
           sourceInstanceKey: context.sourceInstanceKey, sourceTypeId: 'documents', role: 'narrative', availability: 'unavailable',
           revision: 'unavailable:no-workspace', capabilities: ['status'], routeIds: [], actionIds: [], hints: { reason: 'no-workspace' },
         }
-        if (!workspaceAvailable(root)) {
-          documents.evict(root)
-          return {
-            sourceInstanceKey: context.sourceInstanceKey, sourceTypeId: 'documents', role: 'narrative', availability: 'unavailable',
-            revision: 'unavailable:workspace-unavailable', capabilities: ['status'], routeIds: [], actionIds: [], hints: { reason: 'workspace-unavailable' },
-          }
+        const controller = documents.findWorkspace(root)
+        if (controller === undefined) return {
+          sourceInstanceKey: context.sourceInstanceKey, sourceTypeId: 'documents', role: 'narrative', availability: 'unavailable',
+          revision: 'unavailable:workspace-unavailable', capabilities: ['status'], routeIds: [], actionIds: [], hints: { reason: 'workspace-unavailable' },
         }
         if (request.scenario.startsWith('management.') && request.scenario !== 'management.catalog') return {
           sourceInstanceKey: context.sourceInstanceKey, sourceTypeId: 'documents', role: 'narrative', availability: 'ready',
-          revision: documents.forWorkspace(root).revision(), capabilities: ['status', 'project', 'search', 'read', 'write'], routeIds: ['search'], actionIds: ['manage', 'create'],
+          revision: controller.revision(), capabilities: ['status', 'project', 'search', 'read', 'write'], routeIds: ['search'], actionIds: ['manage', 'create'],
         }
-        const current = snapshot(root, effective.bm25IndexPush && request.scenario === 'agent.root-turn')
+        const current = controller.catalog(effective.bm25IndexPush && request.scenario === 'agent.root-turn')
         prepared.set(request.scope, current)
         const active = current.documents.filter(document => document.status === 'active' && document.healthy)
         return {
