@@ -1,6 +1,6 @@
 {
   "name": "dsh-mnemon",
-  "version": "0.5.60",
+  "version": "0.5.61",
   "description": "Composable, view-based context for DeepSeek Harness. Pluggable sources and strategies, with layered memory and self-evolving skills out of the box.",
   "keywords": [
     "deepseek-harness",
@@ -169,7 +169,7 @@
     "dsh-mnemon-provider-openviking": "0.5.12",
     "dsh-mnemon-provider-retaindb": "0.5.8",
     "dsh-mnemon-provider-supermemory": "0.5.7",
-    "dsh-mnemon-source-documents": "0.6.8",
+    "dsh-mnemon-source-documents": "0.6.9",
     "dsh-mnemon-source-memory-spaces": "0.5.37",
     "dsh-mnemon-source-runtime": "0.5.28",
     "dsh-mnemon-source-skills": "0.5.21",
