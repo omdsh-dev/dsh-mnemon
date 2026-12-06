@@ -519,6 +519,27 @@ describe('conversation interaction surfaces', () => {
     expect(screen.getByText('saveAction.hint')).toBeTruthy()
   })
 
+  it('renders the destination picker inline with its Save to label while keeping place notes below (#786)', async () => {
+    const rpcCall = vi.fn(async (_channel: string, endpoint: string) => {
+      if (endpoint === 'status') return { ok: true as const, value: { writeEnabled: true, commandFound: true, memoryBodies: [lumen], lifecycle: { taskAgentAvailable: true }, memorySystem: memorySystem() } }
+      if (endpoint === 'assistant-message') return { ok: true as const, value: { messageId: 'message-1', text: 'Two entries § in one' } }
+      if (endpoint === 'source-management-read') return emptyRuntime
+      throw new Error(`unexpected endpoint: ${endpoint}`)
+    })
+    openSaveAction(rpcCall)
+    await screen.findByText('taskAgent.ready')
+    const label = screen.getByText('saveAction.to')
+    const picker = screen.getByRole('button', { name: /saveAction\.to/ })
+    const field = label.parentElement
+    expect(field).not.toBeNull()
+    expect(field?.hasAttribute('data-inline')).toBe(true)
+    expect(field?.contains(picker)).toBe(true)
+    choose(/^saveAction\.to\.memory/)
+    const note = await screen.findByText('saveAction.place.delimiter')
+    expect(field?.contains(note)).toBe(false)
+    expect(field?.nextElementSibling).toBe(note)
+  })
+
   it('names a queued Provider write as submitted, and a duplicate entry as skipped', async () => {
     const rpcCall = vi.fn(async (_channel: string, endpoint: string, input?: unknown) => {
       if (endpoint === 'status') return { ok: true as const, value: { writeEnabled: true, commandFound: true, memoryBodies: [lumen], lifecycle: { taskAgentAvailable: true }, memorySystem: memorySystem() } }

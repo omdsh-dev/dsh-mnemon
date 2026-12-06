@@ -120,6 +120,11 @@
 
 .destination {
   margin-top: 12px;
+  max-width: 100%;
+}
+.destination[data-inline] > [data-part="label"] {
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 500;
 }
 
 .truncated {
