@@ -41,6 +41,7 @@ dsh-mnemon gives DeepSeek Harness three kinds of memory: **runtime memory** in e
 
 ## What is new
 
+- `/mnemon` follows the profile language, and new skill suggestions use the selected language. When the Mnemon Native CLI crashes, Memory Spaces reports which executable ran and shows the exit reason. [v0.5.62](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.62)
 - DSH 0.2.3-alpha.3 PTC sessions use the memory tools their session allows. Read-only sessions skip write reviews. Mnemon explains when DSH forbids a required confirmation, and other memory Sources keep working when a Documents workspace disappears. [v0.5.61](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.61)
 - Skill drafts with attachments get clearer recovery instructions when the model submits malformed JSON. The same subagent can resubmit its result once. [v0.5.60](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.60)
 - Workspaces with trailing spaces retain their paths, interrupted background sessions are archived after a restart, and processed skill suggestions can be deleted from the Evolution tab. [v0.5.59](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.59)

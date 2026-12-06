@@ -6,6 +6,7 @@
 
 ## v0.5
 
+- [v0.5.62 · 命令与技能语言、Native CLI 崩溃诊断](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.62) · `/mnemon` 随配置中的语言偏好切换，新生成的技能建议也采用所选语言。Mnemon Native CLI 崩溃时，记忆空间会显示实际调用的程序和退出原因。
 - [v0.5.61 · PTC 会话工具、写入确认与工作区异常处理](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.61) · DSH 0.2.3-alpha.3 的 PTC 会话按权限展示记忆工具，只读会话跳过写入型复盘。DSH 无法弹出必要的写入确认时，Mnemon 会说明原因。文档工作区被移走后，其他记忆来源仍可使用。
 - [v0.5.60 · 带附件的技能草案](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.60) · 模型在附件列表后多写右花括号时，子代理会收到一次针对该错误的纠正提示。草案仍失败时，错误详情会给出解析原因，并省略原始工具参数。
 - [v0.5.59 · 工作区路径、后台会话与技能建议](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.59) · 路径末尾有空格的工作区能正确读写文档、发现技能。DSH 重启后会归档中断的 Mnemon 后台任务。删除已处理的技能建议时会保留已采纳的技能及其版本历史。
