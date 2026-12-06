@@ -316,4 +316,4 @@ Generic model tools `mnemon_view_route` and `mnemon_view_action` execute only ro
 
 ## Internationalization
 
-The main Sidebar workbench, the configuration page under Plugins, and conversation entries support Chinese and English and follow DSH locale live. Brand names, tool names, and configuration keys are not translated. `/mnemon` commands, model-tool cards, some Host errors, and compatibility metadata remain partially untranslated.
+The main Sidebar workbench, the configuration page under Plugins, conversation entries, and `/mnemon` command descriptions and responses support Chinese and English and follow DSH locale live. Other client languages use English for `/mnemon`. Brand names, tool names, and configuration keys are not translated. Model-tool cards, some Host errors, and compatibility metadata remain partially untranslated.

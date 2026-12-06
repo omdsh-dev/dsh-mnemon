@@ -18,6 +18,7 @@ import { registerCommands } from './commands.ts'
 import type { HostContextShape, HostCredentialsService, HostWorkspaceRegistry } from './dsh.ts'
 import { MnemonGitHubAuth } from './github-auth.ts'
 import { registerGuidance } from './guidance.ts'
+import { resolveClientLanguage } from './language.ts'
 import { createRuntimeGraph, LiveMnemonRuntime } from './runtime.ts'
 import { MnemonLifecycle, taskRoute } from './lifecycle.ts'
 import { SkillEvolution } from './skill-evolution.ts'
@@ -154,6 +155,7 @@ export function apply(rawContext: unknown, rawConfig: MnemonConfig | LiveHostCon
     taskRoute: workspace => lifecycle.skillTaskRoute(workspace),
     runTask: (workspaceRoot, signal, operation, route) => lifecycle.runSkillTask(workspaceRoot, signal, operation, route),
     skillTask: (parent, label, prompt, schema, persona, signal, route, maxTokens) => coordinator.skillTask(parent, label, prompt, schema, persona, signal, route ?? taskRoute(parent), maxTokens),
+    language: () => resolveClientLanguage(ctx.settings),
   })
   ctx.effect(() => hostSettings.onUpdated(() => skills.settingsChanged()), 'dsh-mnemon: automatic skill adoption settings')
   lifecycle.useSkillEvolution(skills)
@@ -174,7 +176,21 @@ export function apply(rawContext: unknown, rawConfig: MnemonConfig | LiveHostCon
     const loader = ctx.get('loader') as { await?(): Promise<unknown> } | undefined
     return registerTools(ctx, runtime, coordinator, extensions, loader?.await?.())
   }, 'dsh-mnemon: Source tool lifecycle')
-  registerCommands(ctx.commands, runtime, coordinator)
+  ctx.effect(() => {
+    let language = resolveClientLanguage(ctx.settings)
+    let dispose = registerCommands(ctx.commands, runtime, coordinator, language)
+    const settings = ctx.settings as { onUpdated?: (listener: (namespace: string) => void) => () => void }
+    if (typeof settings.onUpdated !== 'function') return () => dispose()
+    const stop = settings.onUpdated(namespace => {
+      if (namespace !== 'locale') return
+      const next = resolveClientLanguage(ctx.settings)
+      if (next === language) return
+      language = next
+      dispose()
+      dispose = registerCommands(ctx.commands, runtime, coordinator, language)
+    })
+    return () => { stop(); dispose() }
+  }, 'dsh-mnemon: localized /mnemon command')
   ctx.effect(() => registerMemoryWriteApproval(ctx, runtime), 'dsh-mnemon: memory write approval')
   registerGuidance(ctx, resolved, runtime)
   ctx.inject(['connection', 'webServer'], (webContext) => {

@@ -316,4 +316,4 @@ Core 发布 `ctx.mnemonMemory: MnemonMemoryService`，实际服务只提供 `ins
 
 ## 国际化范围
 
-主要 Sidebar 工作台、插件页中的配置与对话内入口支持中文和英文，并跟随 DSH locale 实时切换。品牌名、工具名和配置键不翻译。`/mnemon` 命令、模型工具卡、部分 Host 错误与兼容元数据尚未完全国际化。
+主要 Sidebar 工作台、插件页中的配置、对话内入口，以及 `/mnemon` 命令的说明与响应支持中文和英文，并跟随 DSH locale 实时切换。其他客户端语言下 `/mnemon` 使用英文。品牌名、工具名和配置键不翻译。模型工具卡、部分 Host 错误与兼容元数据尚未完全国际化。
