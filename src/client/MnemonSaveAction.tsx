@@ -259,7 +259,6 @@ function MnemonSaveDialog({ open, onOpenChange, messageId, sessionId, connection
 
   const submit = (): void => {
     if (!canSubmit || inFlightRef.current !== undefined) return
-    const requestVersion = requestVersionRef.current
     const target = destination
     inFlightRef.current = { content, destination: target }
     setSubmitting(true)
@@ -273,9 +272,12 @@ function MnemonSaveDialog({ open, onOpenChange, messageId, sessionId, connection
         (reason: unknown) => ({ content, destination: target, error: message(reason) }))
       .then((result: SaveOutcome) => {
         inFlightRef.current = undefined
-        if (openRef.current && (target !== 'agent' || requestVersionRef.current === requestVersion)) setOutcome(result)
-        else if (!openRef.current && target !== 'agent') unseenRef.current = result
-        if (openRef.current) setSubmitting(false)
+        if (openRef.current) {
+          setOutcome(result)
+          setSubmitting(false)
+        } else {
+          unseenRef.current = result
+        }
         if (isRuntimePlace(target) && result.error === undefined) setUsage(undefined)
       })
   }
@@ -302,8 +304,8 @@ function MnemonSaveDialog({ open, onOpenChange, messageId, sessionId, connection
       contentClassName={css.modalContent as string}
       footer={(
         <>
-          <Button variant="outline" className={css.modalAction} disabled={submitting} onClick={closePanel}>
-            {outcome === null ? t('common.cancel') : t('saveAction.close')}
+          <Button variant="outline" className={css.modalAction} onClick={closePanel}>
+            {submitting || outcome !== null ? t('saveAction.close') : t('common.cancel')}
           </Button>
           <Button variant="primary" className={css.modalAction} disabled={!canSubmit} onClick={submit}>
             {direct ? (submitting ? t('saveAction.saving') : t('saveAction.save')) : (submitting ? t('saveAction.submitting') : t('saveAction.submit'))}
