@@ -110,4 +110,35 @@ describe('subprocess failure reasons', () => {
     await expect(aborted).rejects.toBeInstanceOf(ProcessError)
     await expect(aborted).rejects.toMatchObject({ reason: 'aborted' })
   })
+
+  it('captures terminating signal on close while omitting null signals (#782)', async () => {
+    const signalled = subprocess()
+    const crashed = runProcess('test-cli', [], { timeoutMs: 1000 })
+    signalled.emit('close', null, 'SIGSEGV')
+    expect(await crashed).toEqual({ stdout: '', stderr: '', exitCode: null, signal: 'SIGSEGV' })
+
+    const normal = subprocess()
+    const exited = runProcess('test-cli', [], { timeoutMs: 1000 })
+    normal.exitCode = 0
+    normal.emit('close', 0, null)
+    expect(await exited).toEqual({ stdout: '', stderr: '', exitCode: 0 })
+  })
+
+  it('stops a timed-out version probe that ignores SIGTERM (#782)', async () => {
+    vi.useFakeTimers()
+    try {
+      const child = subprocess()
+      child.kill.mockImplementationOnce(() => true)
+      const result = runProcess('mnemon', ['--version'], { timeoutMs: 3000 })
+      const timedOut = expect(result).rejects.toMatchObject({ reason: 'timeout' })
+      await vi.advanceTimersByTimeAsync(3000)
+      await timedOut
+      expect(child.kill).toHaveBeenCalledWith('SIGTERM')
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(child.kill).toHaveBeenCalledWith('SIGKILL')
+      child.emit('close', null, 'SIGKILL')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

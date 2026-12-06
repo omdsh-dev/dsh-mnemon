@@ -5,6 +5,7 @@ export interface ProcessResult {
   stdout: string
   stderr: string
   exitCode: number | null
+  signal?: NodeJS.Signals | null
 }
 
 export interface ProcessOptions {
@@ -62,7 +63,6 @@ export const runProcess: ProcessRunner = (command, args, options) => new Promise
     if (settled) return
     settled = true
     clearTimeout(timeout)
-    if (killTimer !== undefined) clearTimeout(killTimer)
     options.signal?.removeEventListener('abort', abort)
     if (error === null) resolve(result!)
     else reject(error)
@@ -72,6 +72,7 @@ export const runProcess: ProcessRunner = (command, args, options) => new Promise
     finish(new ProcessError(`${label} command aborted: ${String(options.signal?.reason ?? 'cancelled')}`, 'aborted'))
   }
   const append = (target: 'stdout' | 'stderr', chunk: Buffer): void => {
+    if (settled) return
     outputBytes += chunk.byteLength
     if (outputBytes > maxOutputBytes) {
       stop()
@@ -87,10 +88,11 @@ export const runProcess: ProcessRunner = (command, args, options) => new Promise
   child.on('error', (error) => {
     finish(new ProcessError(`failed to launch ${label} (${JSON.stringify(command)}): ${error.message}`, 'launch'))
   })
-  child.on('close', (exitCode) => {
+  child.on('close', (exitCode, signal) => {
+    if (killTimer !== undefined) clearTimeout(killTimer)
     stdout += stdoutDecoder.end()
     stderr += stderrDecoder.end()
-    finish(null, { stdout, stderr, exitCode })
+    finish(null, { stdout, stderr, exitCode, ...(signal === null || signal === undefined ? {} : { signal }) })
   })
 
   const timeout = setTimeout(() => {
