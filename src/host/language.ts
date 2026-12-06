@@ -1,23 +1,16 @@
-/** Resolve the language the DSH client is currently displaying. */
-export function resolveClientLanguage(settings: unknown): string {
-  const describe = (settings as { describe?: () => Array<{ ns: string; value?: unknown; user?: unknown }> }).describe
-  if (typeof describe === 'function') {
-    try {
-      const rows = describe.call(settings)
-      const locale = rows.find(row => row.ns === 'locale')
-      for (const section of [locale?.value, locale?.user]) {
-        const preference = (section as { preference?: unknown } | undefined)?.preference
-        if (typeof preference === 'string' && preference.trim() !== '') return preference.trim().toLowerCase()
-      }
-    } catch {
-      // Fall through to the host locale when the settings service is unavailable.
-    }
+import type { HostSettingsService } from './dsh.ts'
+
+export function resolveClientLanguage(settings: unknown): string | undefined {
+  const forms = settings as Partial<Pick<HostSettingsService, 'describe'>> | undefined
+  try {
+    const locale = forms?.describe?.({ redactSecrets: true }).find(row => row.ns === 'locale')
+    const preference = (locale?.value as { preference?: unknown } | undefined)?.preference
+    return typeof preference === 'string' ? preference.trim().toLowerCase() || undefined : undefined
+  } catch {
+    return undefined
   }
-  const fallback = Intl.DateTimeFormat().resolvedOptions().locale || process.env.LANG || 'en'
-  return fallback.toLowerCase()
 }
 
-/** Whether a BCP 47 language tag is Chinese. */
 export function isChinese(language: string): boolean {
   return language === 'zh' || language.startsWith('zh-')
 }
@@ -32,7 +25,6 @@ const LANGUAGE_NAMES: Record<string, string> = {
   pt: 'Portuguese',
 }
 
-/** Human-readable language name used in generated prompts. */
 export function outputLanguageName(language: string): string {
   const tag = language.toLowerCase()
   if (isChinese(tag)) {
@@ -41,8 +33,7 @@ export function outputLanguageName(language: string): string {
   return LANGUAGE_NAMES[tag.split('-')[0] ?? ''] ?? 'English'
 }
 
-/** Explicit output-language instruction appended to Mnemon skill prompts. */
 export function outputLanguageDirective(language: string): string {
   const name = outputLanguageName(language)
-  return `Output language: ${name}. Write every summary, rationale, note, title, check, verdict, and all generated skill content (including SKILL.md name, description, whenToUse, body, and supporting files) in ${name}, regardless of the language used in the conversation, evidence, or existing skill text.`
+  return `Output language: ${name}. Use ${name} for user-facing prose and newly drafted skill instructions. Honor the task's explicit language and exact-output requirements. When localizing, preserve skill names, schema keys and enum values, paths, commands, code, and quoted literals.`
 }

@@ -12,8 +12,9 @@ describe('client language resolution', () => {
     expect(resolveClientLanguage(settings)).toBe('en')
   })
 
-  it('falls back to the host locale when the locale preference is absent', () => {
-    expect(resolveClientLanguage({ describe: () => [{ ns: 'locale', value: {} }] })).toMatch(/^[a-z]{2,3}(?:-[a-z0-9]+)*$/u)
+  it('keeps automatic language detection when no profile preference is available', () => {
+    expect(resolveClientLanguage({ describe: () => [{ ns: 'locale', value: {} }] })).toBeUndefined()
+    expect(resolveClientLanguage(undefined)).toBeUndefined()
   })
 
   it('recognizes Chinese tags', () => {
@@ -35,10 +36,9 @@ describe('client language resolution', () => {
     expect(outputLanguageName('xx')).toBe('English')
   })
 
-  it('builds an explicit directive that overrides conversation language', () => {
-    expect(outputLanguageDirective('en')).toBe(
-      'Output language: English. Write every summary, rationale, note, title, check, verdict, and all generated skill content (including SKILL.md name, description, whenToUse, body, and supporting files) in English, regardless of the language used in the conversation, evidence, or existing skill text.',
-    )
+  it('localizes prose while preserving skill identifiers and exact task requirements', () => {
+    expect(outputLanguageDirective('en')).toContain('skill names')
+    expect(outputLanguageDirective('en')).toContain('exact-output')
     expect(outputLanguageDirective('ja')).toContain('Output language: Japanese.')
   })
 })

@@ -87,7 +87,10 @@ function context(options: { connection?: boolean; workspaceRegistry?: boolean } 
       tools.push(tool)
       return vi.fn(() => { const index = tools.indexOf(tool); if (index >= 0) tools.splice(index, 1) })
     }) },
-    commands: { register: vi.fn((command: unknown) => { commands.push(command) }) },
+    commands: { register: vi.fn((command: unknown) => {
+      commands.push(command)
+      return () => { commands.splice(commands.indexOf(command), 1) }
+    }) },
     settings: forms,
     agents: { get: vi.fn(), roots: vi.fn(() => []) },
     subagents: {
@@ -208,6 +211,34 @@ describe('dsh-mnemon plugin composition', () => {
 
   it('keeps Web-only workspace and connection services out of its core dependencies', () => {
     expect(inject).toEqual(['tools', 'settings', 'commands', 'agents', 'subagents'])
+  })
+
+  it('updates the registered command when the DSH locale document changes', () => {
+    const { ctx, forms, listeners, commands } = context()
+    let preference: string | undefined = 'en'
+    forms.describe.mockImplementation(() => [{ ns: 'locale', value: { preference } }])
+    apply(ctx, { dataDir: dataDir() })
+    const notify = (ns: string) => {
+      for (const [event, listener] of listeners as Array<[string, (ns: string) => void]>) {
+        if (event === 'settings/document-updated') listener(ns)
+      }
+    }
+    expect(commands).toEqual([expect.objectContaining({ input: { hint: expect.stringContaining('<query>') } })])
+    preference = 'zh-CN'
+    notify('locale')
+    expect(commands).toEqual([expect.objectContaining({ input: { hint: expect.stringContaining('<查询>') } })])
+    preference = 'en'
+    notify('another-plugin')
+    expect(ctx.commands.register).toHaveBeenCalledTimes(2)
+    notify('locale')
+    expect(commands).toEqual([expect.objectContaining({ input: { hint: expect.stringContaining('<query>') } })])
+    preference = 'fr'
+    notify('locale')
+    expect(ctx.commands.register).toHaveBeenCalledTimes(3)
+    preference = undefined
+    notify('locale')
+    const hint = Intl.DateTimeFormat().resolvedOptions().locale.startsWith('zh') ? '<查询>' : '<query>'
+    expect(commands).toEqual([expect.objectContaining({ input: { hint: expect.stringContaining(hint) } })])
   })
 
   it('owns legacy display migration at startup, on external edits and until Host disposal', async () => {

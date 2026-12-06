@@ -33,7 +33,7 @@ export interface SkillEvolutionHost {
   taskRoute?(workspaceRoot: string | undefined): (ModelRoute & { reasoningEffort?: string }) | undefined
   now?(): Date
   warn?(message: string, error?: unknown): void
-  language?(): string
+  language?(): string | undefined
 }
 
 interface SessionState {
@@ -142,7 +142,8 @@ export class SkillEvolution {
   settingsChanged(): void { this.automatic.settingsChanged() }
 
   private persona(base: string): string {
-    return `${base}\n\n${outputLanguageDirective(this.host.language?.() ?? 'en')}`
+    const language = this.host.language?.()
+    return language === undefined ? base : `${base}\n\n${outputLanguageDirective(language)}`
   }
 
   private source(agent: HostAgent): SkillsSourcePort | undefined {
@@ -610,7 +611,7 @@ export class SkillEvolution {
     let failure: unknown
     for (let attempt = 0; attempt < CASE_ATTEMPTS; attempt++) {
       try {
-        const executed = parseExecution((await this.host.skillTask(task, `Mnemon skill eval: ${entry.title}`.slice(0, 120), skillExecutorPrompt(entry, { name: skillName, ...(content === undefined ? {} : { content }), ...(resources === undefined || resources.length === 0 ? {} : { resources }) }), SKILL_EXECUTOR_SCHEMA as unknown as Record<string, unknown>, this.persona(SKILL_EXECUTOR_PERSONA), signal)).structured)
+        const executed = parseExecution((await this.host.skillTask(task, `Mnemon skill eval: ${entry.title}`.slice(0, 120), skillExecutorPrompt(entry, { name: skillName, ...(content === undefined ? {} : { content }), ...(resources === undefined || resources.length === 0 ? {} : { resources }) }), SKILL_EXECUTOR_SCHEMA as unknown as Record<string, unknown>, SKILL_EXECUTOR_PERSONA, signal)).structured)
         signal.throwIfAborted()
         const judged = await this.host.skillTask(task, `Mnemon skill judge: ${entry.title}`.slice(0, 120), skillJudgePrompt(entry, executed.steps, executed.answer), SKILL_JUDGE_SCHEMA as unknown as Record<string, unknown>, this.persona(SKILL_JUDGE_PERSONA), signal)
         const grade = gradeCase(entry, judged.structured)

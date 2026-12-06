@@ -10,7 +10,7 @@ import type { HostAgent, HostAgentContext, HostSessionEvent } from '../src/host/
 import { DEFAULT_SKILLS_CONFIG, type ResolvedSkillsConfig } from '../src/host/protocol.ts'
 import { SkillEvolution, type SkillEvolutionHost, type SkillsSourcePort } from '../src/host/skill-evolution.ts'
 import { SubagentStoppedError } from '../src/host/subagent-errors.ts'
-import { gradeCase, parseSkillDraft, parseSkillReview, renderSteps, skillDraftPrompt, skillExecutorPrompt, skillReviewPrompt, SKILL_REVIEW_PERSONA } from '../src/host/skill-review.ts'
+import { gradeCase, parseSkillDraft, parseSkillReview, renderSteps, skillDraftPrompt, skillExecutorPrompt, skillReviewPrompt, SKILL_EXECUTOR_PERSONA, SKILL_REVIEW_PERSONA } from '../src/host/skill-review.ts'
 import { captureTurn, redact, sessionTitle, TrajectoryWindow, turnSkillUses } from '../src/host/skill-trajectory.ts'
 import { sessionLog } from './fixtures/session-log.ts'
 
@@ -1126,13 +1126,30 @@ describe('skill evolution in the Host', () => {
     await expect(source.mutate('run-progress', { id: run.id, result: { ...result, verdict: 'error', unmeasuredReason: 'other' } })).rejects.toThrow('unmeasuredReason')
   })
 
+  it('keeps the evaluation task language when the profile requests localized explanations', async () => {
+    await source.mutate('case-save', { case: { skillName: 'release-notes', title: 'Exact answer', prompt: 'Reply exactly «gracias»', checks: [{ text: 'gracias', must: true }] } })
+    const { skills, host } = evolution([
+      () => ({ steps: [], answer: 'gracias' }),
+      () => ({ checks: [{ index: 1, pass: true, note: 'Correct.' }], summary: 'Passed.' }),
+    ])
+    Object.assign(host, { language: () => 'en' })
+    const { runId } = await skills.backtest(source, undefined, { skillName: 'release-notes', target: { kind: 'current' } })
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.waitFor(async () => expect((await source.read<BacktestRun>('run', { id: runId })).status).toBe('completed'))
+    const [executor, judge] = host.skillTask.mock.calls
+    expect(executor![2]).toContain('Reply exactly «gracias»')
+    expect(executor![4]).toBe(SKILL_EXECUTOR_PERSONA)
+    expect(judge![4]).toContain('Output language: English.')
+  })
+
   it('derives cases from a trajectory and reviews a session on request', async () => {
-    const { skills } = evolution([
+    const { skills, skillTask } = evolution([
       () => ({ outcome: 'nothing', summary: 'Nothing to keep.', suggestions: [] }),
       () => ({ cases: [{ title: 'Breaking first', prompt: 'Notes with a breaking change', checks: [{ text: 'Breaking change listed first', must: true }] }] }),
     ])
     turn(events, 1, 'Write notes')
     const result = await skills.reviewNow(agent)
+    expect(skillTask.mock.calls[0]![4]).toBe(SKILL_REVIEW_PERSONA)
     expect(result).toMatchObject({ inserted: 0, casesAdded: 0 })
     const derived = await skills.deriveCases(source, undefined, { trajectoryId: result.trajectoryId!, skillName: 'release-notes' }, new AbortController().signal)
     expect(derived.added).toMatchObject([{ title: 'Breaking first', origin: { kind: 'trajectory', trajectoryId: result.trajectoryId } }])

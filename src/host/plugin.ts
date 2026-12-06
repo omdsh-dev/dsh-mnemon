@@ -18,7 +18,7 @@ import { registerCommands } from './commands.ts'
 import type { HostContextShape, HostCredentialsService, HostWorkspaceRegistry } from './dsh.ts'
 import { MnemonGitHubAuth } from './github-auth.ts'
 import { registerGuidance } from './guidance.ts'
-import { resolveClientLanguage } from './language.ts'
+import { isChinese, resolveClientLanguage } from './language.ts'
 import { createRuntimeGraph, LiveMnemonRuntime } from './runtime.ts'
 import { MnemonLifecycle, taskRoute } from './lifecycle.ts'
 import { SkillEvolution } from './skill-evolution.ts'
@@ -149,13 +149,14 @@ export function apply(rawContext: unknown, rawConfig: MnemonConfig | LiveHostCon
   }, () => runtime.config.runtimeMemory.maintenanceMaxTokens,
   (scope, signal, operation) => lifecycle.runRuntimeMaintenanceTask(scope, signal, operation))
   const lifecycle = new MnemonLifecycle(ctx, coordinator, runtime.config, runtime)
+  let language = resolveClientLanguage(ctx.settings)
   const skills = new SkillEvolution({
     settings: () => skillSettings.get(),
     source: agent => skillsSourceFor(runtime, agent),
     taskRoute: workspace => lifecycle.skillTaskRoute(workspace),
     runTask: (workspaceRoot, signal, operation, route) => lifecycle.runSkillTask(workspaceRoot, signal, operation, route),
     skillTask: (parent, label, prompt, schema, persona, signal, route, maxTokens) => coordinator.skillTask(parent, label, prompt, schema, persona, signal, route ?? taskRoute(parent), maxTokens),
-    language: () => resolveClientLanguage(ctx.settings),
+    language: () => language,
   })
   ctx.effect(() => hostSettings.onUpdated(() => skills.settingsChanged()), 'dsh-mnemon: automatic skill adoption settings')
   lifecycle.useSkillEvolution(skills)
@@ -177,17 +178,16 @@ export function apply(rawContext: unknown, rawConfig: MnemonConfig | LiveHostCon
     return registerTools(ctx, runtime, coordinator, extensions, loader?.await?.())
   }, 'dsh-mnemon: Source tool lifecycle')
   ctx.effect(() => {
-    let language = resolveClientLanguage(ctx.settings)
-    let dispose = registerCommands(ctx.commands, runtime, coordinator, language)
-    const settings = ctx.settings as { onUpdated?: (listener: (namespace: string) => void) => () => void }
-    if (typeof settings.onUpdated !== 'function') return () => dispose()
-    const stop = settings.onUpdated(namespace => {
+    const fallback = Intl.DateTimeFormat().resolvedOptions().locale.toLowerCase()
+    let dispose = registerCommands(ctx.commands, runtime, coordinator, language ?? fallback)
+    const stop = ctx.on('settings/document-updated', (namespace: string) => {
       if (namespace !== 'locale') return
-      const next = resolveClientLanguage(ctx.settings)
-      if (next === language) return
-      language = next
+      const previous = language ?? fallback
+      language = resolveClientLanguage(ctx.settings)
+      const next = language ?? fallback
+      if (isChinese(previous) === isChinese(next)) return
       dispose()
-      dispose = registerCommands(ctx.commands, runtime, coordinator, language)
+      dispose = registerCommands(ctx.commands, runtime, coordinator, next)
     })
     return () => { stop(); dispose() }
   }, 'dsh-mnemon: localized /mnemon command')

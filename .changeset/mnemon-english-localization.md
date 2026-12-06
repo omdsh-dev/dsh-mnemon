@@ -2,6 +2,6 @@
 "dsh-mnemon": patch
 ---
 
-Localize `/mnemon` command descriptions and responses to the active DSH client language, and append an explicit output-language directive to Mnemon skill-generation prompts so generated skills follow the client language instead of Chinese evidence. Existing pending Chinese skill suggestions were translated separately and are not part of this package change.
+The `/mnemon` command now shows Chinese or English help and responses using the DSH profile's language preference, falling back to the Host locale in automatic mode. New skill suggestions and draft instructions follow an explicit language preference while preserving skill identifiers and the evaluation task's output requirements.
 
-为 `/mnemon` 命令的说明与响应增加按 DSH 客户端语言切换的中英文文案，并在 Mnemon 技能生成提示中追加明确的输出语言指令，使生成的技能跟随客户端语言而不是中文证据。既有待审核的中文技能建议已单独翻译，不属于本包变更。
+`/mnemon` 命令会按 DSH 配置中的语言偏好显示中文或英文帮助与响应，自动模式下使用宿主语言。新生成的技能建议与草稿说明会采用用户明确选择的语言，并保留技能标识和回测任务的输出要求。
