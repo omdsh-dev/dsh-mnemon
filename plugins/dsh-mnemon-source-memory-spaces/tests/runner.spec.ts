@@ -371,6 +371,52 @@ describe('Mnemon CLI output caps and failure messages', () => {
     expect(error!.message).toContain('npm install -g @mnemon-dev/mnemon@latest')
   })
 
+  it('keeps embedding credentials out of the diagnostic launcher even with a damaged npm version (#782)', async () => {
+    const root = temporaryDirectory()
+    const launcher = join(root, 'bin', 'mnemon.js')
+    mkdirSync(join(root, 'bin'))
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@mnemon-dev/mnemon', version: 29 }))
+    writeFileSync(launcher, `
+      if (process.argv.includes('--version')) {
+        console.error(process.env.MNEMON_EMBED_API_KEY || process.env.TEST_EMBED_KEY || 'isolated probe')
+      }
+      process.exitCode = 1
+    `)
+    vi.stubEnv('MNEMON_EMBED_API_KEY', 'inherited-fixture')
+    vi.stubEnv('TEST_EMBED_KEY', 'configured-fixture')
+    const runner = createRunner(resolveConfig({
+      cliPath: launcher, dataDir: root,
+      embedding: { enabled: true, model: 'fixture', endpoint: 'http://127.0.0.1:11434', apiKeyEnv: 'TEST_EMBED_KEY' },
+    }))
+    await expect(runner.runText(['status'])).rejects.toMatchObject({
+      reason: 'crash', message: expect.stringContaining('isolated probe'),
+    })
+    expect(process.env.MNEMON_EMBED_API_KEY).toBe('inherited-fixture')
+  })
+
+  it('keeps inherited keys and memory contents out of a native crash report (#782)', async () => {
+    vi.stubEnv('MNEMON_EMBED_API_KEY', 'inherited-fixture')
+    const run = vi.fn<ProcessRunner>()
+      .mockResolvedValueOnce({ stdout: '', stderr: 'error: inherited-fixture', exitCode: 3221225477 })
+      .mockResolvedValueOnce({ stdout: 'mnemon version 0.2.15', stderr: '', exitCode: 0 })
+    const error = await fixture(run).runner.runText(['remember', 'fixture-memory-body\nsecond line']).catch((e: Error) => e.message)
+    expect(error).toContain('error: [redacted]')
+    expect(error).not.toMatch(/fixture-memory-body|\n|inherited-fixture/u)
+    expect((run.mock.calls[1]![2].env ?? process.env).MNEMON_EMBED_API_KEY).toBeUndefined()
+  })
+
+  it('reports cancellation during the version probe as an abort (#782)', async () => {
+    const controller = new AbortController()
+    const run = vi.fn<ProcessRunner>()
+      .mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 1 })
+      .mockImplementationOnce(async () => {
+        controller.abort('dismissed')
+        throw new ProcessError('mnemon command aborted: dismissed', 'aborted')
+      })
+    await expect(fixture(run).runner.runText(['status'], { signal: controller.signal }))
+      .rejects.toMatchObject({ reason: 'aborted', message: 'mnemon command aborted: dismissed' })
+  })
+
   it('keeps non-crash empty-output failures distinct when --version succeeds and skips probing when stderr is present (#782)', async () => {
     const emptyWithHealthyCli = vi.fn<ProcessRunner>()
       .mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 1 })

@@ -90,8 +90,8 @@ function formatExitSummary(exitCode: number | null, signal?: NodeJS.Signals | nu
   return { summary: `exit ${String(exitCode)}`, crashed: false }
 }
 
-function isAborted(signal: AbortSignal | undefined): boolean {
-  return signal?.aborted === true
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new MnemonCliError(`mnemon command aborted: ${String(signal.reason ?? 'cancelled')}`, 'aborted')
 }
 
 function formatCliIdentity(command: string, version?: string): string {
@@ -111,11 +111,18 @@ function processFailureMessage(error: unknown, args: readonly string[]): string 
   return `${detail}. ${hint}`
 }
 
+function withoutEmbeddingSettings(apiKeyEnv?: string): NodeJS.ProcessEnv {
+  const credential = apiKeyEnv?.toUpperCase()
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => {
+    const name = key.toUpperCase()
+    return name !== credential && !EMBEDDING_ENVIRONMENT_KEYS.has(name)
+  }))
+}
+
 async function processEnvironment(config: ResolvedConfig, read?: EmbeddingCredentialReader): Promise<NodeJS.ProcessEnv | undefined> {
   if (!config.embedding.enabled) return undefined
-  const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !EMBEDDING_ENVIRONMENT_KEYS.has(key.toUpperCase())))
   return {
-    ...inherited,
+    ...withoutEmbeddingSettings(),
     MNEMON_EMBED_ENDPOINT: config.embedding.endpoint,
     MNEMON_EMBED_MODEL: config.embedding.model,
     MNEMON_EMBED_API_KEY: await embeddingApiKey(config.embedding, read),
@@ -148,11 +155,12 @@ export function createRunner(config: ResolvedConfig, processRunner: ProcessRunne
     args: readonly string[],
     options: MnemonRunOptions = {},
   ): Promise<string> => {
-    if (options.signal?.aborted === true) throw new MnemonCliError(`mnemon command aborted: ${String(options.signal.reason ?? 'cancelled')}`, 'aborted')
+    throwIfAborted(options.signal)
     if (options.database !== undefined && !existsSync(options.database)) throw new MnemonCliError(`mnemon ${args.find(arg => !arg.startsWith('-')) ?? 'command'}: no database at ${options.database}`, 'no-database')
     const argv = options.globalFlags === false ? [...args] : [...globalArgs(options.store), ...args]
     const environment = await processEnvironment(config, readCredential)
-    const safeError = (message: string): string => environment?.MNEMON_EMBED_API_KEY ? message.replaceAll(environment.MNEMON_EMBED_API_KEY, '[redacted]') : message
+    const embeddingKey = (environment ?? process.env).MNEMON_EMBED_API_KEY
+    const safeError = (message: string): string => embeddingKey ? message.replaceAll(embeddingKey, '[redacted]') : message
     const processOptions: ProcessOptions = {
       timeoutMs: options.timeoutMs ?? config.timeoutMs,
       ...(environment === undefined ? {} : { env: environment }),
@@ -161,9 +169,8 @@ export function createRunner(config: ResolvedConfig, processRunner: ProcessRunne
     }
     const resolvedCommand = currentCommand()
     const probeVersion = async (): Promise<{ ok: boolean; version?: string; detail?: string }> => {
-      if (isAborted(options.signal)) return { ok: false }
       try {
-        const probe = resolveMnemonInvocation(resolvedCommand, ['--version'])
+        const probe = resolveMnemonInvocation(resolvedCommand, ['--version'], withoutEmbeddingSettings(config.embedding.apiKeyEnv))
         const probeOptions: ProcessOptions = {
           timeoutMs: Math.min(options.timeoutMs ?? config.timeoutMs, VERSION_PROBE_TIMEOUT_MS),
           ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -198,32 +205,31 @@ export function createRunner(config: ResolvedConfig, processRunner: ProcessRunne
       throw new MnemonCliError(safeError(processFailureMessage(error, args)), reason)
     }
     if (result.exitCode !== 0) {
-      if (isAborted(options.signal)) {
-        throw new MnemonCliError(`mnemon command aborted: ${String(options.signal?.reason ?? 'cancelled')}`, 'aborted')
-      }
+      throwIfAborted(options.signal)
       const output = safeError(result.stderr.trim() || result.stdout.trim())
       const { summary, crashed } = formatExitSummary(result.exitCode, result.signal)
       if (!crashed && output !== '') {
         throw new MnemonCliError(`mnemon ${args.join(' ')} exited ${String(result.exitCode)}: ${output}`)
       }
       invalidateMnemonCommandCache()
-      const packageVersion = mnemonNpmPackageVersion(resolvedCommand)
       const isVersionCheck = args.length === 1 && args[0] === '--version'
       const probe = isVersionCheck ? { ok: false } : await probeVersion()
-      const version = probe.version ?? packageVersion
+      throwIfAborted(options.signal)
+      const version = probe.version ?? parseCliVersion(mnemonNpmPackageVersion(resolvedCommand) ?? '')
       const identity = formatCliIdentity(resolvedCommand, version)
+      const command = args[0] === 'store' ? args.join(' ') : args.find(arg => !arg.startsWith('-')) ?? args[0]
       if (crashed) {
         const detail = output === '' ? '' : `: ${singleLineExcerpt(output)}`
         const message = !probe.ok
-          ? `mnemon ${args.join(' ')} failed: Mnemon CLI crashed on startup with ${summary}${detail} (${identity}). ${UPGRADE_CLI_HINT}`
-          : `mnemon ${args.join(' ')} crashed with ${summary}${detail} (${identity}). ${UPGRADE_CLI_HINT}`
+          ? `mnemon ${command} failed: Mnemon CLI crashed on startup with ${summary}${detail} (${identity}). ${UPGRADE_CLI_HINT}`
+          : `mnemon ${command} crashed with ${summary}${detail} (${identity}). ${UPGRADE_CLI_HINT}`
         throw new MnemonCliError(message, 'crash')
       }
       if (!probe.ok) {
         const cause = probe.detail === undefined ? `exited ${String(result.exitCode)}: no output` : `exited ${String(result.exitCode)}; ${probe.detail}`
-        throw new MnemonCliError(`mnemon ${args.join(' ')} failed: Mnemon CLI could not start (${cause}) (${identity}). ${UPGRADE_CLI_HINT}`, 'crash')
+        throw new MnemonCliError(`mnemon ${command} failed: Mnemon CLI could not start (${cause}) (${identity}). ${UPGRADE_CLI_HINT}`, 'crash')
       }
-      throw new MnemonCliError(`mnemon ${args.join(' ')} exited ${String(result.exitCode)}: no output (${identity})`)
+      throw new MnemonCliError(`mnemon ${command} exited ${String(result.exitCode)}: no output (${identity})`)
     }
     return result.stdout
   }

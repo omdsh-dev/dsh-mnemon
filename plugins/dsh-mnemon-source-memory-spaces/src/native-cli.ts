@@ -51,8 +51,8 @@ export function mnemonNpmLauncher(command: string): string | undefined {
 export function mnemonNpmPackageVersion(command: string): string | undefined {
   const launcher = mnemonNpmLauncher(command)
   if (launcher === undefined) return undefined
-  const version = manifest(join(dirname(dirname(launcher)), 'package.json'))?.version?.trim()
-  return version === undefined || version === '' ? undefined : version
+  const version = manifest(join(dirname(dirname(launcher)), 'package.json'))?.version
+  return typeof version === 'string' ? version : undefined
 }
 
 function npmNativeBinary(launcher: string): string | undefined {

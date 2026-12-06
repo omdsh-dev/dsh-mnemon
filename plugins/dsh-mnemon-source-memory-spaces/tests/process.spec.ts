@@ -123,4 +123,22 @@ describe('subprocess failure reasons', () => {
     normal.emit('close', 0, null)
     expect(await exited).toEqual({ stdout: '', stderr: '', exitCode: 0 })
   })
+
+  it('stops a timed-out version probe that ignores SIGTERM (#782)', async () => {
+    vi.useFakeTimers()
+    try {
+      const child = subprocess()
+      child.kill.mockImplementationOnce(() => true)
+      const result = runProcess('mnemon', ['--version'], { timeoutMs: 3000 })
+      const timedOut = expect(result).rejects.toMatchObject({ reason: 'timeout' })
+      await vi.advanceTimersByTimeAsync(3000)
+      await timedOut
+      expect(child.kill).toHaveBeenCalledWith('SIGTERM')
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(child.kill).toHaveBeenCalledWith('SIGKILL')
+      child.emit('close', null, 'SIGKILL')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
