@@ -643,6 +643,32 @@ describe('/mnemon command', () => {
     expect(service.status).toHaveBeenCalledOnce()
   })
 
+  it('renders English command copy for a non-Chinese client language', async () => {
+    const service = {
+      config: { writeEnabled: true, defaultRecallLimit: 10 },
+      status: vi.fn(async () => ({
+        healthy: true,
+        version: '0.1.2',
+        cliPath: '/usr/local/bin/mnemon',
+        dataDir: '/tmp/mnemon',
+        store: 'project',
+        mnemonDefaultStore: 'default',
+        dshActiveStores: ['project'],
+        writeEnabled: true,
+        defaultRecallLimit: 10,
+        stats: { totalInsights: 3, edgeCount: 2, deletedInsights: 1 },
+      })),
+    }
+    const command = createMnemonCommand(runtime(service), coordinator(), 'en')
+    expect(command.description).toBe('View, recall, or manage Mnemon external memories')
+    expect(command.input?.hint).toBe('[status|recall <query>|related <ID>|remember <content>|forget <ID>]')
+    const result = await command.handler(invocation('status'))
+    expect(result).toEqual(expect.objectContaining({
+      kind: 'success',
+      text: expect.stringMatching(/DSH active: project[\s\S]*Effective memories: 3/u),
+    }))
+  })
+
   it('reports Mnemon Native as optional when its CLI is missing', async () => {
     const service = {
       config: { writeEnabled: true, defaultRecallLimit: 10 },

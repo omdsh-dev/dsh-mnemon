@@ -17,6 +17,7 @@ import {
 } from './skill-review.ts'
 import { captureTurn, redact, TrajectoryWindow, turnSkillUses, TurnSkillUseProjection } from './skill-trajectory.ts'
 import { SubagentStoppedError } from './subagent-errors.ts'
+import { outputLanguageDirective } from './language.ts'
 
 export interface SkillsSourcePort {
   readonly scope?: { readonly storage: StorageScopeKind }
@@ -32,6 +33,7 @@ export interface SkillEvolutionHost {
   taskRoute?(workspaceRoot: string | undefined): (ModelRoute & { reasoningEffort?: string }) | undefined
   now?(): Date
   warn?(message: string, error?: unknown): void
+  language?(): string | undefined
 }
 
 interface SessionState {
@@ -138,6 +140,11 @@ export class SkillEvolution {
   }
 
   settingsChanged(): void { this.automatic.settingsChanged() }
+
+  private persona(base: string): string {
+    const language = this.host.language?.()
+    return language === undefined ? base : `${base}\n\n${outputLanguageDirective(language)}`
+  }
 
   private source(agent: HostAgent): SkillsSourcePort | undefined {
     const source = this.host.source(agent)
@@ -305,7 +312,7 @@ export class SkillEvolution {
       const answer = !types.allowCreate && !types.allowUpdate ? paused : await this.host.runTask(workspace, controller.signal, task => {
         const current = allowedTypes()
         return !current.allowCreate && !current.allowUpdate ? Promise.resolve(paused)
-          : this.host.skillTask(task, 'Mnemon skill review', prompt, SKILL_REVIEW_SCHEMA as unknown as Record<string, unknown>, SKILL_REVIEW_PERSONA, controller.signal)
+          : this.host.skillTask(task, 'Mnemon skill review', prompt, SKILL_REVIEW_SCHEMA as unknown as Record<string, unknown>, this.persona(SKILL_REVIEW_PERSONA), controller.signal)
       })
       const parsed = parseSkillReview(answer.structured)
       const current = this.host.settings()
@@ -439,7 +446,7 @@ export class SkillEvolution {
       attemptedBudgets.push(maxTokens)
       let answer: { structured: unknown }
       try {
-        answer = await this.host.runTask(workspace, signal, task => this.host.skillTask(task, 'Mnemon skill draft', prompt, SKILL_DRAFT_SCHEMA as unknown as Record<string, unknown>, SKILL_DRAFT_PERSONA, signal, input.route, maxTokens), input.route)
+        answer = await this.host.runTask(workspace, signal, task => this.host.skillTask(task, 'Mnemon skill draft', prompt, SKILL_DRAFT_SCHEMA as unknown as Record<string, unknown>, this.persona(SKILL_DRAFT_PERSONA), signal, input.route, maxTokens), input.route)
         signal.throwIfAborted()
       } catch (error) {
         signal.throwIfAborted()
@@ -606,7 +613,7 @@ export class SkillEvolution {
       try {
         const executed = parseExecution((await this.host.skillTask(task, `Mnemon skill eval: ${entry.title}`.slice(0, 120), skillExecutorPrompt(entry, { name: skillName, ...(content === undefined ? {} : { content }), ...(resources === undefined || resources.length === 0 ? {} : { resources }) }), SKILL_EXECUTOR_SCHEMA as unknown as Record<string, unknown>, SKILL_EXECUTOR_PERSONA, signal)).structured)
         signal.throwIfAborted()
-        const judged = await this.host.skillTask(task, `Mnemon skill judge: ${entry.title}`.slice(0, 120), skillJudgePrompt(entry, executed.steps, executed.answer), SKILL_JUDGE_SCHEMA as unknown as Record<string, unknown>, SKILL_JUDGE_PERSONA, signal)
+        const judged = await this.host.skillTask(task, `Mnemon skill judge: ${entry.title}`.slice(0, 120), skillJudgePrompt(entry, executed.steps, executed.answer), SKILL_JUDGE_SCHEMA as unknown as Record<string, unknown>, this.persona(SKILL_JUDGE_PERSONA), signal)
         const grade = gradeCase(entry, judged.structured)
         const raw = judged.structured as { checks?: Array<{ index?: unknown; pass?: unknown }> } | null
         const checks = Array.isArray(raw?.checks) ? raw.checks : []
@@ -629,7 +636,7 @@ export class SkillEvolution {
     const catalog = await source.read<SkillCatalog>('catalog', null, signal)
     const skill = catalog.skills.find(candidate => candidate.name === input.skillName && candidate.shadowedBy === undefined)
     const document = skill === undefined ? undefined : await source.read<SkillDocument>('skill', { key: skill.key }, signal)
-    const answer = await this.host.runTask(workspace, signal, task => this.host.skillTask(task, 'Mnemon skill eval cases', skillCasesPrompt(input.skillName, steps, existing, document?.content), SKILL_CASES_SCHEMA as unknown as Record<string, unknown>, SKILL_CASES_PERSONA, signal))
+    const answer = await this.host.runTask(workspace, signal, task => this.host.skillTask(task, 'Mnemon skill eval cases', skillCasesPrompt(input.skillName, steps, existing, document?.content), SKILL_CASES_SCHEMA as unknown as Record<string, unknown>, this.persona(SKILL_CASES_PERSONA), signal))
     const cases = parseCases(answer.structured)
     if (cases.length === 0) return { added: [], skipped: 0 }
     return source.mutate('cases-add', { skillName: input.skillName, trajectoryId: input.trajectoryId, ...(input.steps === undefined ? {} : { steps: input.steps }), cases }, signal)
