@@ -119,6 +119,7 @@ export const coreDe: Record<CoreMnemonKey, string> = {
   'saveAction.truncated': 'Diese Antwort ist lang; hier werden nur die ersten {limit} Zeichen geladen.',
   'saveAction.submit': 'Speichern',
   'saveAction.submitting': 'Wird gespeichert…',
+  'saveAction.agentProgress': 'Der Task-Agent prüft den Text…',
   'saveAction.readOnly': 'Diese Bereitstellung ist schreibgeschützt; Schreibvorgänge in den Speicher sind deaktiviert.',
   'saveAction.close': 'Schließen',
   'saveAction.hintDirect': 'Schreibt direkt in das ausgewählte Ziel.',

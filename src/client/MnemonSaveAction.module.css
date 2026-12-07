@@ -141,6 +141,50 @@
   color: var(--dsw-alias-state-warn-label);
 }
 
+.progress {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  border-radius: var(--dsw-radius-md);
+  padding: 10px 12px;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.progressText {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 2px solid var(--dsw-alias-border-l2);
+  border-top-color: var(--dsw-alias-label-secondary);
+  border-radius: 50%;
+  corner-shape: round;
+  animation: save-action-spin .7s linear infinite;
+}
+
+.elapsed {
+  flex: none;
+  margin-left: auto;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@keyframes save-action-spin {
+  to { transform: rotate(360deg); }
+}
+
 @media (max-width: 640px), (max-height: 560px) {
   .modal.modal {
     width: min(100%, calc(100vw - max(8px, env(safe-area-inset-left, 0px)) - max(8px, env(safe-area-inset-right, 0px))));
@@ -175,4 +219,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   .button { transition: none; }
+  .spinner { animation: none; }
 }

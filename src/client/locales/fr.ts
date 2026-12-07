@@ -119,6 +119,7 @@ export const coreFr: Record<CoreMnemonKey, string> = {
   'saveAction.truncated': 'Cette réponse est longue ; seuls les {limit} premiers caractères sont chargés ici.',
   'saveAction.submit': 'Enregistrer',
   'saveAction.submitting': 'Enregistrement…',
+  'saveAction.agentProgress': 'L\'Agent de tâches examine le texte…',
   'saveAction.readOnly': 'Ce déploiement est en lecture seule ; l\'écriture en mémoire est désactivée.',
   'saveAction.close': 'Fermer',
   'saveAction.hintDirect': 'Écrit directement dans la cible sélectionnée.',

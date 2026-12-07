@@ -119,6 +119,7 @@ export const coreJa: Record<CoreMnemonKey, string> = {
   'saveAction.truncated': '返信が長いため、先頭 {limit} 文字のみ読み込まれています。',
   'saveAction.submit': '保存',
   'saveAction.submitting': '保存中…',
+  'saveAction.agentProgress': 'タスクエージェントが内容を確認しています…',
   'saveAction.readOnly': 'このデプロイメントは読み取り専用のため、メモリへの書き込みは無効です。',
   'saveAction.close': '閉じる',
   'saveAction.hintDirect': '選択した保存先に直接書き込みます。',

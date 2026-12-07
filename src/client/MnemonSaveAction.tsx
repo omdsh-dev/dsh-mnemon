@@ -46,6 +46,13 @@ const PREVIEW_LIMIT = 8000
 const MAX_RUNTIME_ENTRY_BYTES = 8 * 1024
 const RUNTIME_PLACES: Readonly<Record<RuntimePlace, MnemonKey>> = { 'runtime:memory': 'saveAction.to.memory', 'runtime:user': 'saveAction.to.user' }
 
+function formatElapsed(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds))
+  if (whole < 60) return `${whole}s`
+  const minutes = Math.floor(whole / 60)
+  return `${minutes}m ${String(whole % 60).padStart(2, '0')}s`
+}
+
 type Translate = (key: MnemonKey, params?: Record<string, unknown>) => string
 
 function isRuntimePlace(destination: SaveDestination): destination is RuntimePlace {
@@ -166,6 +173,7 @@ function MnemonSaveDialog({ open, onOpenChange, messageId, sessionId, connection
   const [submitting, setSubmitting] = useState(false)
   const [outcome, setOutcome] = useState<SaveOutcome | null>(null)
   const [usage, setUsage] = useState<RuntimeUsage | undefined>(undefined)
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const candidateId = useId()
   const openRef = useRef(open)
   const prevOpenRef = useRef(open)
@@ -175,7 +183,7 @@ function MnemonSaveDialog({ open, onOpenChange, messageId, sessionId, connection
     requestVersionRef.current += 1
   }
   openRef.current = open
-  const inFlightRef = useRef<{ content: string; destination: SaveDestination } | undefined>(undefined)
+  const inFlightRef = useRef<{ content: string; destination: SaveDestination; startedAt: number } | undefined>(undefined)
   const unseenRef = useRef<SaveOutcome | undefined>(undefined)
 
   const closePanel = (): void => {
@@ -239,6 +247,21 @@ function MnemonSaveDialog({ open, onOpenChange, messageId, sessionId, connection
   const destination: SaveDestination = chosen ?? usable[0]?.value ?? 'agent'
   const selected = options.find(option => option.value === destination)
   const runtimeTarget = isRuntimePlace(destination) ? destination : undefined
+  const agentProgressVisible = open && submitting && destination === 'agent' && outcome === null
+
+  useEffect(() => {
+    if (!agentProgressVisible) {
+      setElapsedSeconds(0)
+      return
+    }
+    const startedAt = inFlightRef.current?.startedAt ?? Date.now()
+    const syncElapsed = (): void => {
+      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)))
+    }
+    syncElapsed()
+    const timer = window.setInterval(syncElapsed, 1000)
+    return () => window.clearInterval(timer)
+  }, [agentProgressVisible])
 
   useEffect(() => {
     if (!open || runtimeTarget === undefined || usage !== undefined || status === undefined) return
@@ -261,7 +284,8 @@ function MnemonSaveDialog({ open, onOpenChange, messageId, sessionId, connection
     if (!canSubmit || inFlightRef.current !== undefined) return
     const requestVersion = requestVersionRef.current
     const target = destination
-    inFlightRef.current = { content, destination: target }
+    inFlightRef.current = { content, destination: target, startedAt: Date.now() }
+    setElapsedSeconds(0)
     setSubmitting(true)
     setOutcome(null)
     const client = new MnemonClient(connection, sessionId)
@@ -334,6 +358,13 @@ function MnemonSaveDialog({ open, onOpenChange, messageId, sessionId, connection
           )}
           {writeEnabled === true && placeNote !== undefined && <small className={css.placeNote} data-tone={placeNote.blocked ? 'blocked' : 'caution'}>{placeNote.text}</small>}
           {writeEnabled === true && status !== undefined && usable.length === 0 && <small className={css.placeNote} data-tone="blocked">{t('saveAction.noPlace')}</small>}
+        </div>
+      )}
+      {candidate !== undefined && agentProgressVisible && (
+        <div className={css.progress} role="status" aria-atomic="false">
+          <span className={css.spinner} aria-hidden="true" />
+          <span className={css.progressText}>{t('saveAction.agentProgress')}</span>
+          <time className={css.elapsed} dateTime={`PT${elapsedSeconds}S`} aria-live="off">{formatElapsed(elapsedSeconds)}</time>
         </div>
       )}
       {outcome !== null && <WriteReceipt t={t} action={outcome.action} summary={receiptSummary} error={outcome.error} unembedded={outcome.unembedded} embeddingManaged={outcome.embeddingManaged} onView={viewMemory}

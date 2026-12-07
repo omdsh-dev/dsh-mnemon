@@ -851,6 +851,125 @@ describe('conversation interaction surfaces', () => {
     expect(rpcCall).toHaveBeenCalledTimes(calls)
   })
 
+  it('shows a live status line with elapsed time while Task Agent runs an Auto save and replaces it with the receipt (#787)', async () => {
+    vi.useFakeTimers()
+    try {
+      const runs: Array<ReturnType<typeof deferred<{ ok: true; value: { summary: string; action: string; memoryBodyIds: string[] } }>>> = []
+      const rpcCall = vi.fn(async (_channel: string, endpoint: string) => {
+        if (endpoint === 'status') return { ok: true as const, value: { writeEnabled: true, lifecycle: { taskAgentAvailable: true } } }
+        if (endpoint === 'assistant-message') return { ok: true as const, value: { messageId: 'message-1', text: 'Checkout loads the payment SDK after interaction.' } }
+        if (endpoint === 'supervise') {
+          const run = deferred<{ ok: true; value: { summary: string; action: string; memoryBodyIds: string[] } }>()
+          runs.push(run)
+          return run.promise
+        }
+        throw new Error(`unexpected endpoint: ${endpoint}`)
+      })
+      openSaveAction(rpcCall)
+      await act(async () => { await Promise.resolve() })
+      expect(screen.queryByText('saveAction.agentProgress')).toBeNull()
+
+      const submit = screen.getByRole('button', { name: 'saveAction.submit' }) as HTMLButtonElement
+      expect(submit.disabled).toBe(false)
+      fireEvent.click(submit)
+      expect(runs).toHaveLength(1)
+
+      const progress = screen.getByRole('status')
+      expect(progress.textContent).toContain('saveAction.agentProgress')
+      expect(progress.querySelector('[aria-hidden="true"]')).not.toBeNull()
+      const elapsed = progress.querySelector('time')
+      expect(elapsed?.textContent).toBe('0s')
+      expect(elapsed?.getAttribute('datetime')).toBe('PT0S')
+
+      await act(async () => { vi.advanceTimersByTime(3_000) })
+      expect(progress.querySelector('time')?.textContent).toBe('3s')
+      expect(progress.querySelector('time')?.getAttribute('datetime')).toBe('PT3S')
+
+      await act(async () => { vi.advanceTimersByTime(62_000) })
+      expect(progress.querySelector('time')?.textContent).toBe('1m 05s')
+      expect(progress.querySelector('time')?.getAttribute('datetime')).toBe('PT65S')
+
+      await act(async () => {
+        runs[0]!.resolve({ ok: true, value: { summary: 'Saved to Lumen project.', action: 'stored', memoryBodyIds: ['lumen'] } })
+        await Promise.resolve()
+      })
+      expect(screen.queryByText('saveAction.agentProgress')).toBeNull()
+      expect(screen.getByText('receipt.written')).toBeTruthy()
+      expect(screen.getByText('Saved to Lumen project.')).toBeTruthy()
+
+      fireEvent.change(screen.getByRole('textbox', { name: 'saveAction.candidate' }), { target: { value: 'Checkout loads the payment SDK after interaction; p75 LCP is 2.4 s.' } })
+      fireEvent.click(screen.getByRole('button', { name: 'saveAction.submit' }))
+      expect(runs).toHaveLength(2)
+      const secondProgress = screen.getByRole('status')
+      expect(secondProgress.querySelector('time')?.textContent).toBe('0s')
+      await act(async () => { vi.advanceTimersByTime(2_000) })
+      expect(secondProgress.querySelector('time')?.textContent).toBe('2s')
+
+      await act(async () => {
+        runs[1]!.reject(new Error('Task Agent timed out'))
+        await Promise.resolve()
+      })
+      expect(screen.queryByText('saveAction.agentProgress')).toBeNull()
+      expect(screen.getByRole('alert').textContent).toContain('Task Agent timed out')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps Auto save elapsed time across close and reopen and omits Task Agent progress for direct saves (#787)', async () => {
+    vi.useFakeTimers()
+    try {
+      const supervision = deferred<{ ok: true; value: { summary: string; action: string } }>()
+      const directWrite = deferred<{ ok: true; value: { revision: string; value: Record<string, unknown> } }>()
+      const rpcCall = vi.fn(async (_channel: string, endpoint: string) => {
+        if (endpoint === 'status') return { ok: true as const, value: { writeEnabled: true, commandFound: true, memoryBodies: [lumen], lifecycle: { taskAgentAvailable: true }, memorySystem: memorySystem() } }
+        if (endpoint === 'assistant-message') return { ok: true as const, value: { messageId: 'message-1', text: 'Release gates close at 18:00.' } }
+        if (endpoint === 'source-management-read') return emptyRuntime
+        if (endpoint === 'source-management-catalog') return runtimeCatalog()
+        if (endpoint === 'source-assistance') return directWrite.promise
+        if (endpoint === 'supervise') return supervision.promise
+        throw new Error(`unexpected endpoint: ${endpoint}`)
+      })
+      openSaveAction(rpcCall)
+      await act(async () => { await Promise.resolve() })
+      fireEvent.click(screen.getByRole('button', { name: 'saveAction.submit' }))
+      await act(async () => { vi.advanceTimersByTime(2_000) })
+      expect(screen.getByRole('status').querySelector('time')?.textContent).toBe('2s')
+
+      fireEvent.click(screen.getByRole('button', { name: 'saveAction.close' }))
+      await act(async () => { vi.advanceTimersByTime(5_000) })
+      fireEvent.click(screen.getByRole('button', { name: 'saveAction.button' }))
+      await act(async () => { await Promise.resolve() })
+      const resumed = screen.getByRole('status')
+      expect(resumed.textContent).toContain('saveAction.agentProgress')
+      expect(resumed.querySelector('time')?.textContent).toBe('7s')
+      await act(async () => { vi.advanceTimersByTime(1_000) })
+      expect(resumed.querySelector('time')?.textContent).toBe('8s')
+
+      await act(async () => {
+        supervision.resolve({ ok: true, value: { summary: 'Saved.', action: 'stored' } })
+        await Promise.resolve()
+      })
+      expect(screen.queryByText('saveAction.agentProgress')).toBeNull()
+
+      choose(/^saveAction\.to\.memory/)
+      await act(async () => { await Promise.resolve() })
+      fireEvent.click(screen.getByRole('button', { name: 'saveAction.save' }))
+      await act(async () => { await Promise.resolve() })
+      expect(screen.queryByText('saveAction.agentProgress')).toBeNull()
+
+      await act(async () => {
+        directWrite.resolve({ ok: true, value: { revision: 'r2', value: { success: true, message: 'Entry added.', target: 'memory', entryCount: 1 } } })
+        await Promise.resolve()
+      })
+      expect(screen.getByText('receipt.written')).toBeTruthy()
+      expect(translateEn('saveAction.agentProgress')).toBe('Task Agent is reviewing the text…')
+      expect(translateZh('saveAction.agentProgress')).toBe('任务 Agent 正在审查内容…')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('updates an expanded turn activity bar on locale changes without refetching', async () => {
     const locale = createLocaleRuntime()
     const t = (key: string) => `${locale.getSnapshot().active}:${key}`
