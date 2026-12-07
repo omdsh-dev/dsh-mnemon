@@ -51,9 +51,12 @@ function optionalWorkspaceRegistry(ctx: HostContextShape): HostWorkspaceRegistry
   }
 }
 
+function optionalCredentials(ctx: HostContextShape): HostCredentialsService | undefined {
+  return ctx.get('credentials') as HostCredentialsService | undefined
+}
+
 function optionalGitHubAuth(ctx: HostContextShape): MnemonGitHubAuth {
-  const current = (): HostCredentialsService | undefined => (ctx.get('credentials') ?? ctx.credentials) as HostCredentialsService | undefined
-  return new MnemonGitHubAuth(credentialPort(current))
+  return new MnemonGitHubAuth(credentialPort(() => optionalCredentials(ctx)))
 }
 
 export function apply(rawContext: unknown, rawConfig: MnemonConfig | LiveHostConfig = {}): void {
@@ -161,7 +164,8 @@ export function apply(rawContext: unknown, rawConfig: MnemonConfig | LiveHostCon
   ctx.effect(() => hostSettings.onUpdated(() => skills.settingsChanged()), 'dsh-mnemon: automatic skill adoption settings')
   lifecycle.useSkillEvolution(skills)
   ctx.effect(() => {
-    const stop = autoBackup.start()
+    const loader = ctx.get('loader') as { await?(): Promise<unknown> } | undefined
+    const stop = autoBackup.start(loader?.await?.())
     return () => { stop() }
   }, 'dsh-mnemon: automatic Git backup')
   ctx.effect(() => {
@@ -208,7 +212,7 @@ export function apply(rawContext: unknown, rawConfig: MnemonConfig | LiveHostCon
       pluginCommand: () => dshPluginCommand(ctx.get('profileContext')),
     })
     const rpc = registerRpc(connection, runtime, lifecycle, versions, () => autoBackup.refresh(), () => hasNativeDirectoryPicker(ctx))
-    const settings = registerSettingsRpc(connection, hostSettings, () => (ctx.get('credentials') ?? ctx.credentials) as HostCredentialsService | undefined)
+    const settings = registerSettingsRpc(connection, hostSettings, () => optionalCredentials(ctx))
     const view = registerViewRpc(connection, runtime, extensions, memoryPlugins, lifecycle, pluginInstallation)
     if (Context.is(webContext)) {
       new MnemonRemoteService(webContext, {

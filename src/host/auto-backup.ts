@@ -9,7 +9,9 @@ export class MnemonAutoBackupScheduler {
   private timer: ReturnType<typeof setTimeout> | undefined
   private controller: AbortController | undefined
   private running = false
+  private ready = false
   private stopped = false
+  private generation = 0
   private lastAt: string | undefined
   private lastAttemptAt: number | undefined
   private nextRunAt: number | undefined
@@ -23,12 +25,31 @@ export class MnemonAutoBackupScheduler {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  start(): () => void {
-    this.schedule()
+  start(ready?: Promise<unknown>): () => void {
+    const generation = ++this.generation
+    this.stopped = false
+    if (ready === undefined) {
+      this.ready = true
+      this.schedule()
+    } else {
+      this.ready = false
+      void Promise.resolve(ready).then(
+        () => { this.activate(generation) },
+        () => { this.activate(generation) },
+      )
+    }
     return () => {
+      if (this.generation !== generation) return
       this.stopped = true
+      this.ready = false
       this.cancel()
     }
+  }
+
+  private activate(generation: number): void {
+    if (this.stopped || this.ready || this.generation !== generation) return
+    this.ready = true
+    this.schedule()
   }
 
   refresh(): void {
@@ -70,7 +91,7 @@ export class MnemonAutoBackupScheduler {
   }
 
   private schedule(): void {
-    if (this.stopped || this.running || this.timer !== undefined) return
+    if (this.stopped || !this.ready || this.running || this.timer !== undefined) return
     const { minutes, hasRepository } = this.readSettings()
     if (minutes <= 0) {
       this.nextRunAt = undefined
