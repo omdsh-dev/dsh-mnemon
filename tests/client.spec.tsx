@@ -45,7 +45,7 @@ describe('MnemonWorkbench', () => {
   const settingsScope = staticSettingsScope<Config>(settingsSnapshot)
   const readOnlySettingsScope = staticSettingsScope<Config>({ status: 'unavailable', writable: false, mode: 'host' })
 
-  function createConnection(options: { rediscoveryRunning?: boolean; reviewWatermark?: 'ready' | 'error'; reviewPartial?: boolean; reviewTeam?: boolean; reviewToolAccess?: boolean; reviewError?: string; isLoopback?: boolean; withInactiveBody?: boolean; withSecondActiveBody?: boolean; metadataFailureBodyId?: string; withPlacement?: boolean; withProviderSources?: boolean; listCount?: number; searchCount?: number; entityCount?: number; entityInsightCount?: number; documentCount?: number; runtimeCount?: number; runtimeBranch?: boolean; longContent?: boolean; workspaceMismatch?: boolean; nativeUnhealthy?: boolean; graphPending?: boolean; statusPending?: boolean; summaryWithoutVersion?: boolean; restartPending?: VersionRestartStatus; directoryPending?: boolean; reconnectPending?: boolean; relatedDeferred?: boolean; versionsDeferred?: boolean; layerSwitches?: Record<'runtime' | 'documents' | 'memory-spaces', boolean>; componentsOff?: string[]; composition?: { workflows?: { idleReview: boolean; runtimeCapacity: boolean }; serving: boolean; state: 'ready' | 'incomplete' | 'rejected'; diagnostics: Array<{ code: string; message: string }> } } = {}) {
+  function createConnection(options: { rediscoveryRunning?: boolean; reviewWatermark?: 'ready' | 'error'; reviewPartial?: boolean; reviewTeam?: boolean; reviewToolAccess?: boolean; reviewError?: string; isLoopback?: boolean; withInactiveBody?: boolean; withSecondActiveBody?: boolean; metadataFailureBodyId?: string; withPlacement?: boolean; withProviderSources?: boolean; listCount?: number; searchCount?: number; entityCount?: number; entityInsightCount?: number; documentCount?: number; documentTitle?: string; runtimeCount?: number; runtimeBranch?: boolean; longContent?: boolean; workspaceMismatch?: boolean; nativeUnhealthy?: boolean; graphPending?: boolean; statusPending?: boolean; summaryWithoutVersion?: boolean; restartPending?: VersionRestartStatus; directoryPending?: boolean; reconnectPending?: boolean; relatedDeferred?: boolean; versionsDeferred?: boolean; layerSwitches?: Record<'runtime' | 'documents' | 'memory-spaces', boolean>; componentsOff?: string[]; composition?: { workflows?: { idleReview: boolean; runtimeCapacity: boolean }; serving: boolean; state: 'ready' | 'incomplete' | 'rejected'; diagnostics: Array<{ code: string; message: string }> } } = {}) {
     const body = {
       id: 'project',
       provider: MEMORY_PROVIDER_CATALOG.find(item => item.id === 'mnemon-native')!, providerId: 'mnemon-native', providerEnabled: true, providerSettings: {}, configuredSecrets: [],
@@ -212,7 +212,7 @@ describe('MnemonWorkbench', () => {
       ? (options.runtimeBranch ? [{ content: '用户偏好简洁中文回答。', created_at: '2026-08-13T02:00:00.000Z', updated_at: '2026-08-13T02:00:00.000Z', target: 'user', importance: 'critical' }, branchEntry] : [{ content: '用户偏好简洁中文回答。', created_at: '2026-08-13T02:00:00.000Z', updated_at: '2026-08-13T02:00:00.000Z', target: 'user', importance: 'critical' }])
       : Array.from({ length: options.runtimeCount }, (_, index) => ({ content: `运行时条目 ${index + 1}`, created_at: `2026-08-13T02:${String(index).padStart(2, '0')}:00.000Z`, updated_at: `2026-08-13T02:${String(index).padStart(2, '0')}:00.000Z`, target: index % 2 === 0 ? 'user' : 'memory', importance: index % 3 === 0 ? 'critical' : 'normal' }))
     const baseDocument = {
-      id: 'document-12345678', title: '发布验证清单', description: '发布前的完整验证路径。', status: 'active', filename: 'release-document-1234.md',
+      id: 'document-12345678', title: options.documentTitle ?? '发布验证清单', description: '发布前的完整验证路径。', status: 'active', filename: 'release-document-1234.md',
       relativePath: '.mnemon/documents/active/release-document-1234.md', sourcePaths: ['package.json'], sessionIds: ['session-1'],
       createdAt: '2026-08-13T02:00:00.000Z', updatedAt: '2026-08-13T02:00:00.000Z', lastAccessedAt: '2026-08-13T02:00:00.000Z',
       revision: 1, contentHash: 'a'.repeat(64), sizeBytes: 640, memoryBodyIds: [] as string[], healthy: true, excerpt: '发布前运行 typecheck、单元测试与真实 WebUI E2E。',
@@ -1859,6 +1859,33 @@ describe('MnemonWorkbench', () => {
         expect(ancestors(headings[1]!).filter(element => getComputedStyle(element).position === 'sticky')).toHaveLength(0)
         expect(Array.from(canvas.querySelectorAll<HTMLElement>('*')).filter(element => getComputedStyle(element).position === 'sticky')).toHaveLength(1)
       }
+    } finally { disposeStyles() }
+  })
+
+  // A long header must wrap inside its own column; only the 520px rule hands the actions a full row.
+  it.each([1114, 520])('keeps the Documents reader actions on one row with a long title at %ipx', async width => {
+    const disposeStyles = installClientFrameStyles(width)
+    try {
+      const title = '发布验证清单覆盖全部前置条件并记录真实页面检查与回滚演练的完整说明文字'
+      const { connection } = createConnection({ documentTitle: title })
+      render(<MnemonWorkbench connection={connection} settingsScope={settingsScope} sessionId="session-1" />)
+      await waitFor(() => expect(screen.getByText('已连接')).toBeTruthy())
+      await selectWorkspaceTab('项目档案')
+      fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${title}`) }))
+      const heading = await screen.findByRole('heading', { level: 3, name: title })
+      const header = heading.closest('header')!
+      const textColumn = header.firstElementChild as HTMLElement
+      const actions = header.lastElementChild as HTMLElement
+      expect(getComputedStyle(textColumn).minWidth).toBe('0')
+      expect(getComputedStyle(heading).overflowWrap).toBe('anywhere')
+      expect(getComputedStyle(header.querySelector('p')!).overflowWrap).toBe('anywhere')
+      const actionStyle = getComputedStyle(actions)
+      expect([actionStyle.flexGrow, actionStyle.flexShrink, actionStyle.flexBasis]).toEqual(['0', '0', 'auto'])
+      if (width <= 520) {
+        expect(getComputedStyle(header).flexDirection).toBe('column')
+        expect(actionStyle.width).toBe('100%')
+      }
+      for (const label of ['编辑', '删除']) expect(within(actions).getByRole('button', { name: label }).parentElement).toBe(actions)
     } finally { disposeStyles() }
   })
 
