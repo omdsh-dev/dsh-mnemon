@@ -519,6 +519,27 @@ describe('conversation interaction surfaces', () => {
     expect(screen.getByText('saveAction.hint')).toBeTruthy()
   })
 
+  it('renders the destination picker inline with its Save to label while keeping place notes below (#786)', async () => {
+    const rpcCall = vi.fn(async (_channel: string, endpoint: string) => {
+      if (endpoint === 'status') return { ok: true as const, value: { writeEnabled: true, commandFound: true, memoryBodies: [lumen], lifecycle: { taskAgentAvailable: true }, memorySystem: memorySystem() } }
+      if (endpoint === 'assistant-message') return { ok: true as const, value: { messageId: 'message-1', text: 'Two entries § in one' } }
+      if (endpoint === 'source-management-read') return emptyRuntime
+      throw new Error(`unexpected endpoint: ${endpoint}`)
+    })
+    openSaveAction(rpcCall)
+    await screen.findByText('taskAgent.ready')
+    const label = screen.getByText('saveAction.to')
+    const picker = screen.getByRole('button', { name: /saveAction\.to/ })
+    const field = label.parentElement
+    expect(field).not.toBeNull()
+    expect(field?.hasAttribute('data-inline')).toBe(true)
+    expect(field?.contains(picker)).toBe(true)
+    choose(/^saveAction\.to\.memory/)
+    const note = await screen.findByText('saveAction.place.delimiter')
+    expect(field?.contains(note)).toBe(false)
+    expect(field?.nextElementSibling).toBe(note)
+  })
+
   it('names a queued Provider write as submitted, and a duplicate entry as skipped', async () => {
     const rpcCall = vi.fn(async (_channel: string, endpoint: string, input?: unknown) => {
       if (endpoint === 'status') return { ok: true as const, value: { writeEnabled: true, commandFound: true, memoryBodies: [lumen], lifecycle: { taskAgentAvailable: true }, memorySystem: memorySystem() } }
@@ -715,8 +736,10 @@ describe('conversation interaction surfaces', () => {
     await waitFor(() => expect(first.disabled).toBe(false))
     fireEvent.click(first)
     await waitFor(() => expect(writes).toHaveLength(1))
-    // Closed and opened again while the write runs: the dialog still shows it, on its text and place.
-    fireEvent.click(screen.getByRole('button', { name: 'saveAction.close' }))
+    const directCloseButtons = screen.getAllByRole('button', { name: 'saveAction.close' })
+    expect(directCloseButtons).toHaveLength(2)
+    expect((directCloseButtons[1] as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(directCloseButtons[1]!)
     fireEvent.click(screen.getByRole('button', { name: 'saveAction.button' }))
     expect((await screen.findByRole('button', { name: 'saveAction.saving' }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByRole('button', { name: /saveAction\.to/ }).textContent).toContain('saveAction.to.memory')
@@ -724,13 +747,11 @@ describe('conversation interaction surfaces', () => {
     await act(async () => { writes[0]!.resolve({ ok: true, value: { revision: 'r9', value: { success: true, message: 'Entry added.', target: 'memory', entryCount: 1 } } }) })
     await screen.findByText('receipt.written')
     expect((screen.getByRole('button', { name: 'saveAction.save' }) as HTMLButtonElement).disabled).toBe(true)
-    // A second place reads the catalog again.
     choose(/^saveAction\.to\.user/)
     fireEvent.click(screen.getByRole('button', { name: 'saveAction.save' }))
     await waitFor(() => expect(writes).toHaveLength(2))
     expect(rpcCall.mock.calls.filter(call => call[1] === 'source-assistance').map(call => (call[2] as { expectedRevision: string }).expectedRevision)).toEqual(['r1', 'r2'])
-    // Closed while it runs and opened after it ends: its receipt is there, and the same text cannot go twice.
-    fireEvent.click(screen.getByRole('button', { name: 'saveAction.close' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'saveAction.close' })[0]!)
     await act(async () => { writes[1]!.resolve({ ok: true, value: { revision: 'r10', value: { success: true, message: 'Entry added.', target: 'user', entryCount: 1 } } }) })
     fireEvent.click(screen.getByRole('button', { name: 'saveAction.button' }))
     await screen.findByText('receipt.written')
@@ -739,9 +760,9 @@ describe('conversation interaction surfaces', () => {
     expect(writes).toHaveLength(2)
   })
 
-  it('opens a centered modal and prevents a second supervised write while it is closed', async () => {
+  it('opens a centered modal, lets footer close match the modal close while saving, and preserves Auto save receipts and errors across close and reopen', async () => {
     const status = deferred<{ ok: true; value: { writeEnabled: boolean } }>()
-    const supervision = deferred<{ ok: true; value: { summary: string; action: string } }>()
+    const supervisions: Array<ReturnType<typeof deferred<{ ok: true; value: { summary: string; action: string } }>>> = []
     let statusCalls = 0
     const rpcCall = vi.fn(async (_channel: string, endpoint: string) => {
       if (endpoint === 'status') {
@@ -749,7 +770,11 @@ describe('conversation interaction surfaces', () => {
         return statusCalls === 1 ? status.promise : { ok: true as const, value: { writeEnabled: true } }
       }
       if (endpoint === 'assistant-message') return { ok: true as const, value: { messageId: 'message-1', text: 'A durable project decision.' } }
-      if (endpoint === 'supervise') return supervision.promise
+      if (endpoint === 'supervise') {
+        const next = deferred<{ ok: true; value: { summary: string; action: string } }>()
+        supervisions.push(next)
+        return next.promise
+      }
       throw new Error(`unexpected endpoint: ${endpoint}`)
     })
     const connection = { rpc: { call: rpcCall }, isLoopback: true } as ClientConnectionHandle
@@ -782,16 +807,46 @@ describe('conversation interaction surfaces', () => {
       idempotencyKey: 'message-1',
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'saveAction.close' }))
+    const closeButtonsDuringFirst = screen.getAllByRole('button', { name: 'saveAction.close' })
+    expect(closeButtonsDuringFirst).toHaveLength(2)
+    expect((closeButtonsDuringFirst[1] as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(closeButtonsDuringFirst[1]!)
+    expect(screen.queryByRole('dialog', { name: 'saveAction.title' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'saveAction.button' }))
     const reopenedSubmit = await screen.findByRole('button', { name: 'saveAction.submitting' }) as HTMLButtonElement
     expect(reopenedSubmit.disabled).toBe(true)
     fireEvent.click(reopenedSubmit)
     expect(rpcCall.mock.calls.filter(call => call[1] === 'supervise')).toHaveLength(1)
 
-    supervision.resolve({ ok: true, value: { summary: 'stored', action: 'remember' } })
+    await act(async () => { supervisions[0]!.resolve({ ok: true, value: { summary: 'Saved to Release notes.', action: 'stored' } }) })
+    await screen.findByText('receipt.written')
+    expect(screen.getByText('Saved to Release notes.')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'saveAction.submit' }) as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'A second durable project decision.' } })
     await waitFor(() => expect((screen.getByRole('button', { name: 'saveAction.submit' }) as HTMLButtonElement).disabled).toBe(false))
-    expect(screen.queryByText('saveAction.result')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'saveAction.submit' }))
+    await waitFor(() => expect(supervisions).toHaveLength(2))
+    fireEvent.click(screen.getAllByRole('button', { name: 'saveAction.close' })[0]!)
+    await act(async () => { supervisions[1]!.resolve({ ok: true, value: { summary: 'Saved second note.', action: 'stored' } }) })
+    fireEvent.click(screen.getByRole('button', { name: 'saveAction.button' }))
+    await screen.findByText('receipt.written')
+    expect(screen.getByText('Saved second note.')).toBeTruthy()
+    await waitFor(() => expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('A second durable project decision.'))
+    expect((screen.getByRole('button', { name: 'saveAction.submit' }) as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'A third candidate that fails.' } })
+    await waitFor(() => expect((screen.getByRole('button', { name: 'saveAction.submit' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'saveAction.submit' }))
+    await waitFor(() => expect(supervisions).toHaveLength(3))
+    fireEvent.click(screen.getAllByRole('button', { name: 'saveAction.close' })[1]!)
+    await act(async () => { supervisions[2]!.reject(new Error('Task Agent run failed')) })
+    fireEvent.click(screen.getByRole('button', { name: 'saveAction.button' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('receipt.failed')
+    expect(alert.textContent).toContain('Task Agent run failed')
+    await waitFor(() => expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('A third candidate that fails.'))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'saveAction.submit' }) as HTMLButtonElement).disabled).toBe(false))
   })
 
   it('keeps supervised message writes read-only when Host settings are not writable', async () => {
@@ -936,7 +991,7 @@ describe('conversation interaction surfaces', () => {
       await act(async () => { vi.advanceTimersByTime(2_000) })
       expect(screen.getByRole('status').querySelector('time')?.textContent).toBe('2s')
 
-      fireEvent.click(screen.getByRole('button', { name: 'saveAction.close' }))
+      fireEvent.click(screen.getByLabelText('saveAction.close', { selector: 'button' }))
       await act(async () => { vi.advanceTimersByTime(5_000) })
       fireEvent.click(screen.getByRole('button', { name: 'saveAction.button' }))
       await act(async () => { await Promise.resolve() })
@@ -951,6 +1006,8 @@ describe('conversation interaction surfaces', () => {
         await Promise.resolve()
       })
       expect(screen.queryByText('saveAction.agentProgress')).toBeNull()
+      expect(screen.getByText('Saved.')).toBeTruthy()
+      expect(rpcCall.mock.calls.filter(([, endpoint]) => endpoint === 'supervise')).toHaveLength(1)
 
       choose(/^saveAction\.to\.memory/)
       await act(async () => { await Promise.resolve() })
