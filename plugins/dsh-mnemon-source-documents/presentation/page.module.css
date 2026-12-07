@@ -91,10 +91,11 @@
 .documentReader > .loading { display: flex; height: 100%; min-height: 240px; align-items: center; justify-content: center; gap: 8px; }
 .documentReader > .loading [class*='sectionSpinner'] { position: static; }
 .documentDetail > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding-bottom: 14px; border-bottom: .5px solid var(--mn-line); }
+.documentDetail > header > div:first-child { min-width: 0; }
 .documentDetail > header > div:first-child > span { display: inline-flex; height: 20px; align-items: center; margin-bottom: 4px; padding: 0 8px; border-radius: 999px; color: var(--mn-muted); background: var(--mn-fill); font-size: 11px; font-weight: 500; line-height: 1; }
-.documentDetail > header h3 { margin: 2px 0; font-size: 16px; font-weight: 500; line-height: 24px; }
-.documentDetail > header p { margin: 0; color: var(--mn-faint); font-size: 12px; line-height: 18px; }
-.documentActions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.documentDetail > header h3 { margin: 2px 0; overflow-wrap: anywhere; font-size: 16px; font-weight: 500; line-height: 24px; }
+.documentDetail > header p { margin: 0; overflow-wrap: anywhere; color: var(--mn-faint); font-size: 12px; line-height: 18px; }
+.documentActions { display: flex; flex: 0 0 auto; align-items: center; flex-wrap: wrap; gap: 8px; }
 .documentDetail > dl { display: grid; grid-template-columns: 2fr .45fr .8fr .55fr; margin: 12px 0 4px; border: 0; border-radius: var(--dsw-radius-md); background: var(--mn-block-fill); overflow: hidden; }
 .documentDetail > dl > div { min-width: 0; padding: 8px 12px; }
 .documentDetail > dl > div + div { border-left: .5px solid var(--mn-line); }
