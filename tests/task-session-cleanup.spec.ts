@@ -261,3 +261,92 @@ it('keeps a task pinned while startup reads its already archived child', async (
   await archiveOrphanedIdleReviews({ get: name => name === 'sessionQuery' ? query : registry }, new AbortController().signal)
   expect(archiveSession).not.toHaveBeenCalled()
 })
+
+it('prefers observeSession without projections over readSession, forwards signal, and disposes every lease', async () => {
+  const uid = (n: number) => `21234567-89ab-4abc-8123-${String(n).padStart(12, '0')}`
+  const ownerId = `mnemon-review-owner-v1-${uid(1)}`
+  const reviewId = `mnemon-review-v1-${uid(2)}`
+  const crashedRunId = `mnemon-run-v1-${uid(3)}`
+  const liveRunId = `mnemon-run-v1-${uid(4)}`
+  const taskId = `mnemon-task-v1-${uid(5)}`
+  const archivedChildId = `mnemon-run-v1-${uid(6)}`
+  const delegated = (op: string) => ({
+    type: 'user/message',
+    data: { id: 'dsh-msg-id', source: { kind: 'user' }, content: [{ type: 'text', text: `[dsh-mnemon:delegated ${op}]\nTask payload.` }] },
+  })
+  const headers = [
+    { id: 'user-parent' },
+    { id: ownerId },
+    { id: reviewId, origin: 'subagent', parentSession: ownerId, delegationDepth: 1 },
+    { id: crashedRunId, origin: 'subagent', parentSession: 'user-parent', delegationDepth: 1 },
+    { id: liveRunId, origin: 'subagent', parentSession: 'user-parent', delegationDepth: 1 },
+    { id: taskId },
+    { id: archivedChildId, origin: 'subagent', parentSession: taskId, delegationDepth: 1 },
+  ]
+  const headerById = new Map(headers.map(header => [header.id, header]))
+  const eventsById = new Map<string, HostSessionEvent[]>([
+    [ownerId, [{ type: 'subagent/catalog', data: { childId: reviewId } }] as HostSessionEvent[]],
+    [reviewId, [delegated('review'), { type: 'turn/start', data: { turn: 1 } }] as HostSessionEvent[]],
+    [crashedRunId, [delegated('write'), { type: 'turn/start', data: { turn: 1 } }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'interrupted' } } }] as HostSessionEvent[]],
+    [liveRunId, [delegated('write'), { type: 'turn/start', data: { turn: 1 } }] as HostSessionEvent[]],
+    [taskId, [{ type: 'subagent/catalog', data: { childId: archivedChildId } }] as HostSessionEvent[]],
+    [archivedChildId, [delegated('write'), { type: 'turn/start', data: { turn: 1 } }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'interrupted' } } }] as HostSessionEvent[]],
+  ])
+  const activeLeases = new Set<string>()
+  const disposedLeases: string[] = []
+  const archiveSession = vi.fn(async (_sessionId: string) => {
+    expect(activeLeases.size).toBe(0)
+  })
+  const registry = { archivedSessionIds: [archivedChildId], pinnedSessionIds: [] as string[], archiveSession, list: () => [] }
+  const readSession = vi.fn(async () => { throw new Error('readSession should not be called when observeSession is available') })
+  const controller = new AbortController()
+  const observeSession = vi.fn(async (id: string, options?: { signal?: AbortSignal; projectionMode?: 'all' | 'none' }) => {
+    expect(options).toEqual({ signal: controller.signal, projectionMode: 'none' })
+    activeLeases.add(id)
+    return {
+      source: id === liveRunId ? 'live' as const : 'prepared' as const,
+      header: headerById.get(id)!,
+      inheritedEventCount: 0,
+      events: eventsById.get(id) ?? [],
+      [Symbol.dispose]() {
+        activeLeases.delete(id)
+        disposedLeases.push(id)
+      },
+    }
+  })
+  const query = {
+    listSessions: async () => headers.map(header => ({ header, persisted: true, live: false })),
+    observeSession,
+    readSession,
+  }
+  await archiveOrphanedIdleReviews({ get: name => name === 'sessionQuery' ? query : registry }, controller.signal)
+  expect(readSession).not.toHaveBeenCalled()
+  expect(archiveSession.mock.calls.map(([id]) => id)).toEqual([ownerId, reviewId, crashedRunId, taskId])
+  expect(activeLeases.size).toBe(0)
+  expect(disposedLeases).toEqual([ownerId, reviewId, crashedRunId, liveRunId, taskId, archivedChildId])
+})
+
+it('aborts startup cleanup promptly when signal aborts during observeSession', async () => {
+  const uid = (n: number) => `31234567-89ab-4abc-8123-${String(n).padStart(12, '0')}`
+  const first = `mnemon-run-v1-${uid(1)}`
+  const second = `mnemon-run-v1-${uid(2)}`
+  const controller = new AbortController()
+  const { registry, archiveSession } = fixture()
+  const observeSession = vi.fn(async (id: string) => {
+    controller.abort()
+    return {
+      source: 'prepared' as const,
+      header: { id },
+      inheritedEventCount: 0,
+      events: [] as HostSessionEvent[],
+      [Symbol.dispose]() {},
+    }
+  })
+  const query = {
+    listSessions: async () => [first, second].map(id => ({ header: { id }, persisted: true, live: false })),
+    observeSession,
+  }
+  await archiveOrphanedIdleReviews({ get: name => name === 'sessionQuery' ? query : registry }, controller.signal)
+  expect(observeSession).toHaveBeenCalledTimes(1)
+  expect(archiveSession).not.toHaveBeenCalled()
+})

@@ -21,7 +21,7 @@ import type { RuntimeMemoryMutation } from 'dsh-mnemon-source-runtime/contracts'
 import type { DocumentMutation } from 'dsh-mnemon-source-documents/contracts'
 import { delegatedTaskLine, IdleReviewError, MnemonSubagentCoordinator, type IsolatedReviewRequest } from './subagent.ts'
 import { attachContinuationTurns } from './continuation-turn.ts'
-import { archiveOrphanedIdleReviews, archiveTaskSession, isIdleReviewOwner } from './task-session-cleanup.ts'
+import { archiveOrphanedIdleReviews, archiveTaskSession, isIdleReviewOwner, withObservedSessionLog, type SessionQueryReadHost } from './task-session-cleanup.ts'
 import { scoreReviewActivity } from './review-activity.ts'
 import { confineReadOnlyPolicy, idleReviewBlockReason } from './review-tools.ts'
 import { TurnActivityProjection, type TurnMemoryActivitySnapshot } from './activity.ts'
@@ -948,12 +948,17 @@ export class MnemonLifecycle {
     if (id === '' || this.skillEvolution === undefined) return unavailable
     const agent = this.ctx.agents.get(id)
     if (agent !== undefined) return this.skillEvolution.activity(agent)
-    const query = this.ctx.get('sessionQuery') as { readSession(sessionId: string): Promise<{ session: HostAgent['session']['header']; events: HostSessionEvent[] }> } | undefined
+    const query = this.ctx.get('sessionQuery') as SessionQueryReadHost | undefined
     if (query === undefined) return unavailable
-    let log
-    try { log = await query.readSession(id) } catch { return unavailable }
-    const stored = { id, session: { header: log.session } } as unknown as HostAgent
-    return this.skillEvolution.activity(stored, log.events)
+    try {
+      const snapshot = await withObservedSessionLog(query, id, log => {
+        const stored = { id, session: { header: log.session } } as unknown as HostAgent
+        return this.skillEvolution!.activity(stored, log.events)
+      })
+      return snapshot ?? unavailable
+    } catch {
+      return unavailable
+    }
   }
 
   reviewSkills(sessionId: string) {
@@ -966,9 +971,17 @@ export class MnemonLifecycle {
     const repair = new AbortController()
     const repairScope = typeof this.ctx.inject === 'function'
       ? this.ctx.inject(['agents', 'workspaceRegistry', 'sessionQuery'], ctx => {
-        if (!repair.signal.aborted) {
-          void archiveOrphanedIdleReviews(ctx, repair.signal, { includeIdleReviews: () => this.config.idleReview.silent }).catch(() => undefined)
+        if (repair.signal.aborted) return
+        const run = new AbortController()
+        const abortRun = () => run.abort()
+        repair.signal.addEventListener('abort', abortRun, { once: true })
+        if (typeof ctx.effect === 'function') {
+          ctx.effect(() => () => {
+            repair.signal.removeEventListener('abort', abortRun)
+            run.abort()
+          })
         }
+        void archiveOrphanedIdleReviews(ctx, run.signal, { includeIdleReviews: () => this.config.idleReview.silent }).catch(() => undefined)
       }) as { dispose?(): unknown } | undefined
       : undefined
     const stopChanged = this.runtimeSource?.onChanged?.(() => {
