@@ -330,6 +330,7 @@ function MnemonSaveDialog({ open, onOpenChange, messageId, sessionId, connection
               label={t('saveAction.to')}
               value={destination}
               options={options}
+              inline
               disabled={submitting}
               onChange={setChosen}
             />
