@@ -315,7 +315,6 @@ export interface HostContextShape {
   agents: HostAgentsService
   subagents: HostSubagentsService
   workspaceRegistry?: HostWorkspaceRegistry
-  credentials?: HostCredentialsService
   get(name: string): unknown
   provide(name: string, value?: unknown, check?: () => boolean): unknown
   inject(services: string[], callback: (ctx: HostContextShape) => void): unknown
