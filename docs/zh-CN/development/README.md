@@ -23,6 +23,8 @@ pnpm run verify:plugins
 
 `verify` 包含类型检查、根包确定性构建、独立插件构建、完整测试集、真实隔离 DSH Headless 和包出口/内容验证。独立插件检查在所有公开制品构建完成后分阶段执行。不要用 `pnpm -r verify` 同时清理重建制品和运行读取它们的测试；整个工作区使用 `pnpm verify`。`verify:plugins` 在工作区**外部**，基于 semver 安装的 tarball 重复验证，并测试外部 Source/Strategy/Provider/Client 消费者；还向真实 DSH 仅安装根包 tarball，从 loopback registry 解析全部十八个官方插件，不使用工作区链接或改写 manifest，再单独验证三个随附增强从默认停用到同时启用。外部消费者还通过完整 Strategy 的打包 SDK 编译自己实现的策略贡献。
 
+根 Vitest 配置（`pnpm run test`、`pnpm run test:root`、`pnpm run test:installed-dsh`）启动的 worker 数为 CPU 数减一，最多四个（`scripts/test-workers.ts`）。真实宿主测试会启动 DSH 子进程，单个 worker 可能占用数 GB 内存。内存更充足的机器可用 `--maxWorkers` 提高上限，例如 `pnpm run test:root --maxWorkers=8`。
+
 ## 仓库归属
 
 ```text

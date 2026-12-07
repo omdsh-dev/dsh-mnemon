@@ -20,6 +20,7 @@ Most scripts run through a `package.json` script; run the rest with `node` from 
 | `verify-plugin-artifacts.mjs` | `pnpm run verify:plugins` | Packs every package, verifies each plugin as its own repository outside the workspace through a loopback registry, then an external consumer and the packed Starter in real DSH, including an upgrade from an earlier release | `--skip-build`, `--keep`; `MNEMON_PLUGIN_VERIFY_CONCURRENCY` (default 4); `MNEMON_PLUGIN_UPGRADE_BASE` (default `0.5.29`, DSH 0.2.2 RC2 and RC5 CI use `0.5.43`) |
 | `verify-sync-git.mjs` | `pnpm run e2e:sync` | Two real DSH Web hosts over disposable homes publish to a real bare repository through the sync, settings, review and pack channels | `MNEMON_E2E_DSH`; `MNEMON_SYNC_E2E_KEEP=1` keeps the fixture |
 | `installed-dsh.config.ts` | `pnpm run test:installed-dsh` | Runs the root tests with every `@deepseek-ai/*` import resolved from an installed DSH | `DSH_HOST_ROOT` (required) |
+| `test-workers.ts` | Imported by `vitest.config.ts` | Number of root Vitest workers: one per CPU minus one, at most four; `--maxWorkers` on the command line overrides it | — |
 | `benchmark-algorithms.config.ts` | `pnpm bench:algorithms` | Runs `tests/algorithm-performance.measure.ts` in one worker | `MNEMON_BENCH_OUTPUT`, `MNEMON_BENCH_SIZES` |
 
 ## Release
