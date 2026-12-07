@@ -119,6 +119,7 @@ export const corePt: Record<CoreMnemonKey, string> = {
   'saveAction.truncated': 'Esta resposta é longa; apenas os primeiros {limit} caracteres foram carregados aqui.',
   'saveAction.submit': 'Salvar',
   'saveAction.submitting': 'Salvando…',
+  'saveAction.agentProgress': 'O Agente de tarefas está analisando o texto…',
   'saveAction.readOnly': 'Esta implantação é somente leitura; gravações na memória estão desativadas.',
   'saveAction.close': 'Fechar',
   'saveAction.hintDirect': 'Grava diretamente no destino selecionado.',

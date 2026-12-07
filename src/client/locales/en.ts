@@ -119,6 +119,7 @@ export const coreEn: Record<CoreMnemonKey, string> = {
   'saveAction.truncated': 'This reply is long; only the first {limit} characters are loaded here.',
   'saveAction.submit': 'Save',
   'saveAction.submitting': 'Saving…',
+  'saveAction.agentProgress': 'Task Agent is reviewing the text…',
   'saveAction.readOnly': 'This deployment is read only; memory writes are disabled.',
   'saveAction.close': 'Close',
   'saveAction.hintDirect': 'Writes directly to the selected target.',

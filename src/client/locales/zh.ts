@@ -117,6 +117,7 @@ export const zh = {
   'saveAction.truncated': '原回复较长，这里仅载入前 {limit} 个字符。',
   'saveAction.submit': '保存',
   'saveAction.submitting': '处理中…',
+  'saveAction.agentProgress': '任务 Agent 正在审查内容…',
   'saveAction.readOnly': '当前部署为只读模式，无法写入记忆。',
   'saveAction.close': '关闭',
   'saveAction.hintDirect': '直接写入所选位置。',

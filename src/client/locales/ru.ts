@@ -119,6 +119,7 @@ export const coreRu: Record<CoreMnemonKey, string> = {
   'saveAction.truncated': 'Этот ответ слишком длинный; сюда загружены только первые {limit} симв.',
   'saveAction.submit': 'Сохранить',
   'saveAction.submitting': 'Сохранение…',
+  'saveAction.agentProgress': 'Агент задач проверяет текст…',
   'saveAction.readOnly': 'Это развёртывание работает только на чтение; запись в память отключена.',
   'saveAction.close': 'Закрыть',
   'saveAction.hintDirect': 'Записывает напрямую в выбранное место.',
