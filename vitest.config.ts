@@ -1,5 +1,7 @@
 import { configDefaults, defineConfig } from 'vitest/config'
+import { availableParallelism } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { testWorkerLimit } from './scripts/test-workers.ts'
 import { clientCssPlugin } from './tsdown.config.ts'
 
 export default defineConfig({
@@ -48,6 +50,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    maxWorkers: testWorkerLimit(availableParallelism()),
     // These tests must execute outside the workspace, against packed artifacts.
     exclude: [...configDefaults.exclude, 'scripts/fixtures/**'],
     coverage: { enabled: false },

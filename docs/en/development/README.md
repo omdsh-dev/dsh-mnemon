@@ -23,6 +23,8 @@ pnpm run verify:plugins
 
 `verify` checks types, deterministic Root builds, independent plugin builds, the full test suite, a real isolated DSH Headless profile and package exports/contents. Independent plugin checks run as separate type/test phases after building all public artifacts. Do not mix `pnpm -r verify` clean builds with tests reading sibling artifacts; use `pnpm verify` for the whole workspace. `verify:plugins` repeats verification **outside** the workspace against semver-installed tarballs and an external Source/Strategy/Provider/Client consumer. It also installs only the packed Root into real DSH, resolving all eighteen official plugins from a loopback registry without workspace links or manifest rewrites, then separately verifies the three shipped enhancements moving from disabled defaults to simultaneous activation. The external consumer compiles its own Strategy extension against the owning Strategy's packed SDK.
 
+The root Vitest configuration (`pnpm run test`, `pnpm run test:root`, `pnpm run test:installed-dsh`) starts one worker per CPU minus one, and at most four (`scripts/test-workers.ts`). The real-host specs launch DSH subprocesses, so one worker can grow to several gigabytes. On a machine with more memory, raise the limit with `--maxWorkers`, for example `pnpm run test:root --maxWorkers=8`.
+
 ## Repository ownership
 
 ```text
