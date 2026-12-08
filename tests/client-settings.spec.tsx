@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { publicEmbeddingSettings } from '../src/host/embedding-settings.ts'
@@ -16,11 +18,12 @@ import { supportsMemoryComponentSettingsSection } from '../src/client/extension-
 import { createComponentHosts, type ComponentHosts } from '../src/client/component-host.ts'
 import { requestComponentPage, takeComponentPage, takeComponentPageRequest } from '../src/client/component-page-request.ts'
 import { DOCUMENTS_PACKAGE, DocumentsSettings, MEMORY_SPACES_PACKAGE, RUNTIME_PACKAGE, RuntimeSettings, THREE_TIER_PACKAGE, ThreeTierSettings } from '../src/client/component-settings.tsx'
+import { SKILLS_PACKAGE, SkillsSettings } from '../src/client/skills-settings.tsx'
 import type { MemorySourcePageProps } from '../src/client/source-pages.tsx'
-import { translateEn, translateZh, type MnemonTranslate } from '../src/client/locales.ts'
+import { translateEn, translateFor, translateZh, type MnemonTranslate } from '../src/client/locales.ts'
 import type { ClientConnectionHandle, ClientSettingsScope } from "../src/host/dsh.ts"
 import type { Config } from "../src/host/config.ts"
-import type { ClientSettingsSnapshot, InteractionConfig, MemoryCompositionStatus, MemoryPluginEntryView, MemoryViewConfigurationRequest, MemoryViewDashboard } from "../src/host/protocol.ts"
+import type { ClientSettingsSnapshot, InteractionConfig, MemoryCompositionStatus, MemoryPluginEntryView, MemoryViewConfigurationRequest, MemoryViewDashboard, SkillsConfig } from "../src/host/protocol.ts"
 import { TEST_PROVIDERS as MEMORY_PROVIDER_CATALOG } from './fixtures/providers.ts'
 import { liveSettingsScope, readySnapshot, settingsScope } from './helpers/settings-scope.ts'
 
@@ -248,6 +251,7 @@ describe('MnemonSettingsCard', () => {
     const mutate = rejected ? vi.fn(async () => { throw new Error('Synthetic rejection') }) : vi.fn(async () => {})
     const scope = liveSettingsScope<Config>(readySnapshot({ storageScope: 'workspace' }), mutate)
     const view = render(<MnemonSettingsCard scope={scope} />)
+    fireEvent.click(screen.getByRole('tab', { name: '通用' }))
     const toggle = screen.getByRole('switch', { name: '记忆工具写入前确认' })
     expect(checked(toggle)).toBe(false)
     expect(screen.queryByText('暂停闲时整理')).toBeNull()
@@ -265,6 +269,7 @@ describe('MnemonSettingsCard', () => {
     view.unmount()
     const readOnly = settingsScope<Config>(readySnapshot({ confirmWrites: true }, { writable: false }), vi.fn())
     render(<MnemonSettingsCard scope={readOnly} t={translateEn} />)
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
     expect((screen.getByRole('switch', { name: 'Confirm memory tool writes' }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText('Pauses idle review')).toBeTruthy()
   })
@@ -735,7 +740,8 @@ describe('MnemonSettingsCard', () => {
     await waitFor(() => expect(call).toHaveBeenCalledWith('/api', 'dshMnemon/read', {
       args: { endpoint: 'task-agent-models', payload: { includeCatalog: false } },
     }))
-    expect(selector('存储范围').disabled).toBe(false)
+    await waitFor(() => expect(selector('存储范围').disabled).toBe(false))
+    fireEvent.click(screen.getByRole('tab', { name: '通用' }))
     const taskAgentSelectors = screen.getAllByRole('button', { name: /^任务 Agent 模型 /u }) as HTMLButtonElement[]
     expect(taskAgentSelectors).toHaveLength(2)
     for (const item of taskAgentSelectors) expect(item.disabled).toBe(false)
@@ -980,12 +986,13 @@ describe('MnemonSettingsCard', () => {
     render(<MnemonSettingsCard scope={scope} />)
 
     const isBuiltin = displayMode === 'builtin' || displayMode === 'buildin'
+    fireEvent.click(screen.getByRole('tab', { name: '通用' }))
     expect(selector('记忆系统入口').textContent).toBe(isBuiltin ? '会话标签页' : '侧边栏')
     expect(mutate).not.toHaveBeenCalled()
     choose('记忆系统入口', isBuiltin ? '侧边栏' : '会话标签页')
     await waitFor(() => expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['displayMode'], value: isBuiltin ? 'sidebar' : 'builtin' }]))
     expect(selector('记忆系统入口').textContent).toBe(isBuiltin ? '侧边栏' : '会话标签页')
-    // Moving the storage says what it does and waits for its own Apply.
+    fireEvent.click(screen.getByRole('tab', { name: '存储' }))
     choose('存储范围', '工作区')
     expect(mutate).toHaveBeenCalledTimes(1)
     expect(screen.getByText('应用后读写新位置，已有数据不会迁移')).toBeTruthy()
@@ -1349,9 +1356,9 @@ describe('MnemonSettingsCard', () => {
     expect(directoryChoice('自定义').disabled).toBe(true)
     expect((screen.getByRole('switch', { name: '启用空闲审查' }) as HTMLButtonElement).disabled).toBe(true)
     expect(selector('审查方式').disabled).toBe(true)
+    fireEvent.click(screen.getByRole('tab', { name: '通用' }))
     expect(selector('记忆系统入口').disabled).toBe(true)
     expect((screen.getByRole('switch', { name: '回合记忆栏' }) as HTMLButtonElement).disabled).toBe(true)
-    // The notice leads the page, above every group, as on DSH's own settings forms.
     const notice = screen.getByText('当前部署的插件设置为只读。')
     const configuration = screen.getByRole('region', { name: '记忆系统配置' })
     expect(configuration.firstElementChild).toBe(notice)
@@ -1386,6 +1393,7 @@ describe('MnemonSettingsCard', () => {
     const interactionScope = liveSettingsScope(readySnapshot({ turnBar: true, saveAction: true }), interactionMutate)
 
     const view = render(<MnemonSettingsCard scope={scope} />)
+    fireEvent.click(view.getByRole('tab', { name: '通用' }))
     expect(view.queryByLabelText('记忆工具卡')).toBeNull()
     expect(checked(view.getByRole('switch', { name: '回合记忆栏' }))).toBe(true)
     expect(checked(view.getByRole('switch', { name: '存入记忆按钮' }))).toBe(true)
@@ -1408,6 +1416,7 @@ describe('MnemonSettingsCard', () => {
       vi.fn(async () => { throw new Error('settings are locked') }))
 
     render(<MnemonSettingsCard scope={scope} interactionScope={interactionScope} />)
+    fireEvent.click(screen.getByRole('tab', { name: '通用' }))
     fireEvent.click(screen.getByRole('switch', { name: '存入记忆按钮' }))
     expect((await screen.findByRole('alert')).textContent).toBe('保存失败：settings are locked')
     expect(checked(screen.getByRole('switch', { name: '存入记忆按钮' }))).toBe(true)
@@ -1844,6 +1853,7 @@ describe('centralized workspace storage settings', () => {
         render: (_entry, current) => runtime(scope, current),
       }} />)
 
+    fireEvent.click(screen.getByRole('tab', { name: '存储' }))
     const storage = screen.getByRole('region', { name: '存储' })
     const shortcut = await within(storage).findByRole('button', { name: '运行时记忆设置' })
     expect(within(storage).getByText('每个工作区都有独立的用户画像。')).toBeTruthy()
@@ -2179,7 +2189,7 @@ describe('settings scope this-binding', () => {
 })
 
 describe('Phase 1 converged settings, deep-linking, and lent component host', () => {
-  it('promotes global taskAgentModel to a top-level MnemonSettingsCard section between CompositionBoard and Storage', async () => {
+  it('organizes main settings into Composition, Storage, and General tabs with Task Agent in General', async () => {
     const mutate = vi.fn(async () => {})
     const scope = liveSettingsScope<Config>(readySnapshot({ storageScope: 'global' }), mutate)
     const call = vi.fn(async (channel: string, endpoint: string) => {
@@ -2199,10 +2209,14 @@ describe('Phase 1 converged settings, deep-linking, and lent component host', ()
     })
     render(<MnemonSettingsCard scope={scope} connection={{ rpc: { call }, isLoopback: true } as unknown as ClientConnectionHandle} t={translateEn} />)
 
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.map(tab => tab.textContent)).toEqual(['Composition', 'Storage', 'General'])
+    expect(document.querySelector('section[data-settings-section="task-agent"]')).toBeNull()
+
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
     const taskAgentSection = document.querySelector('section[data-settings-section="task-agent"]') as HTMLElement
     expect(taskAgentSection).not.toBeNull()
-    const storageSection = document.getElementById('mnemon-storage-heading')!.closest('section')!
-    expect(taskAgentSection.compareDocumentPosition(storageSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(document.getElementById('mnemon-storage-heading')).toBeNull()
 
     choose('Task Agent model', 'Custom', taskAgentSection)
     await waitFor(() => expect(mutate).toHaveBeenCalledWith([
@@ -2504,5 +2518,203 @@ describe('Phase 1 converged settings, deep-linking, and lent component host', ()
     capturedProps!.onOpenSettings!('policy')
     expect(openConfiguration).toHaveBeenCalledOnce()
     expect(takeComponentPageRequest()).toEqual({ packageName: MEMORY_SPACES_PACKAGE, section: 'policy' })
+  })
+})
+
+describe('main settings tabs and unified heading hierarchy (#804)', () => {
+  function connectedFixture(entries?: MemoryPluginEntryView[]) {
+    const runtimeEntry: MemoryPluginEntryView = {
+      entryId: 'mnemon-source-runtime', packageName: RUNTIME_PACKAGE, roles: ['source'], typeId: 'runtime',
+      label: { en: 'Runtime Memory', 'zh-CN': '运行时记忆' }, description: { en: '', 'zh-CN': '' },
+      fields: [], provides: [], requires: [], requiredBy: [], enabled: true, active: true, writable: true, config: {},
+    }
+    const dashboard: MemoryViewDashboard = {
+      revision: 'view-1', writable: true, strategyTypeId: 'default-three-tier', sources: [], diagnostics: [],
+      entries: entries ?? [runtimeEntry], pluginInstallation: { supported: false, suggestions: [] },
+    }
+    const call = vi.fn(async (channel: string, endpoint: string) => {
+      if (channel === '/dsh-mnemon-view' && endpoint === 'dashboard') return { ok: true as const, value: dashboard }
+      if (channel === '/dsh-mnemon-read' && endpoint === 'memory-system') {
+        return {
+          ok: true as const,
+          value: {
+            serving: true,
+            evaluation: { state: 'ready', contributionRevision: 1, sourceInstanceKeys: [], diagnostics: [] },
+            sources: [],
+            configuration: { id: 'default-three-tier', strategyId: 'default-three-tier', layers: {} },
+          },
+        }
+      }
+      if (channel === '/dsh-mnemon-read' && endpoint === 'task-agent-models') {
+        return { ok: true as const, value: { effective: { provider: 'deepseek', model: 'deepseek-chat', source: 'dsh-default' as const }, groups: [], failures: [] } }
+      }
+      if (channel === '/dsh-mnemon-pack' && endpoint === 'target') {
+        return { ok: true as const, value: { root: '/fixture/.mnemon', scope: 'global' as const } }
+      }
+      return { ok: false as const, error: { code: 'unavailable', message: `unused ${channel}/${endpoint}` } }
+    })
+    return { connection: { rpc: { call }, isLoopback: true } as unknown as ClientConnectionHandle, call, runtimeEntry }
+  }
+
+  it('switches between Composition, Storage, and General tabs by click and keyboard with WAI-ARIA bindings', async () => {
+    const scope = liveSettingsScope<Config>(readySnapshot({ storageScope: 'global' }))
+    const { connection } = connectedFixture()
+    render(<MnemonSettingsCard scope={scope} connection={connection} language="en" t={translateEn} />)
+
+    const tablist = screen.getByRole('tablist', { name: 'Memory system settings sections' })
+    const [compositionTab, storageTab, generalTab] = within(tablist).getAllByRole('tab') as HTMLButtonElement[]
+    expect(compositionTab!.textContent).toBe('Composition')
+    expect(storageTab!.textContent).toBe('Storage')
+    expect(generalTab!.textContent).toBe('General')
+    expect(compositionTab!.getAttribute('aria-selected')).toBe('true')
+    expect(compositionTab!.tabIndex).toBe(0)
+    expect(storageTab!.tabIndex).toBe(-1)
+    expect(generalTab!.tabIndex).toBe(-1)
+
+    const initialPanel = screen.getByRole('tabpanel')
+    expect(initialPanel.id).toBe(compositionTab!.getAttribute('aria-controls'))
+    expect(initialPanel.getAttribute('aria-labelledby')).toBe(compositionTab!.id)
+    expect(await screen.findByRole('heading', { level: 2, name: 'Memory composition' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Storage' })).toBeNull()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Memory writes' })).toBeNull()
+
+    compositionTab!.focus()
+    fireEvent.keyDown(compositionTab!, { key: 'ArrowRight' })
+    expect(storageTab!.getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(storageTab)
+    expect(screen.getByRole('heading', { level: 2, name: 'Storage' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Memory composition' })).toBeNull()
+
+    fireEvent.keyDown(storageTab!, { key: 'End' })
+    expect(generalTab!.getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(generalTab)
+    expect(screen.getByRole('heading', { level: 2, name: 'Memory writes' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: 'Task Agent' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: 'Interface' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Storage' })).toBeNull()
+
+    fireEvent.keyDown(generalTab!, { key: 'ArrowRight' })
+    expect(compositionTab!.getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(compositionTab)
+
+    fireEvent.keyDown(compositionTab!, { key: 'ArrowLeft' })
+    expect(generalTab!.getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(generalTab)
+
+    fireEvent.keyDown(generalTab!, { key: 'Home' })
+    expect(compositionTab!.getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(compositionTab)
+  })
+
+  it('opens component detail dialogs from Storage Used-by chips and deep-link requests while on General tab', async () => {
+    const scope = liveSettingsScope<Config>(readySnapshot({ storageScope: 'global' }))
+    const { connection } = connectedFixture()
+    render(<MnemonSettingsCard
+      scope={scope}
+      connection={connection}
+      language="en"
+      t={translateEn}
+      componentSettings={{
+        has: pkg => pkg === RUNTIME_PACKAGE,
+        render: (_entry, current) => runtime(scope, current, translateEn),
+      }}
+    />)
+
+    await screen.findByRole('heading', { level: 2, name: 'Memory composition' })
+    fireEvent.click(screen.getByRole('tab', { name: 'Storage' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Runtime Memory' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Runtime Memory' })
+    expect(within(dialog).getByRole('heading', { level: 3, name: 'Capacity limits' })).toBeTruthy()
+    expect(within(dialog).queryByRole('tablist')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Runtime Memory' })).toBeNull())
+
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    act(() => { requestComponentPage(RUNTIME_PACKAGE, 'limits') })
+    const deepLinked = await screen.findByRole('dialog', { name: 'Runtime Memory' })
+    expect(deepLinked.querySelector('[data-settings-section="limits"]')).not.toBeNull()
+    expect(screen.getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('promotes SkillsSettings groups to semantic h3 sections while preserving single-page layout and deep-link markers', () => {
+    const scope = liveSettingsScope<SkillsConfig>(readySnapshot({ evolution: true }))
+    const { container } = render(<SkillsSettings
+      scope={scope}
+      page={{ ...page(SKILLS_PACKAGE, { language: 'en' }), section: 'parameters' }}
+      t={translateEn}
+    />)
+
+    expect(within(container).queryByRole('tablist')).toBeNull()
+    expect(container.querySelectorAll('h4')).toHaveLength(0)
+    const sectionHeadings = [...container.querySelectorAll('section > div > h3')].map(heading => heading.textContent)
+    expect(sectionHeadings).toEqual(['Surfaces', 'Placement & updates', 'Automation', 'Models & generation', 'Market & directories'])
+
+    for (const marker of ['roots', 'parameters', 'draft', 'directories']) {
+      expect(container.querySelector(`[data-settings-section="${marker}"]`)).not.toBeNull()
+    }
+    expect(container.querySelector('[data-settings-section="parameters"]')?.hasAttribute('data-open')).toBe(true)
+  })
+
+  it('keeps RuntimeSettings and DocumentsSettings as single pages with h3 section headings and deep-link markers', () => {
+    const scope = liveSettingsScope<Config>(readySnapshot({ storageScope: 'workspace' }))
+    const runtimeView = render(<RuntimeSettings scope={scope} t={translateEn} page={{ ...page(RUNTIME_PACKAGE, { language: 'en' }), section: 'user-scope' }} />)
+    expect(runtimeView.queryByRole('tablist')).toBeNull()
+    expect([...runtimeView.container.querySelectorAll('h3')].map(heading => heading.textContent)).toEqual(['Scope & recall', 'Capacity limits'])
+    expect(runtimeView.container.querySelector('[data-settings-section="user-scope"]')).not.toBeNull()
+    expect(runtimeView.container.querySelector('[data-settings-section="deferred-runtime"]')).not.toBeNull()
+    expect(runtimeView.container.querySelector('[data-settings-section="limits"]')).not.toBeNull()
+    runtimeView.unmount()
+
+    const docsView = render(<DocumentsSettings scope={scope} t={translateEn} page={{ ...page(DOCUMENTS_PACKAGE, { language: 'en' }), section: 'capacity' }} />)
+    expect(docsView.queryByRole('tablist')).toBeNull()
+    expect([...docsView.container.querySelectorAll('h3')].map(heading => heading.textContent)).toEqual(['Storage scope', 'Active capacity'])
+    expect(docsView.container.querySelector('[data-settings-section="documents-scope"]')).not.toBeNull()
+    expect(docsView.container.querySelector('[data-settings-section="capacity"]')).not.toBeNull()
+  })
+
+  it('translates main settings tab labels across all eight locales without emoji', () => {
+    const emojiPattern = /\p{Extended_Pictographic}/u
+    for (const locale of ['en', 'zh', 'ja', 'de', 'es', 'fr', 'pt', 'ru'] as const) {
+      const translate = translateFor(locale)
+      for (const key of ['config.tabsAria', 'config.tabComposition', 'config.tabStorage', 'config.tabGeneral'] as const) {
+        const text = translate(key)
+        expect(text.trim().length).toBeGreaterThan(0)
+        expect(emojiPattern.test(text)).toBe(false)
+      }
+    }
+  })
+
+  it('enforces a unified primary heading scale above row labels with section dividers across settings stylesheets', () => {
+    const mainCss = readFileSync(resolve(process.cwd(), 'src/client/MnemonSettingsCard.module.css'), 'utf8')
+    const spacesCss = readFileSync(resolve(process.cwd(), 'plugins/dsh-mnemon-source-memory-spaces/presentation/page.module.css'), 'utf8')
+
+    const sectionSize = Number(mainCss.match(/--mn-settings-section-size:\s*(\d+)px/)?.[1])
+    const groupSize = Number(mainCss.match(/--mn-settings-group-size:\s*(\d+)px/)?.[1])
+    const rowSize = Number(mainCss.match(/\.settingCopy strong,\s*\.settingCopy label\s*\{[^}]*font-size:\s*(\d+)px/)?.[1])
+    expect(sectionSize).toBeGreaterThan(groupSize)
+    expect(groupSize).toBeGreaterThan(rowSize)
+
+    const headingBlocks = [
+      /\.sectionHeading h2\s*\{([^}]*)\}/,
+      /\.panelHeading h3\s*\{([^}]*)\}/,
+      /\.detailsSection > h3\s*\{([^}]*)\}/,
+      /\.boardGroupHead h3\s*\{([^}]*)\}/,
+      /\.settingsSubheading\s*\{([^}]*)\}/,
+      /\.editorHeading h3\s*\{([^}]*)\}/,
+    ]
+    for (const selectorPattern of headingBlocks) {
+      const block = mainCss.match(selectorPattern)?.[1] ?? ''
+      expect(block).toContain('color: var(--dsw-alias-label-primary)')
+      expect(block).not.toContain('--dsw-alias-label-tertiary')
+    }
+    const spacesPolicyHeading = spacesCss.match(/\.settingsPolicyHeading strong\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(spacesPolicyHeading).toContain('color: var(--dsw-alias-label-primary)')
+    expect(spacesPolicyHeading).toContain('--mn-settings-section-size')
+
+    expect(mainCss).toMatch(/\.tabPanel > \.section \+ \.section\s*\{[^}]*border-top:/)
+    expect(mainCss).toMatch(/\.panelSection \+ \.panelSection\s*\{[^}]*border-top:/)
+    expect(mainCss).toMatch(/\.boardGroup\s*\{[^}]*border-top:/)
+    expect(mainCss).toMatch(/\.detailsSection\s*\{[^}]*border-top:/)
+    expect(spacesCss).toMatch(/\.settingsSection\s*\{[^}]*border-top:/)
   })
 })

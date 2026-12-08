@@ -367,7 +367,7 @@ button.readSourceCard:hover { background: var(--mn-hover); }
 /* Settings sections rendered inside ComponentPage (outside .shell). */
 .smoothChevron { transition: transform 160ms var(--ds-ease-in-out, cubic-bezier(.4, 0, .2, 1)); }
 .embeddingManagedBody { display: flex; min-width: 0; flex-direction: column; gap: 12px; padding-top: 4px; }
-.settingsSection { border-top: .5px solid var(--dsw-alias-border-l2); padding-top: 16px; }
+.settingsSection { border-top: .5px solid var(--dsw-alias-border-l2); padding-top: 24px; }
 .settingsPolicy,
 .settingsRecall {
   --mn-layer-1: var(--dsw-alias-bg-layer-1);
@@ -400,8 +400,8 @@ button.readSourceCard:hover { background: var(--mn-hover); }
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin: 0 -8px;
-  padding: 9px 8px;
+  margin: -6px -8px 0;
+  padding: 6px 8px;
   border: 0;
   border-radius: var(--dsw-radius-md, 8px);
   color: var(--dsw-alias-label-primary);
@@ -414,7 +414,13 @@ button.readSourceCard:hover { background: var(--mn-hover); }
 .settingsPolicyToggle:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .settingsPolicyToggle:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); }
 .settingsPolicyHeading { display: grid; min-width: 0; gap: 2px; }
-.settingsPolicyHeading strong { font-size: 14px; font-weight: 400; line-height: 22px; }
+.settingsPolicyHeading strong {
+  color: var(--dsw-alias-label-primary);
+  font-size: var(--mn-settings-section-size, 16px);
+  font-weight: var(--mn-settings-section-weight, 600);
+  line-height: var(--mn-settings-section-line, 24px);
+  letter-spacing: -.01em;
+}
 .settingsPolicyHeading small { color: var(--dsw-alias-label-tertiary); font-size: 12px; font-weight: 400; line-height: 18px; }
 .settingsPolicyMeta { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 8px; color: var(--dsw-alias-label-tertiary); }
 .settingsProvidersBadge {

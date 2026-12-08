@@ -174,6 +174,7 @@ export interface CompositionBoardProps {
   componentSettings?: ComponentSettingsRenderer
   pages?: PageTrail
   page?: string | undefined
+  boardVisible?: boolean | undefined
   readOnly: boolean
   language: string
   t: MnemonTranslate
@@ -191,7 +192,8 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
   const dashboard = view.state.dashboard
   const componentsUnavailable = dashboard === null && view.state.status === 'unavailable'
   const pageMode = props.page !== undefined
-  if (componentsUnavailable && (pageMode || system === null)) return pageMode ? <p className={css.boardEmpty} role="status">{t('board.componentsUnavailable')}</p> : null
+  const boardVisible = props.boardVisible !== false
+  if (componentsUnavailable && (pageMode || (system === null && props.systemPending !== true))) return pageMode ? <p className={css.boardEmpty} role="status">{t('board.componentsUnavailable')}</p> : null
   const name: Name = entry => componentCopy(entry, localePreference).label
   const model = dashboard === null ? undefined : componentModel(dashboard)
   const working = view.state.working
@@ -212,6 +214,7 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
     <div className={css.board}>{content}</div>
   </section>
   if (model === undefined && !componentsUnavailable) {
+    if (!boardVisible) return null
     if (pageMode) return <p className={css.boardLoading} role="status"><StateDot state="ongoing" /><TextShimmer active>{t('board.loading')}</TextShimmer></p>
     return frame(<>
       <p className={css.boardLoading} role="status"><StateDot state="ongoing" /><TextShimmer active>{t('board.loading')}</TextShimmer></p>
@@ -356,6 +359,8 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
       {details}
     </section>
   }
+
+  if (!boardVisible) return details === null ? null : <>{details}</>
 
   return frame(<>
     <Reveal>{problem === undefined ? null : <Callout tone={problem.tone} className={css.boardProblem} title={problem.text}

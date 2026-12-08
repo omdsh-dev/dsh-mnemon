@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   normalizeDisplayMode,
@@ -15,7 +15,7 @@ import { CompositionBoard, usePageTrail, type ComponentSettingsRenderer, type La
 import { subscribeComponentPage, takeComponentPageRequest } from './component-page-request.ts'
 import { componentCopy } from './component-copy.ts'
 import { useViewFeedback } from './view-feedback.tsx'
-import { SelectRow, ToggleRow } from './settings-controls.tsx'
+import { SelectRow, SettingsTabs, ToggleRow, type SettingsTabItem } from './settings-controls.tsx'
 import { useLive, useScope, WriteFailure } from './settings-panel.tsx'
 import { TaskAgentModelRows, useTaskAgentModel } from './task-agent-model.tsx'
 import { useViewStore } from './view-store.ts'
@@ -50,6 +50,8 @@ export interface MnemonSettingsCardProps {
   componentList?: Pick<MnemonComponentListSeat, 'subscribe' | 'getSnapshot'>
 }
 
+type SettingsTab = 'composition' | 'storage' | 'general'
+
 const NO_CHANGE_SIGNAL: Pick<MnemonChangeSignal, 'subscribe' | 'getSnapshot' | 'bump'> = { subscribe: () => () => {}, getSnapshot: () => 0, bump: () => {} }
 const NO_COMPONENT_LIST: Pick<MnemonComponentListSeat, 'subscribe' | 'getSnapshot'> = { subscribe: () => () => {}, getSnapshot: () => undefined }
 
@@ -71,6 +73,8 @@ function dataRelevantConfigKey(status: 'loading' | 'ready' | 'unavailable', valu
 
 export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractionScope, connection, directoryPicker, sessionId, workspaceId, workspaceLabel, language = 'zh', t: translate, componentChanges = NO_CHANGE_SIGNAL, componentSettings, component, componentList = NO_COMPONENT_LIST }: MnemonSettingsCardProps): JSX.Element | null {
   const localePreference = useLocalePreference(language)
+  const tabsId = useId()
+  const [selectedTab, setSelectedTab] = useState<SettingsTab>(() => connection === undefined ? 'storage' : 'composition')
   const t = translate ?? translateFor(localePreference)
   const interactionScope = suppliedInteractionScope ?? scope as unknown as ClientSettingsScope<InteractionConfig>
   const coreSnapshot = useScope(scope)
@@ -109,11 +113,14 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
   const feedbackToast = useViewFeedback(view, root, t, language)
   const [memorySystem, setMemorySystem] = useState<MemoryCompositionStatus | null>(null)
   const [memorySystemState, setMemorySystemState] = useState<'unavailable' | 'loading' | 'ready' | 'error'>(sharedClient === undefined ? 'unavailable' : 'loading')
+  const [settledClient, setSettledClient] = useState<MnemonClient | undefined>(undefined)
+  const memorySystemClient = useRef<MnemonClient | undefined>(undefined)
   const topologyRequest = useRef(0)
   const { target } = usePackTarget(connection, sessionId, workspaceId, dataRevision, sharedClient)
 
   useEffect(() => {
     if (sharedClient === undefined) {
+      memorySystemClient.current = undefined
       topologyRequest.current += 1
       setMemorySystem(null)
       setMemorySystemState('unavailable')
@@ -121,7 +128,11 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
     }
     const request = topologyRequest.current + 1
     topologyRequest.current = request
-    setMemorySystemState('loading')
+    if (memorySystemClient.current !== sharedClient) {
+      memorySystemClient.current = sharedClient
+      setMemorySystem(null)
+      setMemorySystemState('loading')
+    }
     void sharedClient.memorySystem().then(descriptor => {
       if (topologyRequest.current !== request) return
       setMemorySystem(descriptor)
@@ -133,6 +144,15 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
     })
     return () => { topologyRequest.current += 1 }
   }, [sharedClient, dataRevision])
+
+  const viewLoading = view.state.status === 'loading'
+  const systemLoading = memorySystemState === 'loading'
+  const compositionSettled = sharedClient !== undefined && settledClient === sharedClient
+  useEffect(() => {
+    if (sharedClient !== undefined && !viewLoading && !systemLoading && settledClient !== sharedClient) {
+      setSettledClient(sharedClient)
+    }
+  }, [sharedClient, viewLoading, systemLoading, settledClient])
 
   const coreUser = useMemo(() => isRecord(coreSnapshot.user) ? coreSnapshot.user : {}, [coreSnapshot.user])
   const loading = coreSnapshot.status === 'loading' || interactionSnapshot.status === 'loading'
@@ -182,58 +202,84 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
       {feedbackToast}
     </section>
   }
+  const compositionAvailable = sharedClient !== undefined && (
+    view.state.dashboard !== null
+    || memorySystem !== null
+    || (!compositionSettled && (viewLoading || systemLoading))
+  )
+  const tabs: SettingsTabItem<SettingsTab>[] = [
+    ...(compositionAvailable ? [{ value: 'composition' as const, label: t('config.tabComposition') }] : []),
+    { value: 'storage' as const, label: t('config.tabStorage') },
+    { value: 'general' as const, label: t('config.tabGeneral') },
+  ]
+  const activeTab: SettingsTab = tabs.some(item => item.value === selectedTab) ? selectedTab : tabs[0]!.value
+  useEffect(() => {
+    if (activeTab !== selectedTab) setSelectedTab(activeTab)
+  }, [activeTab, selectedTab])
+  const board = (visible: boolean): JSX.Element => <CompositionBoard view={view} system={memorySystem} systemPending={memorySystemState === 'loading'}
+    layers={layerSettings} readOnly={!coreSnapshot.writable} language={language} t={t} pages={pages} boardVisible={visible}
+    {...(settingsRenderer === undefined ? {} : { componentSettings: settingsRenderer })} />
   return (
     <section ref={root} className={css.page} aria-label={t('config.aria')} aria-busy={loading}>
       {readFailure}
       {loading ? <p className={css.loading} role="status">{t('common.loading')}</p> : <>
         {readOnly && <p className={css.readOnlyNotice}>{readOnlyNotice}</p>}
-        <CompositionBoard view={view} system={memorySystem} systemPending={memorySystemState === 'loading'} layers={layerSettings} readOnly={!coreSnapshot.writable} language={language} t={t}
-          pages={pages} {...(settingsRenderer === undefined ? {} : { componentSettings: settingsRenderer })} />
+        <SettingsTabs id={tabsId} label={t('config.tabsAria')} items={tabs} value={activeTab} onChange={setSelectedTab} />
 
-        <section className={css.section} data-settings-section="write-confirmation" aria-labelledby="mnemon-write-confirmation-heading">
-          <div className={css.sectionHeading}><h2 id="mnemon-write-confirmation-heading">{t('config.memoryWriting')}</h2></div>
-          <div className={css.rows}>
-            <ToggleRow id="mnemon-confirm-writes" label={t('config.confirmWrites')}
-              badge={confirmWrites.value ? <Tag tone="warning">{t('config.confirmWritesBadge')}</Tag> : undefined}
-              hint={t('config.confirmWritesHint')}
-              checked={confirmWrites.value} disabled={coreDisabled} onChange={confirmWrites.set} />
-          </div>
-          <WriteFailure error={confirmWrites.failed} t={t} />
-        </section>
+        {activeTab === 'composition' && <div role="tabpanel" id={`${tabsId}-composition-panel`} aria-labelledby={`${tabsId}-composition`} className={css.tabPanel}>
+          {board(true)}
+        </div>}
 
-        <section className={css.section} data-settings-section="task-agent" aria-labelledby="mnemon-task-agent-heading">
-          <div className={css.sectionHeading}>
-            <h2 id="mnemon-task-agent-heading">{t('config.taskAgentSectionTitle')}</h2>
-            <p>{t('config.taskAgentSectionDescription')}</p>
-            {taskAgent.catalog.state === 'loading' && <span className={css.miniSpinner} aria-hidden="true" />}
-          </div>
-          <div className={css.rows}>
-            <TaskAgentModelRows idPrefix="mnemon-card-task-agent" mode={taskAgent.choosing ? 'fixed' : taskAgent.route.mode} route={taskAgent.route}
-              settled={taskAgent.settled} choosing={taskAgent.choosing} catalog={taskAgent.catalog.value} state={taskAgent.catalog.state}
-              error={taskAgent.catalog.error} retry={taskAgent.retry} disabled={coreDisabled} onMode={taskAgent.setMode} onRoute={taskAgent.setRoute} t={t} />
-          </div>
-          <WriteFailure error={taskAgent.failed} t={t} />
-        </section>
+        {activeTab === 'storage' && <div role="tabpanel" id={`${tabsId}-storage-panel`} aria-labelledby={`${tabsId}-storage`} className={css.tabPanel}>
+          <MnemonStorageSection scope={scope} value={coreSnapshot.value} user={coreUser} disabled={coreDisabled} dashboard={view.state.dashboard} target={target}
+            {...(sharedClient === undefined ? {} : { client: sharedClient })}
+            {...(directoryPicker === undefined ? {} : { directoryPicker })}
+            {...(connection === undefined ? {} : { connection })} {...(sessionId === undefined ? {} : { sessionId })} {...(workspaceId === undefined ? {} : { workspaceId })}
+            language={language} t={t} onOpen={(entry, section) => pages.open(entry.entryId, 'configuration', section)} onSaved={() => setTargetRevision(revision => revision + 1)}
+            onDataChanged={componentChanges.bump} />
+        </div>}
 
-        <MnemonStorageSection scope={scope} value={coreSnapshot.value} user={coreUser} disabled={coreDisabled} dashboard={view.state.dashboard} target={target}
-          {...(sharedClient === undefined ? {} : { client: sharedClient })}
-          {...(directoryPicker === undefined ? {} : { directoryPicker })}
-          {...(connection === undefined ? {} : { connection })} {...(sessionId === undefined ? {} : { sessionId })} {...(workspaceId === undefined ? {} : { workspaceId })}
-          language={language} t={t} onOpen={(entry, section) => pages.open(entry.entryId, 'configuration', section)} onSaved={() => setTargetRevision(revision => revision + 1)}
-          onDataChanged={componentChanges.bump} />
+        {activeTab === 'general' && <div role="tabpanel" id={`${tabsId}-general-panel`} aria-labelledby={`${tabsId}-general`} className={css.tabPanel}>
+          <section className={css.section} data-settings-section="write-confirmation" aria-labelledby="mnemon-write-confirmation-heading">
+            <div className={css.sectionHeading}><h2 id="mnemon-write-confirmation-heading">{t('config.memoryWriting')}</h2></div>
+            <div className={css.rows}>
+              <ToggleRow id="mnemon-confirm-writes" label={t('config.confirmWrites')}
+                badge={confirmWrites.value ? <Tag tone="warning">{t('config.confirmWritesBadge')}</Tag> : undefined}
+                hint={t('config.confirmWritesHint')}
+                checked={confirmWrites.value} disabled={coreDisabled} onChange={confirmWrites.set} />
+            </div>
+            <WriteFailure error={confirmWrites.failed} t={t} />
+          </section>
 
-        <section className={css.section} aria-labelledby="mnemon-interface-heading">
-          <div className={css.sectionHeading}><h2 id="mnemon-interface-heading">{t('config.interfaceTitle')}</h2></div>
-          <div className={css.rows}>
-            <SelectRow id="mnemon-display" label={t('config.displayTitle')} value={display.value} disabled={coreDisabled} onChange={display.set} options={[
-              { value: 'sidebar', label: t('config.displaySidebar'), detail: t('config.displaySidebarHint') },
-              { value: 'builtin', label: t('config.displayBuiltin'), detail: t('config.displayBuiltinHint') },
-            ]} />
-            <ToggleRow id="mnemon-interaction-turn-bar" label={t('config.interactionTurnBar')} hint={t('config.interactionTurnBarHint')} checked={turnBar.value} disabled={interactionDisabled} onChange={turnBar.set} />
-            <ToggleRow id="mnemon-interaction-save-action" label={t('config.interactionSaveAction')} hint={t('config.interactionSaveActionHint')} checked={saveAction.value} disabled={interactionDisabled} onChange={saveAction.set} />
-          </div>
-          <WriteFailure error={display.failed ?? turnBar.failed ?? saveAction.failed} t={t} />
-        </section>
+          <section className={css.section} data-settings-section="task-agent" aria-labelledby="mnemon-task-agent-heading">
+            <div className={css.sectionHeading}>
+              <h2 id="mnemon-task-agent-heading">{t('config.taskAgentSectionTitle')}</h2>
+              <p>{t('config.taskAgentSectionDescription')}</p>
+              {taskAgent.catalog.state === 'loading' && <span className={css.miniSpinner} aria-hidden="true" />}
+            </div>
+            <div className={css.rows}>
+              <TaskAgentModelRows idPrefix="mnemon-card-task-agent" mode={taskAgent.choosing ? 'fixed' : taskAgent.route.mode} route={taskAgent.route}
+                settled={taskAgent.settled} choosing={taskAgent.choosing} catalog={taskAgent.catalog.value} state={taskAgent.catalog.state}
+                error={taskAgent.catalog.error} retry={taskAgent.retry} disabled={coreDisabled} onMode={taskAgent.setMode} onRoute={taskAgent.setRoute} t={t} />
+            </div>
+            <WriteFailure error={taskAgent.failed} t={t} />
+          </section>
+
+          <section className={css.section} aria-labelledby="mnemon-interface-heading">
+            <div className={css.sectionHeading}><h2 id="mnemon-interface-heading">{t('config.interfaceTitle')}</h2></div>
+            <div className={css.rows}>
+              <SelectRow id="mnemon-display" label={t('config.displayTitle')} value={display.value} disabled={coreDisabled} onChange={display.set} options={[
+                { value: 'sidebar', label: t('config.displaySidebar'), detail: t('config.displaySidebarHint') },
+                { value: 'builtin', label: t('config.displayBuiltin'), detail: t('config.displayBuiltinHint') },
+              ]} />
+              <ToggleRow id="mnemon-interaction-turn-bar" label={t('config.interactionTurnBar')} hint={t('config.interactionTurnBarHint')} checked={turnBar.value} disabled={interactionDisabled} onChange={turnBar.set} />
+              <ToggleRow id="mnemon-interaction-save-action" label={t('config.interactionSaveAction')} hint={t('config.interactionSaveActionHint')} checked={saveAction.value} disabled={interactionDisabled} onChange={saveAction.set} />
+            </div>
+            <WriteFailure error={display.failed ?? turnBar.failed ?? saveAction.failed} t={t} />
+          </section>
+        </div>}
+
+        {activeTab !== 'composition' && board(false)}
 
         {groupRowListed && <p className={css.componentListNote}>{t('config.componentListNote')}</p>}
 

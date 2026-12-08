@@ -201,14 +201,15 @@ At 390 px the sidebar becomes DSH's icon rail and the pages stack. Long names tr
 |---|---|
 | ![DSH's Plugins page: built-in plugin settings, experimental plugins, and dsh-mnemon under Installed plugins](../../assets/webui/en/plugins-list.jpg) | ![The dsh-mnemon page under Plugins: header, Memory composition and component rows](../../assets/webui/en/plugin-composition.jpg) |
 
-On DSH 0.2.1, the **Plugins** page lists built-in plugin settings and experimental plugins, then **Installed plugins**, where dsh-mnemon has its switch; DSH 0.2.0 groups plugins as official and installed. The name opens dsh-mnemon's page. DSH keeps a plugin's configuration on its own page under **Plugins**. The `dsh-mnemon` page (可组合记忆 in Chinese) has **Memory composition**, **Storage** and **Interface**, then DSH's list of the components the Starter includes. **Open Memory System** at the top leads back. Each component's own settings live on its own page.
+On DSH 0.2.1, the **Plugins** page lists built-in plugin settings and experimental plugins, then **Installed plugins**, where dsh-mnemon has its switch; DSH 0.2.0 groups plugins as official and installed. The name opens dsh-mnemon's page. DSH keeps a plugin's configuration on its own page under **Plugins**. The `dsh-mnemon` page (可组合记忆 in Chinese) organizes its settings into three tabs — **Composition**, **Storage**, and **General** (**Memory writes**, **Task Agent**, and **Interface**) — followed by DSH's list of the components the Starter includes. **Open Memory System** at the top leads back. Each component's own settings stay on its single component page.
 
 | Where | Contains | Applies |
 |---|---|---|
-| Memory composition | Main strategy; one switch per memory source and enhancement | At once, to future turns |
-| Task Agent | Task Agent model (Follow global, Follow conversation or Custom) | At once |
-| Storage | Storage scope, data directory, backup and migration | Scope and directory with their **Apply**; ZIP import and export at once |
-| Interface | Memory System entry, turn memory bar, save to memory | At once |
+| Composition tab · Memory composition | Main strategy; one switch per memory source and enhancement | At once, to future turns |
+| Storage tab · Storage | Storage scope, data directory, exclusions, backup and migration, Git sync | Scope and directory with their **Apply**; ZIP import and export at once |
+| General tab · Memory writes | Confirm memory tool writes | At once |
+| General tab · Task Agent | Task Agent model (Follow global, Follow conversation or Custom) | At once |
+| General tab · Interface | Memory System entry, turn memory bar, save to memory | At once |
 | Runtime memory's page | User profile scope; capacity limits and maintenance budget | Scope at once; capacities and budget with **Apply** |
 | Project Documents' page | Active documents capacity limit | With **Apply** |
 | Memory Spaces' page | Memory providers, Mnemon Native embedding, Space policy, and recall/timeout settings | Switches at once; connections, policy and recall settings with **Apply** |
@@ -256,7 +257,7 @@ Expand the Mnemon Native card. **Manage embedding settings in DSH** makes the sa
 
 ### Memory writes
 
-**Memory writes → Confirm memory tool writes** is off by default. When enabled, model memory writes use DSH approval and idle memory review pauses. A rejected or unavailable approval leaves memory unchanged; direct management edits retain their existing confirmation.
+Under the **General** tab, **Memory writes → Confirm memory tool writes** is off by default. When enabled, model memory writes use DSH approval and idle memory review pauses. A rejected or unavailable approval leaves memory unchanged; direct management edits retain their existing confirmation.
 
 ### Storage
 
@@ -277,6 +278,8 @@ Expand the Mnemon Native card. **Manage embedding settings in DSH** makes the sa
 **Git sync** publishes that same payload to a Git repository and pulls it on another machine. Its switch sits under **Storage** and is off by default; switched on, the row opens one card in the order it is set up: **Repository**, a GitHub sign-in or an address; **Sync**, with **Sync now** and **Check remote**; **Automatic sync**; **Backup history**; and **Advanced**. [Git repository sync](./operations.md#git-repository-sync) explains each part, and [seeing every machine's backups and differences](./operations.md#seeing-every-machines-backups-and-differences) covers **Check remote** and the history.
 
 ### Interface
+
+Under the **General** tab:
 
 - **Memory System opens in**: **Sidebar** (default) or **Conversation tab**.
 - **Turn memory bar** and **Save to memory action** turn the conversation controls on or off.

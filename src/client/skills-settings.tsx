@@ -502,184 +502,214 @@ export function SkillsSettings(props: {
     ? t('skills.badgeCustom', { count: configuredDirectoriesCount })
     : t('skills.badgeDefault')
 
-  return <section className={css.panelSection} aria-label={t('skills.label')}>
-    <div className={css.rows}>
-      <h4 className={css.settingsSubheading}>{t('skills.groupSurface')}</h4>
-      <ToggleRow id="mnemon-skills-hints" label={t('skills.hints')} hint={t('skills.hintsHint')} checked={hints.value} disabled={disabled} onChange={hints.set} />
-      <ToggleRow id="mnemon-skills-sidebar" label={t('skills.sidebar')} hint={t('skills.sidebarHint')} checked={sidebar.value} disabled={disabled} onChange={sidebar.set} />
+  return <>
+    <section className={css.panelSection} aria-labelledby={`${baseId}-surface-heading`}>
+      <div className={css.panelHeading}>
+        <h3 id={`${baseId}-surface-heading`}>{t('skills.groupSurface')}</h3>
+      </div>
+      <div className={css.rows}>
+        <ToggleRow id="mnemon-skills-hints" label={t('skills.hints')} hint={t('skills.hintsHint')} checked={hints.value} disabled={disabled} onChange={hints.set} />
+        <ToggleRow id="mnemon-skills-sidebar" label={t('skills.sidebar')} hint={t('skills.sidebarHint')} checked={sidebar.value} disabled={disabled} onChange={sidebar.set} />
+      </div>
+      <WriteFailure error={hints.failed ?? sidebar.failed} t={t} />
+    </section>
 
-      <h4 className={css.settingsSubheading}>{t('skills.groupPlacement')}</h4>
-      <SelectRow id="mnemon-skills-target" label={t('skills.targetScope')} hint={t('skills.targetScopeHint')} value={destination.draft.targetScope}
-        options={(['user', 'project', 'storage'] as const).map(value => ({ value, label: t(`skills.targetScope.${value}`) }))}
-        disabled={disabled || destination.saving || saved.skillRoots !== undefined} onChange={targetScope => destination.edit({ targetScope })} />
-      <PanelActions dirty={destination.dirty} saving={destination.saving} applied={destination.applied} failed={destination.failed} disabled={disabled} invalid={null} t={t}
-        onDiscard={destination.discard} onApply={() => { void destination.apply() }} />
-      <AdvancedSection title={t('skills.roots.title')} hint={t('skills.roots.hint')} badge={rootsBadge}
-        defaultOpen={saved.skillRoots !== undefined} section="roots" activeSection={page.section}>
-        <div className={css.rows}>
-          <ToggleRow id="mnemon-skills-roots" label={t('skills.roots.enabled')} hint="" checked={creation.draft.enabled} disabled={disabled || creation.saving} onChange={enabled => creation.edit({ enabled })} />
-          {creation.draft.enabled && <>
-            {CREATION_ROOTS.map(kind => <ToggleRow key={kind} id={`mnemon-skills-root-${kind}`} label={t(`skills.root.${kind}`)} hint=""
-              checked={creation.draft.create.includes(kind)} disabled={disabled || creation.saving}
-              onChange={enabled => creation.edit({ create: enabled ? [...creation.draft.create, kind] : creation.draft.create.filter(root => root !== kind) })} />)}
-            <SelectRow id="mnemon-skills-root-default" label={t('skills.roots.default')} value={creation.draft.default}
-              options={CREATION_ROOTS.map(value => ({ value, label: t(`skills.root.${value}`) }))}
-              disabled={disabled || creation.saving} onChange={value => creation.edit({ default: value })} />
-          </>}
-        </div>
-        <PanelActions dirty={creation.dirty} saving={creation.saving} applied={creation.applied} failed={creation.failed} disabled={disabled} invalid={creationInvalid} t={t}
-          onDiscard={creation.discard} onApply={() => { void creation.apply() }} />
-      </AdvancedSection>
-      <ToggleRow id="mnemon-skills-linked-updates" label={t('skills.allowLinkedUpdates')} hint={t('skills.allowLinkedUpdatesHint')} checked={linkedUpdates.value} disabled={disabled} onChange={linkedUpdates.set} />
-
-      <h4 className={css.settingsSubheading}>{t('skills.groupEvolution')}</h4>
-      <ToggleRow id="mnemon-skills-evolution" label={t('skills.evolution')} hint={t('skills.evolutionHint')} checked={evolution.value} disabled={disabled} onChange={evolution.set} />
-      {evolution.value && <div className={css.evolutionGroup}>
-        <ToggleRow id="mnemon-skills-create" label={t('skills.allowCreate')} hint={t('skills.allowCreateHint')} checked={allowCreate.value} disabled={disabled} onChange={allowCreate.set} />
-        <ToggleRow id="mnemon-skills-update" label={t('skills.allowUpdate')} hint={t('skills.allowUpdateHint')} checked={allowUpdate.value} disabled={disabled} onChange={allowUpdate.set} />
-        <ToggleRow id="mnemon-skills-backtest" label={t('skills.autoBacktest')} hint={t('skills.autoBacktestHint')} checked={autoBacktest.value} disabled={disabled} onChange={autoBacktest.set} />
-        <ToggleRow id="mnemon-skills-auto-adopt" label={t('skills.autoAdopt')} hint={t('skills.autoAdoptHint')} checked={autoAdopt.value} disabled={disabled || !autoBacktest.value} onChange={autoAdopt.set} />
-        <div className={css.nestedBudgetGroup}>
-          <SettingRow htmlFor={`${baseId}-adopt-limit`} title={t('skills.autoAdoptDailyLimit')} hint={t('skills.autoBudgetHint')}>
-            <input id={`${baseId}-adopt-limit`} className={`${css.numberInput} ${css.alignedNumberInput}`} type="number" min={0} max={100} step={1} inputMode="numeric"
-              value={adoptionBudget.draft.limit} disabled={disabled || adoptionBudget.saving}
-              aria-invalid={parameterValue({ min: 0, max: 100, integer: true }, adoptionBudget.draft.limit) === undefined}
-              onChange={event => adoptionBudget.edit({ limit: event.target.value })} />
-          </SettingRow>
-          <SettingRow htmlFor={`${baseId}-adopt-tz`} title={t('skills.autoAdoptTimeZone')}>
-            <input id={`${baseId}-adopt-tz`} className={css.compactTextInput} type="text" value={adoptionBudget.draft.timeZone}
-              placeholder="local / Asia/Shanghai" disabled={disabled || adoptionBudget.saving}
-              aria-invalid={!validSkillsTimeZone(adoptionBudget.draft.timeZone.trim())}
-              onChange={event => adoptionBudget.edit({ timeZone: event.target.value })} />
-          </SettingRow>
-          <PanelActions dirty={adoptionBudget.dirty} saving={adoptionBudget.saving} applied={adoptionBudget.applied} failed={adoptionBudget.failed} disabled={disabled} t={t}
-            invalid={invalidAdoption ? t('skills.autoBudgetInvalid') : null} onDiscard={adoptionBudget.discard} onApply={() => { void adoptionBudget.apply() }} />
-        </div>
-        <AdvancedSection title={t('skills.parameters')} badge={parametersBadge} section="parameters" activeSection={page.section}>
+    <section className={css.panelSection} aria-labelledby={`${baseId}-placement-heading`}>
+      <div className={css.panelHeading}>
+        <h3 id={`${baseId}-placement-heading`}>{t('skills.groupPlacement')}</h3>
+      </div>
+      <div className={css.rows}>
+        <SelectRow id="mnemon-skills-target" label={t('skills.targetScope')} hint={t('skills.targetScopeHint')} value={destination.draft.targetScope}
+          options={(['user', 'project', 'storage'] as const).map(value => ({ value, label: t(`skills.targetScope.${value}`) }))}
+          disabled={disabled || destination.saving || saved.skillRoots !== undefined} onChange={targetScope => destination.edit({ targetScope })} />
+        <PanelActions dirty={destination.dirty} saving={destination.saving} applied={destination.applied} failed={destination.failed} disabled={disabled} invalid={null} t={t}
+          onDiscard={destination.discard} onApply={() => { void destination.apply() }} />
+        <AdvancedSection title={t('skills.roots.title')} hint={t('skills.roots.hint')} badge={rootsBadge}
+          defaultOpen={saved.skillRoots !== undefined} section="roots" activeSection={page.section}>
           <div className={css.rows}>
-            {PARAMETERS.map(field => <SettingRow key={field.key} htmlFor={`${baseId}-param-${field.key}`} title={t(`skills.${field.key}`)}>
-              {field.unit !== undefined
-                ? <span className={css.unitInput}>
-                  <input id={`${baseId}-param-${field.key}`} type="number" step={field.integer ? 1 : 0.05} inputMode={field.integer ? 'numeric' : 'decimal'}
+            <ToggleRow id="mnemon-skills-roots" label={t('skills.roots.enabled')} hint="" checked={creation.draft.enabled} disabled={disabled || creation.saving} onChange={enabled => creation.edit({ enabled })} />
+            {creation.draft.enabled && <>
+              {CREATION_ROOTS.map(kind => <ToggleRow key={kind} id={`mnemon-skills-root-${kind}`} label={t(`skills.root.${kind}`)} hint=""
+                checked={creation.draft.create.includes(kind)} disabled={disabled || creation.saving}
+                onChange={enabled => creation.edit({ create: enabled ? [...creation.draft.create, kind] : creation.draft.create.filter(root => root !== kind) })} />)}
+              <SelectRow id="mnemon-skills-root-default" label={t('skills.roots.default')} value={creation.draft.default}
+                options={CREATION_ROOTS.map(value => ({ value, label: t(`skills.root.${value}`) }))}
+                disabled={disabled || creation.saving} onChange={value => creation.edit({ default: value })} />
+            </>}
+          </div>
+          <PanelActions dirty={creation.dirty} saving={creation.saving} applied={creation.applied} failed={creation.failed} disabled={disabled} invalid={creationInvalid} t={t}
+            onDiscard={creation.discard} onApply={() => { void creation.apply() }} />
+        </AdvancedSection>
+        <ToggleRow id="mnemon-skills-linked-updates" label={t('skills.allowLinkedUpdates')} hint={t('skills.allowLinkedUpdatesHint')} checked={linkedUpdates.value} disabled={disabled} onChange={linkedUpdates.set} />
+      </div>
+      <WriteFailure error={linkedUpdates.failed} t={t} />
+    </section>
+
+    <section className={css.panelSection} aria-labelledby={`${baseId}-evolution-heading`}>
+      <div className={css.panelHeading}>
+        <h3 id={`${baseId}-evolution-heading`}>{t('skills.groupEvolution')}</h3>
+      </div>
+      <div className={css.rows}>
+        <ToggleRow id="mnemon-skills-evolution" label={t('skills.evolution')} hint={t('skills.evolutionHint')} checked={evolution.value} disabled={disabled} onChange={evolution.set} />
+        {evolution.value && <div className={css.evolutionGroup}>
+          <ToggleRow id="mnemon-skills-create" label={t('skills.allowCreate')} hint={t('skills.allowCreateHint')} checked={allowCreate.value} disabled={disabled} onChange={allowCreate.set} />
+          <ToggleRow id="mnemon-skills-update" label={t('skills.allowUpdate')} hint={t('skills.allowUpdateHint')} checked={allowUpdate.value} disabled={disabled} onChange={allowUpdate.set} />
+          <ToggleRow id="mnemon-skills-backtest" label={t('skills.autoBacktest')} hint={t('skills.autoBacktestHint')} checked={autoBacktest.value} disabled={disabled} onChange={autoBacktest.set} />
+          <ToggleRow id="mnemon-skills-auto-adopt" label={t('skills.autoAdopt')} hint={t('skills.autoAdoptHint')} checked={autoAdopt.value} disabled={disabled || !autoBacktest.value} onChange={autoAdopt.set} />
+          <div className={css.nestedBudgetGroup}>
+            <SettingRow htmlFor={`${baseId}-adopt-limit`} title={t('skills.autoAdoptDailyLimit')} hint={t('skills.autoBudgetHint')}>
+              <input id={`${baseId}-adopt-limit`} className={`${css.numberInput} ${css.alignedNumberInput}`} type="number" min={0} max={100} step={1} inputMode="numeric"
+                value={adoptionBudget.draft.limit} disabled={disabled || adoptionBudget.saving}
+                aria-invalid={parameterValue({ min: 0, max: 100, integer: true }, adoptionBudget.draft.limit) === undefined}
+                onChange={event => adoptionBudget.edit({ limit: event.target.value })} />
+            </SettingRow>
+            <SettingRow htmlFor={`${baseId}-adopt-tz`} title={t('skills.autoAdoptTimeZone')}>
+              <input id={`${baseId}-adopt-tz`} className={css.compactTextInput} type="text" value={adoptionBudget.draft.timeZone}
+                placeholder="local / Asia/Shanghai" disabled={disabled || adoptionBudget.saving}
+                aria-invalid={!validSkillsTimeZone(adoptionBudget.draft.timeZone.trim())}
+                onChange={event => adoptionBudget.edit({ timeZone: event.target.value })} />
+            </SettingRow>
+            <PanelActions dirty={adoptionBudget.dirty} saving={adoptionBudget.saving} applied={adoptionBudget.applied} failed={adoptionBudget.failed} disabled={disabled} t={t}
+              invalid={invalidAdoption ? t('skills.autoBudgetInvalid') : null} onDiscard={adoptionBudget.discard} onApply={() => { void adoptionBudget.apply() }} />
+          </div>
+          <AdvancedSection title={t('skills.parameters')} badge={parametersBadge} section="parameters" activeSection={page.section}>
+            <div className={css.rows}>
+              {PARAMETERS.map(field => <SettingRow key={field.key} htmlFor={`${baseId}-param-${field.key}`} title={t(`skills.${field.key}`)}>
+                {field.unit !== undefined
+                  ? <span className={css.unitInput}>
+                    <input id={`${baseId}-param-${field.key}`} type="number" step={field.integer ? 1 : 0.05} inputMode={field.integer ? 'numeric' : 'decimal'}
+                      value={parameters.draft[field.key]} disabled={disabled}
+                      aria-invalid={parameterValue(field, parameters.draft[field.key]) === undefined}
+                      onChange={event => parameters.edit({ [field.key]: event.target.value })} />
+                    <span className={css.unitSuffix} aria-hidden="true">{field.unit}</span>
+                  </span>
+                  : <input id={`${baseId}-param-${field.key}`} className={css.numberInput} type="number" step={field.integer ? 1 : 0.05} inputMode={field.integer ? 'numeric' : 'decimal'}
                     value={parameters.draft[field.key]} disabled={disabled}
                     aria-invalid={parameterValue(field, parameters.draft[field.key]) === undefined}
-                    onChange={event => parameters.edit({ [field.key]: event.target.value })} />
-                  <span className={css.unitSuffix} aria-hidden="true">{field.unit}</span>
-                </span>
-                : <input id={`${baseId}-param-${field.key}`} className={css.numberInput} type="number" step={field.integer ? 1 : 0.05} inputMode={field.integer ? 'numeric' : 'decimal'}
-                  value={parameters.draft[field.key]} disabled={disabled}
-                  aria-invalid={parameterValue(field, parameters.draft[field.key]) === undefined}
-                  onChange={event => parameters.edit({ [field.key]: event.target.value })} />}
+                    onChange={event => parameters.edit({ [field.key]: event.target.value })} />}
+              </SettingRow>)}
+            </div>
+            <PanelActions dirty={parameters.dirty} saving={parameters.saving} applied={parameters.applied} failed={parameters.failed} disabled={disabled} t={t}
+              invalid={invalid === undefined ? null : t('skills.invalid', { field: t(`skills.${invalid.key}`), min: invalid.min, max: invalid.max })}
+              onDiscard={parameters.discard} onApply={() => { void parameters.apply() }} />
+          </AdvancedSection>
+        </div>}
+      </div>
+      <WriteFailure error={evolution.failed ?? allowCreate.failed ?? allowUpdate.failed ?? autoBacktest.failed ?? autoAdopt.failed} t={t} />
+    </section>
+
+    <section className={css.panelSection} aria-labelledby={`${baseId}-generation-heading`}>
+      <div className={css.panelHeading}>
+        <h3 id={`${baseId}-generation-heading`}>{t('skills.groupGeneration')}</h3>
+      </div>
+      <div className={css.rows}>
+        {modelsState.ready && <div className={css.skillsSubgroup} data-settings-section="models">
+          <SelectRow id="mnemon-skills-draft-model" label={t('skills.draftModel')} hint={t('skills.draftModelHint')}
+            value={modelsState.draft} options={modelOptions(modelsState.draft)}
+            disabled={disabled || modelsState.savingSlot === 'draft'} onChange={value => updateModelSlot('draft', value)} />
+          <SelectRow id="mnemon-skills-run-model" label={t('skills.runModel')} hint={t('skills.runModelHint')}
+            value={modelsState.run} options={modelOptions(modelsState.run)}
+            disabled={disabled || modelsState.savingSlot === 'run'} onChange={value => updateModelSlot('run', value)} />
+          <WriteFailure error={modelsState.error} t={t} />
+        </div>}
+
+        <AdvancedSection title={t('skills.draftGeneration')} hint={t('skills.draftBudgetHint')} badge={draftBadge} section="draft" activeSection={page.section}>
+          <div className={css.rows}>
+            {DRAFT_PARAMETERS.map(field => <SettingRow key={field.key} htmlFor={`${baseId}-${field.key}`} title={t(`skills.${field.key}`)}>
+              <span className={css.unitInput}>
+                <input id={`${baseId}-${field.key}`} type="number" step={1} min={field.min} max={field.max} inputMode="numeric"
+                  value={draftBudgets.draft[field.key]} disabled={disabled || draftBudgets.saving}
+                  aria-invalid={parameterValue(field, draftBudgets.draft[field.key]) === undefined}
+                  onChange={event => draftBudgets.edit({ [field.key]: event.target.value })} />
+                <span className={css.unitSuffix} aria-hidden="true">tok</span>
+              </span>
             </SettingRow>)}
           </div>
-          <PanelActions dirty={parameters.dirty} saving={parameters.saving} applied={parameters.applied} failed={parameters.failed} disabled={disabled} t={t}
-            invalid={invalid === undefined ? null : t('skills.invalid', { field: t(`skills.${invalid.key}`), min: invalid.min, max: invalid.max })}
-            onDiscard={parameters.discard} onApply={() => { void parameters.apply() }} />
+          <PanelActions dirty={draftBudgets.dirty} saving={draftBudgets.saving} applied={draftBudgets.applied} failed={draftBudgets.failed} disabled={disabled} t={t}
+            invalid={invalidDraft === undefined ? null : t('skills.invalid', { field: t(`skills.${invalidDraft.key}`), min: invalidDraft.min, max: invalidDraft.max })}
+            onDiscard={draftBudgets.discard} onApply={() => { void draftBudgets.apply() }} />
         </AdvancedSection>
-      </div>}
+      </div>
+    </section>
 
-      <h4 className={css.settingsSubheading}>{t('skills.groupGeneration')}</h4>
-      {modelsState.ready && <div className={css.skillsSubgroup} data-settings-section="models">
-        <SelectRow id="mnemon-skills-draft-model" label={t('skills.draftModel')} hint={t('skills.draftModelHint')}
-          value={modelsState.draft} options={modelOptions(modelsState.draft)}
-          disabled={disabled || modelsState.savingSlot === 'draft'} onChange={value => updateModelSlot('draft', value)} />
-        <SelectRow id="mnemon-skills-run-model" label={t('skills.runModel')} hint={t('skills.runModelHint')}
-          value={modelsState.run} options={modelOptions(modelsState.run)}
-          disabled={disabled || modelsState.savingSlot === 'run'} onChange={value => updateModelSlot('run', value)} />
-        <WriteFailure error={modelsState.error} t={t} />
-      </div>}
+    <section className={css.panelSection} aria-labelledby={`${baseId}-sources-heading`}>
+      <div className={css.panelHeading}>
+        <h3 id={`${baseId}-sources-heading`}>{t('skills.groupSources')}</h3>
+      </div>
+      <div className={css.rows}>
+        {marketState.ready && <AdvancedSection title={t('skills.market')}
+          badge={`${marketState.registries.filter(registry => registry.enabled).length}/${marketState.registries.length}`}
+          section="market" activeSection={page.section}>
+          <div className={css.marketHeader}>
+            <p className={css.panelNote}>{t('skills.marketHint')}</p>
+            <ActionButton label={t('skills.marketRefresh')} pendingLabel={t('skills.marketRefreshing')}
+              pending={marketState.busyAction === 'refresh'} disabled={disabled || marketState.busyAction !== null}
+              onClick={() => runMarketMutation('refresh', 'market-refresh', {})} />
+          </div>
+          {marketState.registries.length === 0
+            ? <p className={css.panelNote}>{t('skills.marketEmpty')}</p>
+            : <div className={css.marketList}>
+              {marketRegistries.map(registry => <div key={registry.id} className={css.marketRow}>
+                <div className={css.marketCopy}>
+                  <span className={css.marketTitle}>
+                    <strong>{registry.label}</strong>
+                    {registry.builtin && <Tag tone="neutral">{t('skills.marketBuiltin')}</Tag>}
+                    <span className={css.marketCount}>{t('skills.marketSkillCount', { count: registry.skillCount })}</span>
+                  </span>
+                  {registry.url !== '' && <code>{registry.url}</code>}
+                  {registry.error !== undefined && <span className={css.panelError}>{registry.error}</span>}
+                </div>
+                <div className={css.marketControls}>
+                  {!registry.builtin && <Button variant="ghost" size="sm" disabled={disabled || marketState.busyAction !== null}
+                    aria-label={`${t('skills.marketRemove')} · ${registry.label}`}
+                    onClick={() => runMarketMutation(`remove:${registry.id}`, 'registry-remove', { id: registry.id })}>{t('skills.marketRemove')}</Button>}
+                  <Switch className={css.switch} checked={registry.enabled} label={registry.label}
+                    disabled={disabled || marketState.busyAction !== null}
+                    onChange={enabled => runMarketMutation(`toggle:${registry.id}`, 'registry-toggle', { id: registry.id, enabled })} />
+                </div>
+              </div>)}
+            </div>}
+          <div className={css.marketAddRow}>
+            <input className={css.directoryInput} type="text" value={marketState.addInput}
+              placeholder={t('skills.marketAddPlaceholder')} aria-label={t('skills.marketAddPlaceholder')}
+              disabled={disabled || marketState.busyAction !== null} autoComplete="off" spellCheck={false}
+              onChange={event => setMarketState(current => ({ ...current, addInput: event.target.value, error: null }))}
+              onKeyDown={event => {
+                const trimmed = marketState.addInput.trim()
+                if (event.key === 'Enter' && trimmed !== '' && !disabled && marketState.busyAction === null) {
+                  event.preventDefault()
+                  runMarketMutation('add', 'registry-add', { location: trimmed }, true)
+                }
+              }} />
+            <ActionButton primary label={t('skills.marketAdd')} pendingLabel={t('skills.marketAdding')}
+              pending={marketState.busyAction === 'add'}
+              disabled={disabled || marketState.busyAction !== null || marketState.addInput.trim() === ''}
+              onClick={() => runMarketMutation('add', 'registry-add', { location: marketState.addInput.trim() }, true)} />
+          </div>
+          <WriteFailure error={marketState.error} t={t} />
+        </AdvancedSection>}
 
-      <AdvancedSection title={t('skills.draftGeneration')} hint={t('skills.draftBudgetHint')} badge={draftBadge} section="draft" activeSection={page.section}>
-        <div className={css.rows}>
-          {DRAFT_PARAMETERS.map(field => <SettingRow key={field.key} htmlFor={`${baseId}-${field.key}`} title={t(`skills.${field.key}`)}>
-            <span className={css.unitInput}>
-              <input id={`${baseId}-${field.key}`} type="number" step={1} min={field.min} max={field.max} inputMode="numeric"
-                value={draftBudgets.draft[field.key]} disabled={disabled || draftBudgets.saving}
-                aria-invalid={parameterValue(field, draftBudgets.draft[field.key]) === undefined}
-                onChange={event => draftBudgets.edit({ [field.key]: event.target.value })} />
-              <span className={css.unitSuffix} aria-hidden="true">tok</span>
-            </span>
-          </SettingRow>)}
-        </div>
-        <PanelActions dirty={draftBudgets.dirty} saving={draftBudgets.saving} applied={draftBudgets.applied} failed={draftBudgets.failed} disabled={disabled} t={t}
-          invalid={invalidDraft === undefined ? null : t('skills.invalid', { field: t(`skills.${invalidDraft.key}`), min: invalidDraft.min, max: invalidDraft.max })}
-          onDiscard={draftBudgets.discard} onApply={() => { void draftBudgets.apply() }} />
-      </AdvancedSection>
-
-      <h4 className={css.settingsSubheading}>{t('skills.groupSources')}</h4>
-      {marketState.ready && <AdvancedSection title={t('skills.market')}
-        badge={`${marketState.registries.filter(registry => registry.enabled).length}/${marketState.registries.length}`}
-        section="market" activeSection={page.section}>
-        <div className={css.marketHeader}>
-          <p className={css.panelNote}>{t('skills.marketHint')}</p>
-          <ActionButton label={t('skills.marketRefresh')} pendingLabel={t('skills.marketRefreshing')}
-            pending={marketState.busyAction === 'refresh'} disabled={disabled || marketState.busyAction !== null}
-            onClick={() => runMarketMutation('refresh', 'market-refresh', {})} />
-        </div>
-        {marketState.registries.length === 0
-          ? <p className={css.panelNote}>{t('skills.marketEmpty')}</p>
-          : <div className={css.marketList}>
-            {marketRegistries.map(registry => <div key={registry.id} className={css.marketRow}>
-              <div className={css.marketCopy}>
-                <span className={css.marketTitle}>
-                  <strong>{registry.label}</strong>
-                  {registry.builtin && <Tag tone="neutral">{t('skills.marketBuiltin')}</Tag>}
-                  <span className={css.marketCount}>{t('skills.marketSkillCount', { count: registry.skillCount })}</span>
-                </span>
-                {registry.url !== '' && <code>{registry.url}</code>}
-                {registry.error !== undefined && <span className={css.panelError}>{registry.error}</span>}
-              </div>
-              <div className={css.marketControls}>
-                {!registry.builtin && <Button variant="ghost" size="sm" disabled={disabled || marketState.busyAction !== null}
-                  aria-label={`${t('skills.marketRemove')} · ${registry.label}`}
-                  onClick={() => runMarketMutation(`remove:${registry.id}`, 'registry-remove', { id: registry.id })}>{t('skills.marketRemove')}</Button>}
-                <Switch className={css.switch} checked={registry.enabled} label={registry.label}
-                  disabled={disabled || marketState.busyAction !== null}
-                  onChange={enabled => runMarketMutation(`toggle:${registry.id}`, 'registry-toggle', { id: registry.id, enabled })} />
-              </div>
-            </div>)}
-          </div>}
-        <div className={css.marketAddRow}>
-          <input className={css.directoryInput} type="text" value={marketState.addInput}
-            placeholder={t('skills.marketAddPlaceholder')} aria-label={t('skills.marketAddPlaceholder')}
-            disabled={disabled || marketState.busyAction !== null} autoComplete="off" spellCheck={false}
-            onChange={event => setMarketState(current => ({ ...current, addInput: event.target.value, error: null }))}
-            onKeyDown={event => {
-              const trimmed = marketState.addInput.trim()
-              if (event.key === 'Enter' && trimmed !== '' && !disabled && marketState.busyAction === null) {
-                event.preventDefault()
-                runMarketMutation('add', 'registry-add', { location: trimmed }, true)
-              }
-            }} />
-          <ActionButton primary label={t('skills.marketAdd')} pendingLabel={t('skills.marketAdding')}
-            pending={marketState.busyAction === 'add'}
-            disabled={disabled || marketState.busyAction !== null || marketState.addInput.trim() === ''}
-            onClick={() => runMarketMutation('add', 'registry-add', { location: marketState.addInput.trim() }, true)} />
-        </div>
-        <WriteFailure error={marketState.error} t={t} />
-      </AdvancedSection>}
-
-      <AdvancedSection title={t('skills.directories')} hint={t('skills.directoriesHint')} badge={directoriesBadge}
-        defaultOpen={configuredDirectoriesCount > 0} section="directories" activeSection={page.section}>
-        <div className={`${css.fieldGrid} ${css.directoryFields}`}>
-          {DIRECTORY_FIELDS.map(({ key, placeholder }) => <label key={key}>{t(`skills.${key}`)}
-            {canPickDirectory ? <span className={css.directoryPickerRow}>
-              <input className={css.directoryInput} type="text" value={directories.draft[key]} placeholder={placeholder}
+        <AdvancedSection title={t('skills.directories')} hint={t('skills.directoriesHint')} badge={directoriesBadge}
+          defaultOpen={configuredDirectoriesCount > 0} section="directories" activeSection={page.section}>
+          <div className={`${css.fieldGrid} ${css.directoryFields}`}>
+            {DIRECTORY_FIELDS.map(({ key, placeholder }) => <label key={key}>{t(`skills.${key}`)}
+              {canPickDirectory ? <span className={css.directoryPickerRow}>
+                <input className={css.directoryInput} type="text" value={directories.draft[key]} placeholder={placeholder}
+                  disabled={disabled || directories.saving} autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off"
+                  onChange={event => directories.edit({ [key]: event.target.value })} />
+                <Button variant="outline" size="sm" disabled={disabled || directories.saving || pickingKey !== null}
+                  aria-busy={pickingKey === key || undefined} aria-label={`${t('storage.chooseDirectory')} · ${t(`skills.${key}`)}`}
+                  onClick={() => { void pickDirectory(key) }}>{t('storage.chooseDirectory')}</Button>
+              </span> : <input className={css.directoryInput} type="text" value={directories.draft[key]} placeholder={placeholder}
                 disabled={disabled || directories.saving} autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off"
-                onChange={event => directories.edit({ [key]: event.target.value })} />
-              <Button variant="outline" size="sm" disabled={disabled || directories.saving || pickingKey !== null}
-                aria-busy={pickingKey === key || undefined} aria-label={`${t('storage.chooseDirectory')} · ${t(`skills.${key}`)}`}
-                onClick={() => { void pickDirectory(key) }}>{t('storage.chooseDirectory')}</Button>
-            </span> : <input className={css.directoryInput} type="text" value={directories.draft[key]} placeholder={placeholder}
-              disabled={disabled || directories.saving} autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off"
-              onChange={event => directories.edit({ [key]: event.target.value })} />}
-          </label>)}
-        </div>
-        {pickerFailed && <p className={css.panelError} role="alert">{t('storage.pickFailed')}</p>}
-        <PanelActions dirty={directories.dirty} saving={directories.saving} applied={directories.applied} failed={directories.failed}
-          disabled={disabled} invalid={null} t={t} onDiscard={directories.discard} onApply={() => { void directories.apply() }} />
-      </AdvancedSection>
-    </div>
-    <WriteFailure error={evolution.failed ?? allowCreate.failed ?? allowUpdate.failed ?? linkedUpdates.failed ?? autoBacktest.failed ?? autoAdopt.failed ?? hints.failed ?? sidebar.failed} t={t} />
-  </section>
+                onChange={event => directories.edit({ [key]: event.target.value })} />}
+            </label>)}
+          </div>
+          {pickerFailed && <p className={css.panelError} role="alert">{t('storage.pickFailed')}</p>}
+          <PanelActions dirty={directories.dirty} saving={directories.saving} applied={directories.applied} failed={directories.failed}
+            disabled={disabled} invalid={null} t={t} onDiscard={directories.discard} onApply={() => { void directories.apply() }} />
+        </AdvancedSection>
+      </div>
+    </section>
+  </>
 }

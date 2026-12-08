@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type JSX, type KeyboardEvent, type ReactNode } from 'react'
 import { IconChevronDownOutlineRegular, Menu, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './MnemonSettingsCard.module.css'
 import { Reveal, TARGET } from './feedback.tsx'
@@ -125,5 +125,55 @@ export function AdvancedSection(props: {
     {open && <div id={bodyId} className={css.advancedBody}>
       <div className={css.advancedContent}>{props.children}</div>
     </div>}
+  </div>
+}
+
+export interface SettingsTabItem<Value extends string> {
+  value: Value
+  label: string
+}
+
+export function SettingsTabs<Value extends string>(props: {
+  id: string
+  label: string
+  items: readonly SettingsTabItem<Value>[]
+  value: Value
+  onChange: (value: Value) => void
+}): JSX.Element {
+  const selectedIndex = Math.max(0, props.items.findIndex(item => item.value === props.value))
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const count = props.items.length
+    if (count < 2) return
+    const tabs = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')]
+    const focused = event.target instanceof HTMLElement ? tabs.indexOf(event.target) : -1
+    const base = focused >= 0 ? focused : selectedIndex
+    let next: number | undefined
+    if (event.key === 'ArrowRight') next = (base + 1) % count
+    else if (event.key === 'ArrowLeft') next = (base + count - 1) % count
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = count - 1
+    if (next === undefined) return
+    event.preventDefault()
+    event.stopPropagation()
+    const item = props.items[next]
+    if (item === undefined) return
+    tabs[next]?.focus()
+    props.onChange(item.value)
+  }
+  return <div className={css.settingsTabs}>
+    <div role="tablist" aria-label={props.label} className={css.settingsTabList}
+      style={{ gridTemplateColumns: `repeat(${props.items.length}, minmax(0, 1fr))` }}
+      onKeyDown={handleKeyDown}>
+      <span className={css.settingsTabIndicator} aria-hidden="true"
+        style={{ width: `calc((100% - 8px) / ${props.items.length})`, transform: `translateX(${selectedIndex * 100}%)` }} />
+      {props.items.map(item => {
+        const selected = item.value === props.value
+        return <button key={item.value} id={`${props.id}-${item.value}`} type="button" role="tab"
+          className={css.settingsTab} aria-selected={selected} aria-controls={`${props.id}-${item.value}-panel`}
+          tabIndex={selected ? 0 : -1} onClick={() => props.onChange(item.value)}>
+          {item.label}
+        </button>
+      })}
+    </div>
   </div>
 }

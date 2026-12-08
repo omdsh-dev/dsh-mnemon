@@ -750,6 +750,7 @@ describe('Memory enhancement settings', () => {
       },
     })
     render(<MnemonSettingsCard scope={readyScope(SYNCING)} connection={connection} />)
+    fireEvent.click(screen.getByRole('tab', { name: '存储' }))
 
     expect(await screen.findByText('已登录 @octocat')).toBeTruthy()
     expect(screen.queryByText('2654-9D74')).toBeNull()
@@ -760,6 +761,7 @@ describe('Memory enhancement settings', () => {
   it('offers a GitHub sign-in or an address first, and keeps the branch, directory and author under Advanced', async () => {
     const { connection } = settingsCardFixture({ github: { available: true, signedIn: false, writable: true } })
     render(<MnemonSettingsCard scope={readyScope(SYNCING)} connection={connection} />)
+    fireEvent.click(screen.getByRole('tab', { name: '存储' }))
 
     expect(await screen.findByRole('button', { name: '使用 GitHub 登录' })).toBeTruthy()
     expect(screen.getByRole('radio', { name: '仓库地址' })).toBeTruthy()
@@ -774,6 +776,7 @@ describe('Memory enhancement settings', () => {
 
     const signedIn = settingsCardFixture({ github: { available: true, signedIn: true, writable: true, login: 'octocat' } })
     render(<MnemonSettingsCard scope={readyScope(SYNCING)} connection={signedIn.connection} />)
+    fireEvent.click(screen.getByRole('tab', { name: '存储' }))
 
     expect(await screen.findByPlaceholderText('搜索仓库，或输入新仓库名')).toBeTruthy()
     expect(await screen.findByText('账号下还没有仓库，输入名称即可新建')).toBeTruthy()
@@ -784,6 +787,7 @@ describe('Memory enhancement settings', () => {
     const scope = liveSettingsScope<Config>({ status: 'ready', value: { storageScope: 'global' }, base: {}, user: {}, revision: 0, writable: true, mode: 'host' }, mutate)
     const { connection, call } = settingsCardFixture({ github: { available: true, signedIn: false, writable: true } })
     render(<MnemonSettingsCard scope={scope} connection={connection} />)
+    fireEvent.click(screen.getByRole('tab', { name: '存储' }))
 
     const offSwitch = await screen.findByRole('switch', { name: 'Git 同步' })
     expect(offSwitch.getAttribute('aria-checked')).toBe('false')
@@ -818,6 +822,7 @@ describe('Memory enhancement settings', () => {
       return answer(channel, endpoint, payload)
     })
     render(<MnemonSettingsCard scope={scope} connection={connection} />)
+    fireEvent.click(screen.getByRole('tab', { name: '存储' }))
 
     fireEvent.click(await screen.findByRole('switch', { name: 'Git 同步' }))
     expect(await screen.findByText('选择保存记忆的 Git 仓库')).toBeTruthy()
@@ -831,8 +836,10 @@ describe('Memory enhancement settings', () => {
 
     await waitFor(() => expect(call).toHaveBeenCalledWith('/dsh-mnemon-view', 'dashboard', {}))
     await waitFor(() => expect(screen.queryByRole('heading', { name: '记忆组合' })).toBeNull())
+    expect(screen.queryByRole('tab', { name: '组合' })).toBeNull()
     expect(screen.queryByText(/dashboard failed/u)).toBeNull()
     expect(screen.getByRole('heading', { name: '存储' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: '通用' }))
     expect(screen.getByRole('heading', { name: '界面' })).toBeTruthy()
   })
 })
