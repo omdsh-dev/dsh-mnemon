@@ -367,7 +367,7 @@ button.readSourceCard:hover { background: var(--mn-hover); }
 /* Settings sections rendered inside ComponentPage (outside .shell). */
 .smoothChevron { transition: transform 160ms var(--ds-ease-in-out, cubic-bezier(.4, 0, .2, 1)); }
 .embeddingManagedBody { display: flex; min-width: 0; flex-direction: column; gap: 12px; padding-top: 4px; }
-.settingsSection { border-top: .5px solid var(--dsw-alias-border-l2); padding-top: 16px; }
+.settingsSection { padding-top: 16px; }
 .settingsPolicy,
 .settingsRecall {
   --mn-layer-1: var(--dsw-alias-bg-layer-1);
@@ -470,7 +470,6 @@ button.readSourceCard:hover { background: var(--mn-hover); }
 .settingsPolicy textarea:focus-visible { border-color: var(--dsw-alias-state-business-primary); }
 .settingsPolicy textarea:disabled { opacity: .5; }
 .settingsRows { display: flex; min-width: 0; flex-direction: column; }
-.settingsRows > :last-child { border-bottom: 0; }
 .settingsRow {
   display: flex;
   min-width: 0;
@@ -478,7 +477,6 @@ button.readSourceCard:hover { background: var(--mn-hover); }
   justify-content: space-between;
   gap: 8px 16px;
   padding: 14px 0;
-  border-bottom: .5px solid var(--dsw-alias-border-l2);
 }
 .settingsRowCopy { display: flex; min-width: 0; flex: 1 1 auto; flex-direction: column; gap: 2px; }
 .settingsRowCopy strong,
