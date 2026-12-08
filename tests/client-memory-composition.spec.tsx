@@ -919,23 +919,23 @@ describe('component page head on DSH\'s row page', () => {
   })
   const scope = () => settingsScope<Config>({ status: 'ready', value: { storageScope: 'global' }, base: {}, user: {}, revision: 0, writable: true, mode: 'host' })
 
-  it('moves the state, tags and switch beside the title and into the head actions DSH declares', async () => {
+  it('moves the state, tags and switch into the title row DSH declares, switch last', async () => {
     const seat = new MnemonRowHeadSeat()
     const { applied, connection } = fixture([threeTier, source('runtime'), source('documents')])
     render(<>
-      <div data-testid="title"><MnemonRowHead part="status" seat={seat} subject={rowSubject('mnemon-source-runtime')} /></div>
-      <div data-testid="actions"><MnemonRowHead part="control" seat={seat} subject={rowSubject('mnemon-source-runtime')} /></div>
+      <div data-testid="title"><h3>Runtime Memory</h3><MnemonRowHead seat={seat} subject={rowSubject('mnemon-source-runtime')} /></div>
       <MnemonSettingsCard scope={scope()} connection={connection} component="dsh-mnemon-source-runtime" rowHead={seat} t={translateEn} language="en" />
     </>)
 
     const title = screen.getByTestId('title')
     await waitFor(() => expect(within(title).getByText('Running')).toBeTruthy())
     expect(within(title).getByText('Shipped')).toBeTruthy()
-    expect(within(screen.getByTestId('actions')).getByRole('switch', { name: 'Runtime Memory' })).toBeTruthy()
+    const toggle = within(title).getByRole('switch', { name: 'Runtime Memory' })
+    expect(title.lastElementChild!.contains(toggle)).toBe(true)
     expect(screen.getAllByText('Running')).toHaveLength(1)
     expect(screen.getAllByRole('switch', { name: 'Runtime Memory' })).toHaveLength(1)
-    // The switch in DSH's head is the page's own control.
-    fireEvent.click(within(screen.getByTestId('actions')).getByRole('switch', { name: 'Runtime Memory' }))
+    // The switch in DSH's title row is the page's own control.
+    fireEvent.click(toggle)
     await waitFor(() => expect(applied).toHaveLength(1))
     expect(applied[0]!.entries['mnemon-source-runtime']).toEqual({ enabled: false, config: {} })
   })
@@ -944,7 +944,7 @@ describe('component page head on DSH\'s row page', () => {
     const seat = new MnemonRowHeadSeat()
     const { connection } = fixture([threeTier, source('runtime'), source('documents')])
     render(<>
-      <div data-testid="title"><MnemonRowHead part="status" seat={seat} subject={rowSubject('mnemon-source-runtime', 'acme-memory')} /></div>
+      <div data-testid="title"><MnemonRowHead seat={seat} subject={rowSubject('mnemon-source-runtime', 'acme-memory')} /></div>
       <MnemonSettingsCard scope={scope()} connection={connection} component="dsh-mnemon-source-runtime" rowHead={seat} t={translateEn} language="en" />
     </>)
 

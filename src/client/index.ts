@@ -438,15 +438,9 @@ export function apply(rawContext: unknown): void {
   }, MnemonPluginActions))
   ctx.slots.inject('plugins.detail.badge', () => ctx.slots.register({
     name: 'plugins.detail.badge',
-    id: 'dsh-mnemon/component-state',
+    id: 'dsh-mnemon/component-head',
     locale: namespace,
-    inject: () => ({ part: 'status' as const, seat: rowHead }),
-  }, MnemonRowHead))
-  ctx.slots.inject('plugins.detail.actions', () => ctx.slots.register({
-    name: 'plugins.detail.actions',
-    id: 'dsh-mnemon/component-switch',
-    locale: namespace,
-    inject: () => ({ part: 'control' as const, seat: rowHead }),
+    inject: () => ({ seat: rowHead }),
   }, MnemonRowHead))
 
   const active = new Map<InteractionUnitKey, () => void>()

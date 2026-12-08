@@ -127,6 +127,7 @@
 .detailsControl { display: inline-flex; min-height: 22px; align-items: center; margin-left: auto; }
 .rowHeadStatus,
 .rowHeadControl { display: inline-flex; min-width: 0; align-items: center; }
+.rowHeadControl { margin-left: auto; }
 .rowHeadStatus:empty,
 .rowHeadControl:empty { display: none; }
 .detailsSection { display: flex; min-width: 0; flex-direction: column; gap: 8px; }

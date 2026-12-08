@@ -10,7 +10,7 @@ export type RowHeadTargets = Readonly<Partial<Record<RowHeadPart, HTMLElement>>>
 
 const NO_TARGETS: RowHeadTargets = {}
 
-/** Where DSH's row page lets a shipped component draw its state beside the title and its switch among the head actions. */
+/** Where DSH's row page lets a shipped component draw its state beside the title and its switch at the end of the title row. */
 export class MnemonRowHeadSeat extends ExternalStore<ReadonlyMap<string, RowHeadTargets>> {
   constructor() {
     super(new Map())
@@ -40,10 +40,19 @@ function shippedPackageOf(subject: PluginDetailProps['subject']): string | undef
   return STARTER_COMPONENT_ROWS.find(row => row.rowId === subject.row.rowId)?.packageName
 }
 
-export function MnemonRowHead({ subject, part, seat }: PluginDetailProps & { part: RowHeadPart; seat: MnemonRowHeadSeat }): JSX.Element | null {
-  const packageName = shippedPackageOf(subject)
+function useReported(seat: MnemonRowHeadSeat, packageName: string | undefined, part: RowHeadPart): (element: HTMLSpanElement | null) => void {
   const [element, setElement] = useState<HTMLSpanElement | null>(null)
   useEffect(() => element === null || packageName === undefined ? undefined : seat.report(packageName, part, element), [seat, packageName, part, element])
+  return setElement
+}
+
+export function MnemonRowHead({ subject, seat }: PluginDetailProps & { seat: MnemonRowHeadSeat }): JSX.Element | null {
+  const packageName = shippedPackageOf(subject)
+  const status = useReported(seat, packageName, 'status')
+  const control = useReported(seat, packageName, 'control')
   if (packageName === undefined) return null
-  return <span ref={setElement} className={part === 'status' ? css.rowHeadStatus : css.rowHeadControl} />
+  return <>
+    <span ref={status} className={css.rowHeadStatus} />
+    <span ref={control} className={css.rowHeadControl} />
+  </>
 }
