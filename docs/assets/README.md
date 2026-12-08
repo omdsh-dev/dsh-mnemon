@@ -11,6 +11,10 @@ Product screenshots, recordings, and architecture diagrams referenced by `README
 | [webui](./webui/README.md) | Memory System, conversation flows, and Plugins page walkthroughs / 记忆系统、对话交互与插件配置图集 |
 | [skills](./skills/README.md) | Skills library, evolution, evals, and market walkthroughs / 技能管理、进化、评测与市场图集 |
 
+[icon.svg](./icon.svg) is the plugin icon that DSH Plugins and Settings show for the bundle. It is the Mnemon logo from `mnemon-dev/mnemon` (`docs/logo/logo.svg`), redrawn in the style of DSH's plugin icons: a 36-unit canvas, a transparent background and DSH's blue gradient. `package.json` points to it through `icon`.
+
+[icon.svg](./icon.svg) 是 DSH 插件与设置页面为本插件显示的图标。它基于 `mnemon-dev/mnemon` 的 Mnemon 标志（`docs/logo/logo.svg`），按 DSH 插件图标的风格重绘：36 单位画布、透明背景与 DSH 的蓝色渐变。由 `package.json` 的 `icon` 字段引用。
+
 ## Media policy / 素材存放规范
 
 - **Active documentation only / 仅存放活跃文档素材**：Keep only media files actively referenced by `README*.md` or `docs/{en,zh-CN}/`. `pnpm run verify:docs` rejects unreferenced orphan files under `docs/assets/`.

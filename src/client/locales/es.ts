@@ -157,7 +157,7 @@ export const coreEs: Record<CoreMnemonKey, string> = {
   'status.reviewFailed': 'Error en la revisión en inactividad',
   'status.reviewFailedDetail': 'Este punto de control no se completó y no se repetirá automáticamente. Las revisiones posteriores respetan el enfriamiento y el límite por sesión.',
   'status.reviewPartial': 'Algunas escrituras se confirmaron. Concilia los recibos a continuación; no se revirtieron.',
-  'status.reviewTeamPaused': 'La revisión en inactividad está en pausa por el ajuste de compatibilidad con Agent Teams. Para seguir revisando, selecciona «Revisión con Agente de tareas acotado» en Revisión en inactividad en la página de dsh-mnemon en Plugins. Los ajustes de recuperación y escritura permanecen sin cambios.',
+  'status.reviewTeamPaused': 'La revisión en inactividad está en pausa por el ajuste de compatibilidad con Agent Teams. Para seguir revisando, selecciona «Revisión con Agente de tareas acotado» en Revisión en inactividad en la página de DSH Mnemon en Plugins. Los ajustes de recuperación y escritura permanecen sin cambios.',
   'status.reviewConfirmationPaused': 'La confirmación de escritura de memoria está activada, por lo que la revisión en inactividad está en pausa. Aún puedes editar la memoria manualmente.',
   'status.reviewToolAccessPaused': 'La herramienta de finalización requerida por la revisión automática no está disponible ahora. Se omitió este punto de control sin consumir un intento. El acceso se volverá a comprobar tras un turno elegible posterior. Revisa las restricciones de herramientas o los ajustes de aprobación de esta sesión.',
   'status.reviewWatermarkUsage': 'Intentos de revisión en la sesión: {attempts} / {max} ({restored} restaurados).',

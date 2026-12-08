@@ -157,7 +157,7 @@ export const coreEn: Record<CoreMnemonKey, string> = {
   'status.reviewFailed': 'Idle review failed',
   'status.reviewFailedDetail': 'This checkpoint did not complete and will not be replayed automatically. Later reviews respect the cooldown and session limit.',
   'status.reviewPartial': 'Some writes committed. Reconcile the receipts below; they were not rolled back.',
-  'status.reviewTeamPaused': 'Idle review is paused by the Agent Teams compatibility setting. To keep reviewing, select “Scoped task Agent review” under Idle review on the dsh-mnemon page under Plugins. Recall and writeback settings are unchanged.',
+  'status.reviewTeamPaused': 'Idle review is paused by the Agent Teams compatibility setting. To keep reviewing, select “Scoped task Agent review” under Idle review on the DSH Mnemon page under Plugins. Recall and writeback settings are unchanged.',
   'status.reviewConfirmationPaused': 'Memory write confirmation is enabled, so idle memory review is paused. You can still edit memory manually.',
   'status.reviewToolAccessPaused': 'The completion tool required by automatic review is currently unavailable. This checkpoint was skipped without consuming an attempt. Access will be checked again after a later eligible conversation turn. Check this session’s tool restrictions or approval settings.',
   'status.reviewWatermarkUsage': 'Session review attempts: {attempts} / {max} ({restored} restored).',

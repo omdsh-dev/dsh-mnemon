@@ -18,7 +18,7 @@ The plugin asks the current LLM to consider at most one qualified durable fact. 
 
 ## Installation and verification
 
-The default Starter already installs this package as a disabled Entry. Use its switch on the `dsh-mnemon` page under **Plugins**; do not add a second copy of the same Entry. The configuration example above is for an explicitly composed custom Profile.
+The default Starter already installs this package as a disabled Entry. Use its switch on the DSH Mnemon page under **Plugins**; do not add a second copy of the same Entry. The configuration example above is for an explicitly composed custom Profile.
 
 Installing an npm package is not the same as activating a contribution. From a source checkout, run `pnpm verify` with declared public peers installed; use a packed peer for unreleased SDK work.
 

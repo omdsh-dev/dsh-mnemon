@@ -157,7 +157,7 @@ export const coreJa: Record<CoreMnemonKey, string> = {
   'status.reviewFailed': 'アイドルレビューに失敗しました',
   'status.reviewFailedDetail': 'このチェックポイントは完了せず、自動再実行されません。以降のレビューはクールダウンとセッション上限に従います。',
   'status.reviewPartial': '一部の書き込みは確定済みです。ロールバックはされていないため、以下の実行記録を確認してください。',
-  'status.reviewTeamPaused': 'Agent Teams 互換設定によりアイドルレビューは一時停止しています。継続するには、「プラグイン → dsh-mnemon」のアイドルレビュー設定で「制限付きタスクエージェントレビュー」を選択してください。検索と書き込みの設定は変わりません。',
+  'status.reviewTeamPaused': 'Agent Teams 互換設定によりアイドルレビューは一時停止しています。継続するには、「プラグイン → DSH Mnemon」のアイドルレビュー設定で「制限付きタスクエージェントレビュー」を選択してください。検索と書き込みの設定は変わりません。',
   'status.reviewConfirmationPaused': 'メモリ書き込みの確認が有効なため、アイドルレビューは一時停止しています。手動での編集は引き続き可能です。',
   'status.reviewToolAccessPaused': '自動レビューに必要な完了ツールが現在利用できません。今回のチェックポイントは試行回数を消費せずにスキップされました。次の対象ターン後に再確認します。このセッションのツール制限や承認設定を確認してください。',
   'status.reviewWatermarkUsage': 'セッション内のレビュー試行：{attempts} / {max}（復元 {restored} 回）。',

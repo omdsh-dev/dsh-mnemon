@@ -98,7 +98,7 @@ On Hosts with named-child support (including DSH 0.2.2-rc.2), memory workers hav
 
 dsh-mnemon runs the same on both releases, with the same memory data.
 
-Turn memory registers with a stable ID in DSH's `conversation.chat.turnTail` list slot and checks that the turn is complete before reading or showing activity. The sidebar placement and the `dsh-mnemon` page under Plugins follow DSH's public default/main session binding; the conversation-tab placement and Better Sidebar keep their explicit owning session. DSH keeps live settings in profile Config and edits a plugin's configuration on its page under Plugins; Mnemon's configuration page writes through it. Memory data and Provider formats do not change.
+Turn memory registers with a stable ID in DSH's `conversation.chat.turnTail` list slot and checks that the turn is complete before reading or showing activity. The sidebar placement and the DSH Mnemon page under Plugins follow DSH's public default/main session binding; the conversation-tab placement and Better Sidebar keep their explicit owning session. DSH keeps live settings in profile Config and edits a plugin's configuration on its page under Plugins; Mnemon's configuration page writes through it. Memory data and Provider formats do not change.
 
 Where the two differ, dsh-mnemon takes the path each one offers:
 
@@ -135,7 +135,7 @@ A fresh installation through the official WebUI can use **Enable now** in the sa
 
 ## The bundle component list on DSH 0.2.0
 
-On DSH 0.2.0, as on 0.1.7, the **Plugins → dsh-mnemon** detail page lists the internal `mnemon-bundle` container as an off component (shown as `dsh-mnemon/bundle` from 0.5.20, `cordis:group` before). With all nine real components running the list reads “10 total · 9 running · 1 off”. Clicking the container switch returns `unknown-plugin`; the Chinese UI reports “组件启用失败：找不到该插件” ([upstream issue #649](https://github.com/dsh-external/issues/issues/649)). DSH 0.2.1 no longer lists the container.
+On DSH 0.2.0, as on 0.1.7, the **Plugins → DSH Mnemon** detail page lists the internal `mnemon-bundle` container as an off component (shown as `dsh-mnemon/bundle` from 0.5.20, `cordis:group` before). With all nine real components running the list reads “10 total · 9 running · 1 off”. Clicking the container switch returns `unknown-plugin`; the Chinese UI reports “组件启用失败：找不到该插件” ([upstream issue #649](https://github.com/dsh-external/issues/issues/649)). DSH 0.2.1 no longer lists the container.
 
 The host's display and management inventories disagree: its bundle declaration list includes native groups, but its manageable plugin inventory deliberately excludes them. This container's off state does not mean the Mnemon core or its children are disabled, and does not establish whether memory reads and writes work.
 
@@ -204,7 +204,7 @@ See [Development and verification](../development/README.md) for current verific
 
 ### Product media
 
-The [WebUI media gallery](../../assets/webui/README.md) covers bilingual desktop pages, DSH's Plugins page, dsh-mnemon's page, and narrow 390 × 844 layouts (where long names truncate and, in English, the active Memory System tab can sit off-screen). It does not retest every Host settings surface, DSH 0.2.0, or physical phones, so phone support is not declared complete.
+The [WebUI media gallery](../../assets/webui/README.md) covers bilingual desktop pages, DSH's Plugins page, DSH Mnemon's page, and narrow 390 × 844 layouts (where long names truncate and, in English, the active Memory System tab can sit off-screen). It does not retest every Host settings surface, DSH 0.2.0, or physical phones, so phone support is not declared complete.
 
 <a id="other-records"></a>
 

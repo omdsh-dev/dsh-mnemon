@@ -8,13 +8,13 @@
 |---|---|---|
 | [The Skills page](#the-skills-page) | Manage skills, handle what self-evolution suggests, test skills, install more | **Memory System → Skills**, or its own sidebar entry |
 | [In a conversation](#in-a-conversation) | See which skills a turn used and what its review suggested | The **Turn skills** line under a finished turn |
-| [Settings](#settings) | Configure self-evolution, its parameters, default models, skill directories, market sources, the conversation line and the sidebar entry | **Plugins → dsh-mnemon → Skills**, or the gear on the Skills page |
+| [Settings](#settings) | Configure self-evolution, its parameters, default models, skill directories, market sources, the conversation line and the sidebar entry | **Plugins → DSH Mnemon → Skills**, or the gear on the Skills page |
 
 A skill is a folder with a `SKILL.md`, in the [Agent Skills](https://agentskills.io/specification) format DSH reads. The page never calls a model itself, and skills reach the model only through DSH's own `skill` tool: Skills never adds anything to a turn's memory View.
 
 The screens below come from the [v0.5.34 Skills gallery](../../assets/skills/README.md), captured on the fictional Lumen project: the assistant wrote release notes with the `release-notes` skill, the user corrected the format, and self-evolution took it from there.
 
-Linked skill roots, bundle directories and `SKILL.md` files stay visible and usable, and are read-only by default. To optimize a trusted shared skill, enable **Allow linked skill updates** in **Plugins → dsh-mnemon → Skills** (`skills.allowLinkedUpdates`, default `false`). Editing, invocation changes, version restoration and draft adoption then update the resolved original file without replacing the link, affecting every Agent sharing it. Content hashes and confirmed management revisions still reject stale writes. Self-evolution and automatic adoption still require their separate switches. Turning this off blocks later linked updates and adoption again; existing changes and version history remain. New skill creation or installation into linked roots, and trash/removal rules, do not change. Ordinary local skills keep their workflow. Independent Skills Source instances can set their own `allowLinkedUpdates` option.
+Linked skill roots, bundle directories and `SKILL.md` files stay visible and usable, and are read-only by default. To optimize a trusted shared skill, enable **Allow linked skill updates** in **Plugins → DSH Mnemon → Skills** (`skills.allowLinkedUpdates`, default `false`). Editing, invocation changes, version restoration and draft adoption then update the resolved original file without replacing the link, affecting every Agent sharing it. Content hashes and confirmed management revisions still reject stale writes. Self-evolution and automatic adoption still require their separate switches. Turning this off blocks later linked updates and adoption again; existing changes and version history remain. New skill creation or installation into linked roots, and trash/removal rules, do not change. Ordinary local skills keep their workflow. Independent Skills Source instances can set their own `allowLinkedUpdates` option.
 
 ## The Skills page
 
@@ -166,11 +166,11 @@ With **Sidebar entry** on, Skills becomes a sidebar entry of its own, next to th
 
 ## Settings
 
-| dsh-mnemon's page under Plugins | Skills' own page |
+| DSH Mnemon's page under Plugins | Skills' own page |
 |---|---|
 | ![dsh-mnemon's page under Plugins: Skills in Memory composition, tagged Experimental](../../assets/skills/en/plugin-skills-row.jpg) | ![Skills' page under Plugins: Self-evolution, Backtest drafts, Review parameters, In the conversation and Sidebar entry](../../assets/skills/en/plugin-skills.jpg) |
 
-Skills has its own page under **Plugins → dsh-mnemon**, like every component, and its row there carries the **Experimental** tag. Switches apply at once, without reloading the plugin.
+Skills has its own page under **Plugins → DSH Mnemon**, like every component, and its row there carries the **Experimental** tag. Switches apply at once, without reloading the plugin.
 
 | Setting | Default | What it does |
 |---|---|---|

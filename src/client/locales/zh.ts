@@ -155,7 +155,7 @@ export const zh = {
   'status.reviewFailed': '空闲审查失败',
   'status.reviewFailedDetail': '本轮记忆检查未完成，不会自动重放。后续审查受冷却时间和会话次数限制。',
   'status.reviewPartial': '已有写入提交；请按下列回执核对，未回滚。',
-  'status.reviewTeamPaused': 'Agent Teams 工具在役时按兼容设置暂停空闲审查。如需继续审查，可在“插件 → 可组合记忆”页面的空闲审查中选择“受限任务 Agent 审查”。召回与主动写入设置不变。',
+  'status.reviewTeamPaused': 'Agent Teams 工具在役时按兼容设置暂停空闲审查。如需继续审查，可在“插件 → DSH Mnemon”页面的空闲审查中选择“受限任务 Agent 审查”。召回与主动写入设置不变。',
   'status.reviewConfirmationPaused': '已开启记忆工具写入前确认，闲时记忆整理已暂停。你仍可手动编辑记忆。',
   'status.reviewToolAccessPaused': '自动审查所需的结果提交工具当前不可用，已跳过本轮，不消耗审查次数。后续符合条件的对话轮次会重新检查。请检查当前会话的工具限制或审批设置。',
   'status.reviewWatermarkUsage': '本会话审查尝试：{attempts} / {max}（已恢复 {restored} 次）。',

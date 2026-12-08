@@ -26,7 +26,7 @@ Test-Path "$env:LOCALAPPDATA\Programs\mnemon\mnemon.exe"
 
 状态页显示 dsh-mnemon 与 Mnemon 的版本、每个记忆组件一张卡片、各个 Provider，以及当前实际目录。`mnemon status` 会打开有效 Store，上游 CLI 可能初始化数据或执行迁移，因此不是完全无副作用的只读探测。
 
-如果 OpenViking 提示 `/api/v1/admin/*` access restrictions，在**插件 → 可组合记忆**的记忆空间页面填写 **User Key 所属用户（跳过 Admin）**（`discoveryUser`）、账号标识、服务地址与 user API key。这会用数据 API 验证所选记忆根；根目录被拒绝或不存在时保留原配置。此校验不证明写入权限，也不改变 key 绑定的身份。留空仍使用 admin 发现。参见 [Provider 边界与降级步骤](./memory-providers.md#运维边界)。
+如果 OpenViking 提示 `/api/v1/admin/*` access restrictions，在**插件 → DSH Mnemon**的记忆空间页面填写 **User Key 所属用户（跳过 Admin）**（`discoveryUser`）、账号标识、服务地址与 user API key。这会用数据 API 验证所选记忆根；根目录被拒绝或不存在时保留原配置。此校验不证明写入权限，也不改变 key 绑定的身份。留空仍使用 admin 发现。参见 [Provider 边界与降级步骤](./memory-providers.md#运维边界)。
 
 ## 版本检查与更新
 
@@ -55,7 +55,7 @@ Go 更新还要求当前执行文件确实位于本机 Go 的安装输出位置�
 
 ### 推荐：插件页 ZIP
 
-**插件 → 可组合记忆**页面“存储”组中的“备份与迁移”针对**当前有效根**工作：
+**插件 → DSH Mnemon**页面“存储”组中的“备份与迁移”针对**当前有效根**工作：
 
 - **导出 ZIP**：包含 Runtime、Documents 和全部 Mnemon Native Memory Spaces；三方连接、本地外部 Store 与远程数据不进入包；
 - 包中只有 dsh-mnemon 随附的记忆来源：运行时记忆、项目档案与记忆空间。从其他插件包安装的记忆来源既不会导出也不会导入，它的数据由它自己保存；
@@ -246,7 +246,7 @@ Go 更新还要求当前执行文件确实位于本机 Go 的安装输出位置�
 
    公网入口使用非默认端口时，应传入准确 authority，例如 `memory.example.com:8443`。DSH 会刻意拒绝 `--host 0.0.0.0`；请让服务保持在回环地址，只由代理或 SSH tunnel 访问。
 3. 如果浏览器还没有该公网 authority 的有效 Cookie，请使用终端里以 `dsh web: ...` 输出的启动 token URL。经过反向代理时，只把其中的回环 origin 替换成公网 HTTPS origin，保留 `/` 路径与 `?token=...` query。例如把 `http://127.0.0.1:3080/?token=...` 转为 `https://memory.example.com/?token=...`。该 URL 等同凭据，不要放入日志、Issue 或聊天。DSH 会把它交换为 HttpOnly、SameSite Cookie，再重定向到干净的 `/`；尚未过期且 authority 相同的 Cookie 可以跨 Host 重启继续使用。
-4. 打开干净的公网 URL，确认“状态”和**插件 → 可组合记忆**页面都能加载，并且整页刷新后仍保持认证。远程设置默认只读；需要管理时，先应用[显式远程管理授权](#remote-management)、重启 DSH，再验证一次有意的小范围保存。
+4. 打开干净的公网 URL，确认“状态”和**插件 → DSH Mnemon**页面都能加载，并且整页刷新后仍保持认证。远程设置默认只读；需要管理时，先应用[显式远程管理授权](#remote-management)、重启 DSH，再验证一次有意的小范围保存。
 
 HTTP 403 可能来自 Host/Origin 不匹配，或旧远程 Client 仍调用独立通道。请检查 `--trusted-host`、公网 authority 与代理路由，再升级 dsh-mnemon、重启 DSH 并刷新浏览器；远程 Mnemon 调用使用已认证 API Gateway。HTTP 401 需要恢复 Host 浏览器认证或配对。若返回远程管理需要 `remoteAccess: trusted-host`，则是另一个 Mnemon 授权检查；浏览器认证成功本身不授予管理权限。
 
@@ -293,7 +293,7 @@ HTTP 403 可能来自 Host/Origin 不匹配，或旧远程 Client 仍调用独�
 
 ## 向量嵌入凭据
 
-在**插件 → dsh-mnemon → 记忆空间 → Mnemon Native**中，新 API Key 保存为 DSH 凭据库中与 Endpoint 绑定的记录，Profile 仅保留不透明的 `embedding.apiKeyRef`。设置页不会收到已保存的密钥。凭据库及其磁盘保护由 DSH 负责；这里承诺的是与主设置文件分离，不表示额外加密或使用系统钥匙串。
+在**插件 → DSH Mnemon → 记忆空间 → Mnemon Native**中，新 API Key 保存为 DSH 凭据库中与 Endpoint 绑定的记录，Profile 仅保留不透明的 `embedding.apiKeyRef`。设置页不会收到已保存的密钥。凭据库及其磁盘保护由 DSH 负责；这里承诺的是与主设置文件分离，不表示额外加密或使用系统钥匙串。
 
 升级后，已有的明文 `embedding.apiKey` 配置继续可用。点击**将已有明文密钥迁入 DSH 凭据库**，或保存嵌入连接，即可迁移。Host 先写入并读回校验新记录，再替换 Profile 中的值；保存失败保留原连接。密钥输入留空会保留当前密钥。修改 Endpoint 时，需要新密钥、明确配置环境变量，或移除旧引用。**移除本连接的密钥和环境变量引用**是显式操作，可通过恢复配置撤销；它不会删除凭据库记录，因此其他引用和回滚配置仍可使用这些记录。
 
@@ -354,7 +354,7 @@ Host 调用 Mnemon CLI 时不经过 shell，限制每次调用的时间与输出
 | DSH 0.2 安装或启动时提示 dsh-mnemon 不兼容 | 安装到的是 0.5.19 之前的版本；更新 dsh-mnemon，新版本发布 24 小时内按[安装与启动](./installation.md#常见问题)安装带版本号的包 |
 | Profile 中装有 dshmarket，DSH 启动时提示 `mkt-client-dsh-mnemon-source-memory-spaces` 未能激活（`Memory Spaces requires at least one explicit Provider child`），状态页的运行时记忆或项目档案出现两次，或每轮对话都因 `found ambiguous working-context Sources` 失败 | Profile 中另外单独安装了某个 Source 包，dshmarket 1.66 又把它作为仅客户端挂载加载了一次（[#359](https://github.com/omdsh-dev/dsh-mnemon/issues/359)）。将 dsh-mnemon 更新到 0.5.27 或更高版本。记忆空间由 Profile 独立维护时，还要把它更新到 0.5.18 或更高版本：宿主的 PATH 上有 pnpm 时可在**检查版本**中更新，否则运行 `dsh plugin --profile web add dsh-mnemon-source-memory-spaces@0.5.18`。然后重启 DSH。把单独安装的 Source 从 Profile 中移除也能消除这些问题，例如 `dsh plugin --profile web remove dsh-mnemon-source-memory-spaces`，因为 Starter 自带这些组件。记忆数据不受影响 |
 | DSH 运行期间更新 dsh-mnemon 后，启用组件提示 `ERR_PACKAGE_PATH_NOT_EXPORTED`（`Package subpath './starter'` 或 `'./bundle'`） | 正在运行的进程仍按旧版本的包信息加载；完全退出并重新启动 DSH（桌面版按 `Cmd+Q`）。使用 0.5.18 或 0.5.19 时不要关闭 `dsh-mnemon/starter`，见[安装与启动](./installation.md#更新后启用时提示-err_package_path_not_exported) |
-| `mnemon-bundle (cordis:group): pending (waiting for service: mnemonStarterReady)`，或桌面版启动失败并显示插件恢复页 | 0.5.18 或 0.5.19 的 `dsh-mnemon/starter` 被关闭；在**插件 → 可组合记忆**中打开它，或更新到 0.5.20（没有单独的就绪开关）。桌面版在恢复页卸载后重新添加 dsh-mnemon，见[安装与启动](./installation.md#dsh-提示waiting-for-service-mnemonstarterready) |
+| `mnemon-bundle (cordis:group): pending (waiting for service: mnemonStarterReady)`，或桌面版启动失败并显示插件恢复页 | 0.5.18 或 0.5.19 的 `dsh-mnemon/starter` 被关闭；在**插件 → DSH Mnemon**中打开它，或更新到 0.5.20（没有单独的就绪开关）。桌面版在恢复页卸载后重新添加 dsh-mnemon，见[安装与启动](./installation.md#dsh-提示waiting-for-service-mnemonstarterready) |
 | 更新后提示 `mnemon-bundle (dsh-mnemon/bundle): pending (waiting for service: mnemonStarterReady)` | 更新到 0.5.20 后没有重启，正在运行的 DSH 仍保留旧的组件组；完全退出并重新启动 DSH，见[安装与启动](./installation.md#更新后启用时提示-err_package_path_not_exported) |
 | 技能管理的**进化**一直是空的、回合下显示**复盘失败**，或市场提示 GitHub 拒绝列出仓库 | 自进化默认关闭；一次复盘需要几轮实际工作和一次停顿。GitHub 对未认证请求每小时限 60 次：在 DSH 的运行环境中设置 `GITHUB_TOKEN` 或 `GH_TOKEN` 后重启。见[技能管理常见问题](./skills.md#常见问题) |
 | DSH 重启或 authority 改变后 Mnemon RPC 返回 401 | 打开 `dsh web` 输出的启动 URL，让一次性 token 建立新的、与 authority 绑定的浏览器 Cookie |

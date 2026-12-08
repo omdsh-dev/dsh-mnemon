@@ -2,13 +2,13 @@
 
 [简体中文](../../zh-CN/guides/ui-guide.md) | **English** | [Documentation](../README.md)
 
-You meet dsh-mnemon in three places. The conversation shows what each turn read and wrote, and lets you save a reply to memory. The **Memory System** is where you browse, search and edit what is stored. The `dsh-mnemon` page under **Plugins** is where you compose memory and change settings.
+You meet dsh-mnemon in three places. The conversation shows what each turn read and wrote, and lets you save a reply to memory. The **Memory System** is where you browse, search and edit what is stored. The DSH Mnemon page under **Plugins** is where you compose memory and change settings.
 
 | Where | What you do there | How to open it |
 |---|---|---|
 | [In a conversation](#in-a-conversation) | See the memory and skills a reply used, and open them in one click; save a reply to memory | Under each finished reply |
 | [The Memory System](#the-memory-system) | Check status; browse, search and edit runtime memory, documents and memory spaces; manage skills | **Memory System** in the sidebar, or a session tab |
-| [On the Plugins page](#on-the-plugins-page) | Choose strategies and enhancements; set up components, storage and the interface | **Plugins → dsh-mnemon**, or the gear in the Memory System header |
+| [On the Plugins page](#on-the-plugins-page) | Choose strategies and enhancements; set up components, storage and the interface | **Plugins → DSH Mnemon**, or the gear in the Memory System header |
 
 The recordings and screenshots come from the [v0.5.32 gallery](../../assets/webui/README.md): a real DSH 0.2.1 WebUI in light appearance with a seeded, fictional project, Lumen. The live DeepSeek model wrote every answer, write and receipt; waits for the model play at 4x or 6x, marked in the lower right corner. A local Ollama served embeddings at Mnemon's default endpoint, with the Mnemon Native embedding settings at their default, so every memory has a vector. The Skills screens come from the [v0.5.34 Skills gallery](../../assets/skills/README.md), on the same project with a scripted model.
 
@@ -197,11 +197,11 @@ At 390 px the sidebar becomes DSH's icon rail and the pages stack. Long names tr
 
 ![Open Plugins, find dsh-mnemon under Installed plugins and open it, open the main strategy menu, visit the Layered strategy's and Memory Spaces' pages, then scroll to Storage and Interface](../../assets/webui/en/plugins.gif)
 
-| DSH's Plugins page | The dsh-mnemon page |
+| DSH's Plugins page | The DSH Mnemon page |
 |---|---|
 | ![DSH's Plugins page: built-in plugin settings, experimental plugins, and dsh-mnemon under Installed plugins](../../assets/webui/en/plugins-list.jpg) | ![The dsh-mnemon page under Plugins: header, Memory composition and component rows](../../assets/webui/en/plugin-composition.jpg) |
 
-On DSH 0.2.1, the **Plugins** page lists built-in plugin settings and experimental plugins, then **Installed plugins**, where dsh-mnemon has its switch; DSH 0.2.0 groups plugins as official and installed. The name opens dsh-mnemon's page. DSH keeps a plugin's configuration on its own page under **Plugins**. The `dsh-mnemon` page (可组合记忆 in Chinese) has three tabs: **Composition** with **Memory composition**, **Storage**, and **General** with **Memory writes**, **Task Agent** and **Interface**. DSH's list of the components the Starter includes follows the tabs. A tab keeps edits you have not applied while you look at another one and shows a dot until you apply or discard them; the page reopens on the tab you used last, also after a component page. **Show** on a notice about a change made elsewhere opens **Composition**. **Open Memory System** at the top leads back. Each component's own settings live on its own page.
+On DSH 0.2.1, the **Plugins** page lists built-in plugin settings and experimental plugins, then **Installed plugins**, where DSH Mnemon has its switch; DSH 0.2.0 groups plugins as official and installed. The name opens DSH Mnemon's page. DSH keeps a plugin's configuration on its own page under **Plugins**. The DSH Mnemon page has three tabs: **Composition** with **Memory composition**, **Storage**, and **General** with **Memory writes**, **Task Agent** and **Interface**. DSH's list of the components the Starter includes follows the tabs. A tab keeps edits you have not applied while you look at another one and shows a dot until you apply or discard them; the page reopens on the tab you used last, also after a component page. **Show** on a notice about a change made elsewhere opens **Composition**. **Open Memory System** at the top leads back. Each component's own settings live on its own page.
 
 | Where | Contains | Applies |
 |---|---|---|

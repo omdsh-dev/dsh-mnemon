@@ -460,7 +460,7 @@ export class SkillEvolution {
         if (error instanceof SubagentStoppedError && error.stopReason !== 'max-tokens' && /\bMALFORMED_RESPONSE:\s*Tool call "mnemon_subagent_result":/u.test(error.message)) {
           throw new Error(`Skill draft failed because the model returned invalid mnemon_subagent_result JSON (source SKILL.md: ${bytes} bytes UTF-8). Retry draft generation or use another model. Reason: ${message(error).slice(0, 200)}`, { cause: error })
         }
-        throw new Error(`Skill draft failed. Attempted budgets: ${attemptedBudgets.join(', ')} tokens; source SKILL.md: ${bytes} bytes (UTF-8). Adjust skills.draftMaxTokens / skills.draftRetryMaxTokens in Plugins → dsh-mnemon → Skills → Draft generation. Stay within provider/model caps: lower rejected budgets, shorten the skill or use a model with a higher output cap. Reason: ${message(error).slice(0, 100)}`, { cause: error })
+        throw new Error(`Skill draft failed. Attempted budgets: ${attemptedBudgets.join(', ')} tokens; source SKILL.md: ${bytes} bytes (UTF-8). Adjust skills.draftMaxTokens / skills.draftRetryMaxTokens in Plugins → DSH Mnemon → Skills → Draft generation. Stay within provider/model caps: lower rejected budgets, shorten the skill or use a model with a higher output cap. Reason: ${message(error).slice(0, 100)}`, { cause: error })
       }
       const parsed = parseSkillDraft(answer.structured)
       try {

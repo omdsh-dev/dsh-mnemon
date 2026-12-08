@@ -126,7 +126,7 @@ describe('Mnemon Web client composition', () => {
     expect(slots.some(options => options.name === 'conversation.view')).toBe(false)
   })
 
-  it('edits the whole configuration on the dsh-mnemon page under Plugins, not in Settings', () => {
+  it('edits the whole configuration on the DSH Mnemon page under Plugins, not in Settings', () => {
     const { context, slots, scope } = workspaceContext({})
     expect(slots.some(options => options.name === 'settings.section')).toBe(false)
     const entry = slots.find(options => options.name === 'plugins.bundle.config')!

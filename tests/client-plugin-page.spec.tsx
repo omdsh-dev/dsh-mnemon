@@ -60,7 +60,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('dsh-mnemon page under DSH Plugins', () => {
+describe('DSH Mnemon page under DSH Plugins', () => {
   function store<T>(value: T) {
     return { getSnapshot: () => value, subscribe: () => () => {} }
   }
@@ -108,7 +108,7 @@ describe('dsh-mnemon page under DSH Plugins', () => {
     expect(screen.getByText('No component settings')).toBeTruthy()
   })
 
-  it('offers the memory workspace from the dsh-mnemon page only while a placement can show it', () => {
+  it('offers the memory workspace from the DSH Mnemon page only while a placement can show it', () => {
     const workspace = new MnemonActionSeat()
     const { rerender } = render(<MnemonPluginActions subject={bundle()} workspace={workspace} t={translateEn} />)
     expect(screen.queryByRole('button')).toBeNull()
