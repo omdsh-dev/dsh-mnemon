@@ -1862,7 +1862,6 @@ describe('MnemonWorkbench', () => {
     } finally { disposeStyles() }
   })
 
-  // A long header must wrap inside its own column; only the 520px rule hands the actions a full row.
   it.each([1114, 520])('keeps the Documents reader actions on one row with a long title at %ipx', async width => {
     const disposeStyles = installClientFrameStyles(width)
     try {
@@ -1885,7 +1884,15 @@ describe('MnemonWorkbench', () => {
         expect(getComputedStyle(header).flexDirection).toBe('column')
         expect(actionStyle.width).toBe('100%')
       }
-      for (const label of ['编辑', '删除']) expect(within(actions).getByRole('button', { name: label }).parentElement).toBe(actions)
+      for (const label of ['编辑', '删除']) {
+        const button = within(actions).getByRole('button', { name: label })
+        expect(button.parentElement).toBe(actions)
+        if (width <= 520) {
+          const style = getComputedStyle(button)
+          expect(style.flexGrow).toBe('1')
+          expect(style.width).not.toBe('100%')
+        }
+      }
     } finally { disposeStyles() }
   })
 

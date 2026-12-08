@@ -206,8 +206,8 @@
 @media (max-width: 520px) {
   .documentDetail > header,
 .documentDanger { align-items: flex-start; flex-direction: column; }
-  .documentDetail > header > div:last-child,
-.documentDetail > header button { width: 100%; }
+  .documentDetail > header > div:last-child { width: 100%; }
+  .documentActions > button { flex: 1; }
   .documentDanger > div,
 .documentDanger > span { margin-right: 0; }
   .documentDanger > button { width: 100%; }
