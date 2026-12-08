@@ -24,6 +24,7 @@ import { message, useLocalePreference } from './page-kit.tsx'
 import type { MnemonDirectoryPicker } from './picker.ts'
 import { AdvancedSection, SelectRow, SettingRow, ToggleRow, type SettingOption } from './settings-controls.tsx'
 import { PanelActions, useLive, useScope, useStaged, WriteFailure } from './settings-panel.tsx'
+import { Heading } from './heading-level.tsx'
 
 export const SKILLS_PACKAGE = 'dsh-mnemon-source-skills'
 const SKILLS_MANAGEMENT_INSTANCE = 'skills/default'
@@ -504,11 +505,11 @@ export function SkillsSettings(props: {
 
   return <section className={css.panelSection} aria-label={t('skills.label')}>
     <div className={css.rows}>
-      <h4 className={css.settingsSubheading}>{t('skills.groupSurface')}</h4>
+      <Heading className={css.settingsSubheading}>{t('skills.groupSurface')}</Heading>
       <ToggleRow id="mnemon-skills-hints" label={t('skills.hints')} hint={t('skills.hintsHint')} checked={hints.value} disabled={disabled} onChange={hints.set} />
       <ToggleRow id="mnemon-skills-sidebar" label={t('skills.sidebar')} hint={t('skills.sidebarHint')} checked={sidebar.value} disabled={disabled} onChange={sidebar.set} />
 
-      <h4 className={css.settingsSubheading}>{t('skills.groupPlacement')}</h4>
+      <Heading className={css.settingsSubheading}>{t('skills.groupPlacement')}</Heading>
       <SelectRow id="mnemon-skills-target" label={t('skills.targetScope')} hint={t('skills.targetScopeHint')} value={destination.draft.targetScope}
         options={(['user', 'project', 'storage'] as const).map(value => ({ value, label: t(`skills.targetScope.${value}`) }))}
         disabled={disabled || destination.saving || saved.skillRoots !== undefined} onChange={targetScope => destination.edit({ targetScope })} />
@@ -532,7 +533,7 @@ export function SkillsSettings(props: {
       </AdvancedSection>
       <ToggleRow id="mnemon-skills-linked-updates" label={t('skills.allowLinkedUpdates')} hint={t('skills.allowLinkedUpdatesHint')} checked={linkedUpdates.value} disabled={disabled} onChange={linkedUpdates.set} />
 
-      <h4 className={css.settingsSubheading}>{t('skills.groupEvolution')}</h4>
+      <Heading className={css.settingsSubheading}>{t('skills.groupEvolution')}</Heading>
       <ToggleRow id="mnemon-skills-evolution" label={t('skills.evolution')} hint={t('skills.evolutionHint')} checked={evolution.value} disabled={disabled} onChange={evolution.set} />
       {evolution.value && <div className={css.evolutionGroup}>
         <ToggleRow id="mnemon-skills-create" label={t('skills.allowCreate')} hint={t('skills.allowCreateHint')} checked={allowCreate.value} disabled={disabled} onChange={allowCreate.set} />
@@ -578,7 +579,7 @@ export function SkillsSettings(props: {
         </AdvancedSection>
       </div>}
 
-      <h4 className={css.settingsSubheading}>{t('skills.groupGeneration')}</h4>
+      <Heading className={css.settingsSubheading}>{t('skills.groupGeneration')}</Heading>
       {modelsState.ready && <div className={css.skillsSubgroup} data-settings-section="models">
         <SelectRow id="mnemon-skills-draft-model" label={t('skills.draftModel')} hint={t('skills.draftModelHint')}
           value={modelsState.draft} options={modelOptions(modelsState.draft)}
@@ -606,7 +607,7 @@ export function SkillsSettings(props: {
           onDiscard={draftBudgets.discard} onApply={() => { void draftBudgets.apply() }} />
       </AdvancedSection>
 
-      <h4 className={css.settingsSubheading}>{t('skills.groupSources')}</h4>
+      <Heading className={css.settingsSubheading}>{t('skills.groupSources')}</Heading>
       {marketState.ready && <AdvancedSection title={t('skills.market')}
         badge={`${marketState.registries.filter(registry => registry.enabled).length}/${marketState.registries.length}`}
         section="market" activeSection={page.section}>

@@ -7,7 +7,7 @@ import type { MnemonTranslate } from './locales.ts'
 import { useLocalePreference } from './page-kit.tsx'
 import type { MnemonViewState, MnemonViewStore } from './view-store.ts'
 
-export function useViewFeedback(view: { store: MnemonViewStore; state: MnemonViewState }, root: RefObject<HTMLElement | null>, t: MnemonTranslate, language: string): ReactNode {
+export function useViewFeedback(view: { store: MnemonViewStore; state: MnemonViewState }, root: RefObject<HTMLElement | null>, t: MnemonTranslate, language: string, revealBoard?: () => void): ReactNode {
   const localePreference = useLocalePreference(language)
   const toast = useToast()
   const show = toast.show
@@ -31,9 +31,9 @@ export function useViewFeedback(view: { store: MnemonViewStore; state: MnemonVie
       tone: summary.tone,
       actions: change.origin === 'own'
         ? [{ label: t('feedback.undo'), run: () => { void store.revert(change) } }]
-        : [{ label: t('feedback.show'), run: () => locate(root.current, ['overview'], { scroll: true }) }],
+        : [{ label: t('feedback.show'), run: () => { revealBoard?.(); locate(root.current, ['overview'], { scroll: true }) } }],
     })
-  }, [state.change, store, name, root, show, t])
+  }, [state.change, store, name, root, show, t, revealBoard])
   const seenFailure = useRef(state.failure?.seq ?? 0)
   useEffect(() => {
     const failure = state.failure

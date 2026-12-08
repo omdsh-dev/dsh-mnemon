@@ -3,6 +3,7 @@ import { IconChevronDownOutlineRegular, IconLinkOutlineRegular, IconSearchOutlin
 import type { MemoryCompositionStatus } from '../host/protocol.ts'
 import type { MemoryPluginEntryView, MemoryPluginPreference, MemoryViewDashboard } from '../host/view-protocol.ts'
 import { componentCopy, isExperimental, nameList } from './component-copy.ts'
+import type { RowHeadTargets } from './row-head.tsx'
 import { ComponentDetails, ComponentPage, MainChoice, type ComponentDetailsProps, type ComponentState } from './component-details.tsx'
 import { componentModel, enhancementApplies, layerOf, mainPlan, relationsOf, sourceOf, switchPlan, unmetRequirements, type MemoryComponentModel, type SwitchPlan } from './component-model.ts'
 import { ActionButton, Callout, Reveal, TARGET } from './feedback.tsx'
@@ -12,6 +13,7 @@ import css from './MnemonSettingsCard.module.css'
 import { useLocalePreference } from './page-kit.tsx'
 import { SettingSelect } from './settings-controls.tsx'
 import { switchedEntries, type MnemonViewState, type MnemonViewStore } from './view-store.ts'
+import { Heading } from './heading-level.tsx'
 
 const ROLE_GROUPS: ReadonlyArray<{ role: string; title: MnemonKey }> = [
   { role: 'source', title: 'board.sources' },
@@ -174,9 +176,18 @@ export interface CompositionBoardProps {
   componentSettings?: ComponentSettingsRenderer
   pages?: PageTrail
   page?: string | undefined
+  head?: RowHeadTargets | undefined
   readOnly: boolean
   language: string
   t: MnemonTranslate
+}
+
+function dashboardUnavailable(view: View): boolean {
+  return view.state.dashboard === null && view.state.status === 'unavailable'
+}
+
+export function compositionUnavailable(view: View, system: MemoryCompositionStatus | null): boolean {
+  return dashboardUnavailable(view) && system === null
 }
 
 export function CompositionBoard(props: CompositionBoardProps): JSX.Element | null {
@@ -189,9 +200,10 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
   const [othersOpen, setOthersOpen] = useState(false)
   const [query, setQuery] = useState('')
   const dashboard = view.state.dashboard
-  const componentsUnavailable = dashboard === null && view.state.status === 'unavailable'
+  const componentsUnavailable = dashboardUnavailable(view)
   const pageMode = props.page !== undefined
-  if (componentsUnavailable && (pageMode || system === null)) return pageMode ? <p className={css.boardEmpty} role="status">{t('board.componentsUnavailable')}</p> : null
+  if (pageMode && componentsUnavailable) return <p className={css.boardEmpty} role="status">{t('board.componentsUnavailable')}</p>
+  if (compositionUnavailable(view, system)) return null
   const name: Name = entry => componentCopy(entry, localePreference).label
   const model = dashboard === null ? undefined : componentModel(dashboard)
   const working = view.state.working
@@ -203,9 +215,9 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
   const placeholders = (count: number): JSX.Element => <div className={css.boardGroup} aria-hidden="true">
     {Array.from({ length: count }, (_, index) => <div key={index} className={css.placeholderRow}><span /><span /></div>)}
   </div>
-  const frame = (content: ReactNode, pending: boolean): JSX.Element => <section className={`${css.section} ${css.boardSection}`} aria-labelledby={`${instance}-heading`} aria-busy={pending} {...{ [TARGET]: 'overview' }}>
+  const frame = (content: ReactNode, pending: boolean): JSX.Element => <section className={`${css.section} ${css.boardSection}`} aria-labelledby={`${instance}-heading`} aria-busy={pending} tabIndex={-1} {...{ [TARGET]: 'overview' }}>
     <div className={css.sectionHeading}>
-      <h2 id={`${instance}-heading`}>{t('board.title')}</h2>
+      <Heading id={`${instance}-heading`}>{t('board.title')}</Heading>
       <p>{t('board.description')}</p>
       <span className={css.appliesNow}>{t('config.appliesNow')}</span>
     </div>
@@ -304,7 +316,7 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
     const hidden = rows(later)
     if (needle !== '' && visible.length === 0 && hidden.length === 0) return null
     return <div key={role} className={css.boardGroup}>
-      <div className={css.boardGroupHead}><h3>{title === undefined ? role : t(title)}</h3><span>{count(items)}</span></div>
+      <div className={css.boardGroupHead}><Heading group>{title === undefined ? role : t(title)}</Heading><span>{count(items)}</span></div>
       {visible}
       {later.length > 0 && (needle === ''
         ? <div className={css.boardOthers}>
@@ -352,7 +364,7 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
     return <section className={css.componentRowPage} aria-busy={working !== null}>
       {own === undefined || dashboard === null
         ? <p className={css.boardEmpty} role="status">{t('board.componentsUnavailable')}</p>
-        : <ComponentPage {...pageOf(own, dashboard)} headed onOpen={other => pages.open(other.entryId, 'configuration')} />}
+        : <ComponentPage {...pageOf(own, dashboard)} headed head={props.head} onOpen={other => pages.open(other.entryId, 'configuration')} />}
       {details}
     </section>
   }
@@ -368,7 +380,7 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
       <input type="search" value={query} placeholder={t('board.search')} aria-label={t('board.search')} onChange={event => setQuery(event.target.value)} />
     </label>}
     {sourceRows.length > 0 ? <div className={css.boardGroup}>
-      <div className={css.boardGroupHead}><h3>{t('board.sources')}</h3><span>{count(sourceItems)}</span></div>
+      <div className={css.boardGroupHead}><Heading group>{t('board.sources')}</Heading><span>{count(sourceItems)}</span></div>
       {sourceRows}
     </div> : needle === '' && props.systemPending === true ? placeholders(3) : null}
     {groups}

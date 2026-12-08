@@ -26,6 +26,7 @@ import { AdvancedSection, SelectRow, SettingRow, ToggleRow } from './settings-co
 import { PanelActions, useLive, useScope, useStaged, WriteFailure } from './settings-panel.tsx'
 import { SKILLS_PACKAGE, SkillsSettings } from './skills-settings.tsx'
 import { TaskAgentModelRows, useTaskAgentModel } from './task-agent-model.tsx'
+import { Heading } from './heading-level.tsx'
 
 export const RUNTIME_PACKAGE = 'dsh-mnemon-source-runtime'
 export const DOCUMENTS_PACKAGE = 'dsh-mnemon-source-documents'
@@ -143,7 +144,7 @@ export function RuntimeSettings(props: ShippedSettingsServices & { page: MemoryC
   return <>
     <section className={css.panelSection} aria-labelledby={`${baseId}-scope-heading`}>
       <div className={css.panelHeading}>
-        <h3 id={`${baseId}-scope-heading`}>{t('config.runtimeSectionScope')}</h3>
+        <Heading id={`${baseId}-scope-heading`}>{t('config.runtimeSectionScope')}</Heading>
       </div>
       <div className={css.rows}>
         <div data-settings-section="user-scope">
@@ -177,7 +178,7 @@ export function RuntimeSettings(props: ShippedSettingsServices & { page: MemoryC
     </section>
     <section className={css.panelSection} data-settings-section="limits" aria-labelledby="mnemon-runtime-limits">
       <div className={css.panelHeading}>
-        <h3 id="mnemon-runtime-limits">{t('config.runtimeLimitsTitle')}</h3>
+        <Heading id="mnemon-runtime-limits">{t('config.runtimeLimitsTitle')}</Heading>
         <p id="mnemon-runtime-limits-hint">{t('config.runtimeLimitsHint', { user: RUNTIME_MEMORY_LIMITS.user / 1024, memory: RUNTIME_MEMORY_LIMITS.memory / 1024 })}</p>
       </div>
       <div className={css.rows}>
@@ -242,43 +243,34 @@ export function DocumentsSettings(props: ShippedSettingsServices & { page: Memor
   const parsedLimit = documentsLimitValue(capacity.draft.limitBytes)
   const invalid = parsedLimit === undefined
   const equiv = formatByteEquivalent(parsedLimit)
-  return <>
-    <section className={css.panelSection} data-settings-section="documents-scope" aria-labelledby={`${baseId}-scope-heading`}>
-      <div className={css.panelHeading}>
-        <h3 id={`${baseId}-scope-heading`}>{t('config.documentsScopeSection')}</h3>
-        <p>{t('config.componentScopeSwitchHint')}</p>
-      </div>
-      <div className={css.rows}>
+  return <section className={css.panelSection} aria-label={page.component.label}>
+    <div className={css.rows}>
+      <div data-settings-section="documents-scope">
         <SelectRow id="mnemon-documents-modal-scope" label={t('config.documentsScopeTitle')} value={documentsScope.value} disabled={disabled} onChange={documentsScope.set} options={[
           { value: 'storage', label: t('config.componentScopeStorage'), detail: t('config.documentsScopeStorageHint') },
           { value: 'global', label: t('config.componentScopeGlobal'), detail: t('config.documentsScopeGlobalHint') },
         ]} />
+        <div className={css.rowDetail}><p className={css.panelNote}>{t('config.componentScopeSwitchHint')}</p></div>
       </div>
-      <WriteFailure error={documentsScope.failed} t={t} />
-    </section>
-    <section className={css.panelSection} data-settings-section="capacity" aria-labelledby="mnemon-documents-limits">
-      <div className={css.panelHeading}>
-        <h3 id="mnemon-documents-limits">{t('config.documentsLimitsTitle')}</h3>
-        <p id="mnemon-documents-limits-hint">{t('config.documentsLimitsHint', {
+      <div data-settings-section="capacity">
+        <SettingRow htmlFor={`${baseId}-limit`} title={t('config.documents.limitBytes')} hint={<span id={`${baseId}-limit-hint`}>{t('config.documentsLimitsHint', {
           defaultMiB: DOCUMENTS_DEFAULT_LIMIT_BYTES / (1024 * 1024),
           maxMiB: DOCUMENTS_MAX_LIMIT_BYTES / (1024 * 1024),
-        })}</p>
-      </div>
-      <div className={css.rows}>
-        <SettingRow htmlFor={`${baseId}-limit`} title={t('config.documents.limitBytes')}>
+        })}</span>}>
           {equiv !== null && <span className={css.inputEquiv} aria-hidden="true">{equiv}</span>}
           <input id={`${baseId}-limit`} className={css.numberInput} type="number" min="1" max={DOCUMENTS_MAX_LIMIT_BYTES} step="1" inputMode="numeric"
-            value={capacity.draft.limitBytes} disabled={disabled || capacity.saving} aria-describedby="mnemon-documents-limits-hint"
+            value={capacity.draft.limitBytes} disabled={disabled || capacity.saving} aria-describedby={`${baseId}-limit-hint`}
             aria-invalid={invalid}
             onChange={event => capacity.edit({ limitBytes: event.target.value })} />
         </SettingRow>
       </div>
-      <PanelActions dirty={capacity.dirty} saving={capacity.saving} applied={capacity.applied} failed={capacity.failed} disabled={disabled} t={t}
-        note={t('config.documentsLimitsApply')}
-        invalid={invalid ? t('config.documentsLimitInvalid', { field: t('config.documents.limitBytes'), max: DOCUMENTS_MAX_LIMIT_BYTES }) : null}
-        onDiscard={capacity.discard} onApply={() => { void capacity.apply() }} />
-    </section>
-  </>
+    </div>
+    <WriteFailure error={documentsScope.failed} t={t} />
+    <PanelActions dirty={capacity.dirty} saving={capacity.saving} applied={capacity.applied} failed={capacity.failed} disabled={disabled} t={t}
+      note={t('config.documentsLimitsApply')}
+      invalid={invalid ? t('config.documentsLimitInvalid', { field: t('config.documents.limitBytes'), max: DOCUMENTS_MAX_LIMIT_BYTES }) : null}
+      onDiscard={capacity.discard} onApply={() => { void capacity.apply() }} />
+  </section>
 }
 
 type ReviewChoice = Pick<ResolvedIdleReviewConfig, 'enabled' | 'silent' | 'runtimeMemory' | 'persistWatermark' | 'provider' | 'fallback' | 'agentTeams'>
@@ -351,7 +343,7 @@ export function ThreeTierSettings(props: ShippedSettingsServices & { page: Memor
   const disabled = !page.writable || snapshot.status === 'loading' || !snapshot.writable
   return <section className={css.panelSection} aria-labelledby="mnemon-three-tier-background">
     <div className={css.panelHeading}>
-      <h3 id="mnemon-three-tier-background">{t('config.backgroundTitle')}</h3>
+      <Heading id="mnemon-three-tier-background">{t('config.backgroundTitle')}</Heading>
       <p>{t('config.backgroundDescription')}</p>
       {taskAgent.catalog.state === 'loading' && <span className={css.miniSpinner} aria-hidden="true" />}
     </div>

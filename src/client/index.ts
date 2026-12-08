@@ -20,6 +20,8 @@ import { MnemonTurnTail } from './MnemonTurnTail.tsx'
 import { SkillTurnTail } from './SkillTurnTail.tsx'
 import { isSkillsPage, mountSkillsPanel, SkillsPanelSeat } from './skills-panel.tsx'
 import { MnemonPluginActions, MNEMON_PACKAGE_NAME } from './MnemonPluginActions.tsx'
+import { MnemonRowHead, MnemonRowHeadSeat } from './row-head.tsx'
+import { MnemonSettingsTabSeat } from './settings-tab-seat.ts'
 import { MnemonSaveAction } from './MnemonSaveAction.tsx'
 import { MnemonActionSeat } from './action-seat.ts'
 import { MnemonComponentListSeat } from './component-list-seat.ts'
@@ -393,6 +395,8 @@ export function apply(rawContext: unknown): void {
   ctx.effect(() => reopenAfterStarterUpdate(seats.workspace), 'dsh-mnemon: reopen after a Starter update')
   const componentSettingsDirectory = createComponentSettingsDirectory(ctx)
   const componentHost = createComponentHosts({ scope: settings, connection: ctx.connection, componentChanges: seats.components })
+  const rowHead = new MnemonRowHeadSeat()
+  const settingsTab = new MnemonSettingsTabSeat()
   const configurationServices = () => ({
     componentSettingsDirectory,
     componentHost,
@@ -416,14 +420,14 @@ export function apply(rawContext: unknown): void {
     children: {
       [MNEMON_COMPONENT_SETTINGS_SLOT]: { kind: 'keyed', scope: 'root' },
     },
-    inject: () => ({ ...configurationServices(), renderContributed }),
+    inject: () => ({ ...configurationServices(), settingsTab, renderContributed }),
   }, MnemonSettingsHost))
   for (const { rowId, packageName } of STARTER_COMPONENT_ROWS) {
     ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
       name: 'plugins.row.config',
       key: `${MNEMON_PACKAGE_NAME}#${rowId}`,
       locale: namespace,
-      inject: () => ({ ...configurationServices(), component: packageName, renderContributed }),
+      inject: () => ({ ...configurationServices(), component: packageName, rowHead, renderContributed }),
     }, MnemonComponentRowHost))
   }
   ctx.effect(() => installShippedComponentSettings(ctx, { scope: settings, skillsScope: skillsSettings, connection: ctx.connection, directoryPicker: directoryPicker(ctx), t: translate }), 'dsh-mnemon: shipped component settings')
@@ -434,6 +438,12 @@ export function apply(rawContext: unknown): void {
     locale: namespace,
     inject: () => ({ workspace: seats.workspace, componentList: seats.componentList, t: translate }),
   }, MnemonPluginActions))
+  ctx.slots.inject('plugins.detail.badge', () => ctx.slots.register({
+    name: 'plugins.detail.badge',
+    id: 'dsh-mnemon/component-head',
+    locale: namespace,
+    inject: () => ({ seat: rowHead }),
+  }, MnemonRowHead))
 
   const active = new Map<InteractionUnitKey, () => void>()
   const reconcile = (): void => {
