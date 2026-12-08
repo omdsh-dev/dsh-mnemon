@@ -367,7 +367,7 @@ button.readSourceCard:hover { background: var(--mn-hover); }
 /* Settings sections rendered inside ComponentPage (outside .shell). */
 .smoothChevron { transition: transform 160ms var(--ds-ease-in-out, cubic-bezier(.4, 0, .2, 1)); }
 .embeddingManagedBody { display: flex; min-width: 0; flex-direction: column; gap: 12px; padding-top: 4px; }
-.settingsSection { padding-top: 16px; }
+.settingsSection { border-top: .5px solid var(--dsw-alias-border-l2); padding-top: 20px; }
 .settingsPolicy,
 .settingsRecall {
   --mn-layer-1: var(--dsw-alias-bg-layer-1);
