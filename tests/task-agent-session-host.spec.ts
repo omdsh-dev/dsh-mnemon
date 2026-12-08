@@ -954,6 +954,84 @@ it.skipIf(!managedActivations)('archives orphaned blank task shells and interrup
   expect(archived).not.toContain(completed.sessionId)
   expect(archived).not.toContain(completed.runId)
 }, 30_000)
+
+it.skipIf(!managedActivations)('reads startup cleanup candidates without repeating persistence store listings (issue 800)', async () => {
+  const h = await host()
+  const archived: string[] = []
+  const agents = h.ctx as unknown as {
+    agents: {
+      create(options: object): Promise<{ agent: HostAgent; dispose(): Promise<void> }>
+    }
+  }
+  const uid = (n: number) => `80000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+  const crashedRunIds = [1, 2, 3].map(n => `mnemon-run-v1-${uid(n)}`)
+  const completedRunIds = [4, 5, 6].map(n => `mnemon-run-v1-${uid(n)}`)
+  const blankTaskId = `mnemon-task-v1-${uid(7)}`
+
+  for (const id of crashedRunIds) {
+    const run = await agents.agents.create({
+      sessionId: SessionId(id),
+      meta: { cwd: h.f.workspace, origin: 'subagent', parentSession: 'plain', delegationDepth: 1 },
+      agentOptions: { provider: 'scripted', model: 'fixture' },
+    })
+    run.agent.session.append?.('user/message', createUserMessage({
+      content: [{ type: 'text', text: '[dsh-mnemon:delegated write]\nInterrupted mid-turn.' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    run.agent.session.append?.('turn/start', { turn: 1 })
+    await run.dispose()
+  }
+
+  for (const id of completedRunIds) {
+    const run = await agents.agents.create({
+      sessionId: SessionId(id),
+      meta: { cwd: h.f.workspace, origin: 'subagent', parentSession: 'plain', delegationDepth: 1 },
+      agentOptions: { provider: 'scripted', model: 'fixture' },
+    })
+    run.agent.session.append?.('user/message', createUserMessage({
+      content: [{ type: 'text', text: '[dsh-mnemon:delegated write]\nCompleted write.' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    run.agent.session.append?.('turn/start', { turn: 1 })
+    run.agent.session.append?.('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await run.dispose()
+  }
+
+  const blankTask = await agents.agents.create({
+    sessionId: SessionId(blankTaskId),
+    meta: { cwd: h.f.workspace },
+    agentOptions: { provider: 'scripted', model: 'fixture' },
+  })
+  blankTask.agent.session.append?.('permission/preset', { preset: 'auto' })
+  await blankTask.dispose()
+
+  const persistence = h.ctx.get('sessionPersistence') as { list: (...args: unknown[]) => Promise<unknown> }
+  const query = h.ctx.get('sessionQuery') as {
+    observeSession: (...args: unknown[]) => Promise<unknown>
+    readSession: (...args: unknown[]) => Promise<unknown>
+  }
+  const listSpy = vi.spyOn(persistence, 'list')
+  const observeSpy = vi.spyOn(query, 'observeSession')
+  const readSpy = vi.spyOn(query, 'readSession')
+
+  h.ctx.provide('workspaceRegistry', {
+    get: (id: string) => id === 'ws-1' ? { id: 'ws-1', path: h.f.workspace, title: 'Workspace', sessionIds: ['plain'] } : undefined,
+    list: () => [{ id: 'ws-1', path: h.f.workspace, title: 'Workspace', sessionIds: ['plain'] }],
+    get archivedSessionIds() { return archived },
+    archiveSession: async (sessionId: string) => {
+      if (!archived.includes(sessionId)) archived.push(sessionId)
+    },
+  })
+  h.restartMnemon()
+  await vi.waitFor(() => {
+    expect(archived).toEqual(expect.arrayContaining([...crashedRunIds, blankTaskId]))
+  }, { timeout: 5_000 })
+  expect(listSpy).toHaveBeenCalledTimes(1)
+  expect(observeSpy).toHaveBeenCalledTimes(crashedRunIds.length + completedRunIds.length + 1)
+  expect(readSpy).not.toHaveBeenCalled()
+  for (const id of completedRunIds) expect(archived).not.toContain(id)
+  expect(archived).not.toContain('plain')
+}, 30_000)
 })
 
 describe('agent ownership host', () => {

@@ -2142,4 +2142,38 @@ describe('Mnemon DSH lifecycle integration', () => {
       value.stop()
     }
   })
+
+  it('reads cold skill activity through observeSession without calling readSession and disposes its lease', async () => {
+    let disposed = false
+    const observeSession = vi.fn(async (sessionId: string, options?: { projectionMode?: 'all' | 'none' }) => {
+      expect(options).toEqual({ projectionMode: 'none' })
+      return {
+        source: 'prepared' as const,
+        header: { id: sessionId, cwd: '/workspace' },
+        inheritedEventCount: 0,
+        events: [],
+        [Symbol.dispose]() { disposed = true },
+      }
+    })
+    const readSession = vi.fn(async () => { throw new Error('readSession should not be called') })
+    const activity = vi.fn(async (agent: HostAgent, events?: readonly unknown[]) => {
+      expect(disposed).toBe(false)
+      expect(agent.id).toBe('cold-session')
+      expect(agent.session.header).toEqual({ id: 'cold-session', cwd: '/workspace' })
+      expect(events).toEqual([])
+      return { available: true, turns: [], reviews: [] }
+    })
+    const ctx = {
+      agents: { get: () => undefined },
+      subagents: { getProvider: () => undefined },
+      get: (name: string) => name === 'sessionQuery' ? { observeSession, readSession } : undefined,
+      on: () => () => undefined,
+    }
+    const lifecycle = new MnemonLifecycle(ctx as never, {} as never, resolveConfig({}), {} as never)
+    lifecycle.useSkillEvolution({ activity } as never)
+    await expect(lifecycle.skillActivity('cold-session')).resolves.toEqual({ available: true, turns: [], reviews: [] })
+    expect(observeSession).toHaveBeenCalledTimes(1)
+    expect(readSession).not.toHaveBeenCalled()
+    expect(disposed).toBe(true)
+  })
 })

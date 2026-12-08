@@ -185,6 +185,160 @@ describe('dsh-mnemon plugin composition', () => {
     expect(routes.size).toBe(0)
   })
 
+  it('catches up overdue automatic Git backup on startup without a credentials service (#793)', { timeout: 30_000 }, async () => {
+    if (spawnSync('git', ['--version']).status !== 0) return
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const dir = dataDir()
+    const remote = dataDir()
+    expect(spawnSync('git', ['init', '--bare', remote]).status).toBe(0)
+    mkdirSync(join(dir, 'state', 'sync'), { recursive: true })
+    writeFileSync(join(dir, 'state', 'sync-git.json'), JSON.stringify({
+      repoUrl: remote,
+      branch: 'mnemon-sync',
+      subdir: 'mnemon/',
+      autoBackupMinutes: 1440,
+    }))
+    const overdueAt = '2026-11-12T00:00:00.000Z'
+    writeFileSync(join(dir, 'state', 'sync', 'last-run.json'), JSON.stringify({
+      at: overdueAt,
+      kind: 'sync',
+      commit: '0'.repeat(40),
+      pushed: true,
+    }))
+
+    const root = new Context()
+    releases.push(() => root.fiber.dispose())
+    const stub = context()
+    const handlers = new Map<string, (endpoint: string, payload: unknown) => Promise<unknown>>()
+    root.provide('connection', {
+      rpc: {
+        handle: (channel: string, handler: (endpoint: string, payload: unknown) => Promise<unknown>) => {
+          handlers.set(channel, handler)
+          return () => { handlers.delete(channel) }
+        },
+      },
+    })
+    root.provide('webServer', { register: () => () => {} })
+    for (const name of ['tools', 'commands', 'settings', 'agents', 'subagents'] as const) root.provide(name, stub.ctx[name])
+
+    const host = await root.plugin({ inject, apply: ctx => apply(ctx, { dataDir: dir, syncEnabled: true }) })
+    await vi.waitFor(() => {
+      expect(warn).not.toHaveBeenCalledWith('dsh-mnemon: automatic Git backup failed', expect.anything())
+      const last = JSON.parse(readFileSync(join(dir, 'state', 'sync', 'last-run.json'), 'utf8')) as { at: string; pushed: boolean; commit: string }
+      expect(last.at).not.toBe(overdueAt)
+      expect(last.pushed).toBe(true)
+      expect(last.commit).toMatch(/^[a-f0-9]{40}$/u)
+    }, { timeout: 20_000 })
+    expect(spawnSync('git', ['show', 'mnemon-sync:mnemon/manifest.json'], { cwd: remote, encoding: 'utf8' }).status).toBe(0)
+    expect(warn).not.toHaveBeenCalledWith('dsh-mnemon: automatic Git backup failed', expect.anything())
+
+    const syncHandler = handlers.get('/dsh-mnemon-sync')
+    expect(syncHandler).toBeDefined()
+    await expect(syncHandler!('status', {})).resolves.toMatchObject({
+      ok: true,
+      value: { enabled: true, configured: true },
+    })
+    await expect(syncHandler!('github-status', {})).resolves.toMatchObject({
+      ok: true,
+      value: { available: false, signedIn: false, writable: false },
+    })
+    await host.dispose()
+  })
+
+  it('defers overdue automatic Git backup until Loader readiness so startup credentials are active (#793)', { timeout: 30_000 }, async () => {
+    if (spawnSync('git', ['--version']).status !== 0) return
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const dir = dataDir()
+    const remote = dataDir()
+    expect(spawnSync('git', ['init', '--bare', remote]).status).toBe(0)
+    mkdirSync(join(dir, 'state', 'sync'), { recursive: true })
+    writeFileSync(join(dir, 'state', 'sync-git.json'), JSON.stringify({
+      repoUrl: remote,
+      branch: 'mnemon-sync',
+      subdir: 'mnemon/',
+      autoBackupMinutes: 1440,
+    }))
+    const overdueAt = '2026-11-12T00:00:00.000Z'
+    writeFileSync(join(dir, 'state', 'sync', 'last-run.json'), JSON.stringify({
+      at: overdueAt,
+      kind: 'sync',
+      commit: '0'.repeat(40),
+      pushed: true,
+    }))
+
+    const root = new Context()
+    releases.push(() => root.fiber.dispose())
+    const stub = context()
+    const ready = Promise.withResolvers<void>()
+    root.provide('loader', { await: () => ready.promise })
+    for (const name of ['tools', 'commands', 'settings', 'agents', 'subagents'] as const) root.provide(name, stub.ctx[name])
+
+    const host = await root.plugin({ inject, apply: ctx => apply(ctx, { dataDir: dir, syncEnabled: true }) })
+    await new Promise(resolve => setTimeout(resolve, 60))
+    expect(warn).not.toHaveBeenCalledWith('dsh-mnemon: automatic Git backup failed', expect.anything())
+    expect((JSON.parse(readFileSync(join(dir, 'state', 'sync', 'last-run.json'), 'utf8')) as { at: string }).at).toBe(overdueAt)
+
+    const readRecord = vi.fn(async () => undefined)
+    await root.plugin({
+      apply: ctx => {
+        ctx.provide('credentials', {
+          readRecord,
+          describeRecord: async () => ({ configured: false, writable: true }),
+          modifyRecord: async () => undefined,
+          deleteRecord: async () => undefined,
+        })
+      },
+    })
+    ready.resolve()
+
+    await vi.waitFor(() => {
+      const last = JSON.parse(readFileSync(join(dir, 'state', 'sync', 'last-run.json'), 'utf8')) as { at: string; pushed: boolean }
+      expect(last.at).not.toBe(overdueAt)
+      expect(last.pushed).toBe(true)
+    }, { timeout: 20_000 })
+    expect(readRecord).toHaveBeenCalledWith('dsh-mnemon/github')
+    expect(warn).not.toHaveBeenCalledWith('dsh-mnemon: automatic Git backup failed', expect.anything())
+    await host.dispose()
+  })
+
+  it('reports unavailable credentials cleanly from settings RPC when no credentials service is provided (#793)', async () => {
+    const root = new Context()
+    releases.push(() => root.fiber.dispose())
+    const stub = context()
+    const entry = { id: 'mnemon', options: { id: 'mnemon', config: {} } }
+    stub.forms.describe.mockReturnValue([{ ns: 'mnemon', value: {}, base: {}, user: {}, revision: 1, applies: 'live' }])
+    root.provide('configEditor', { entries: () => [entry] })
+    const handlers = new Map<string, (endpoint: string, payload: unknown) => Promise<unknown>>()
+    root.provide('connection', {
+      rpc: {
+        handle: (channel: string, handler: (endpoint: string, payload: unknown) => Promise<unknown>) => {
+          handlers.set(channel, handler)
+          return () => { handlers.delete(channel) }
+        },
+      },
+    })
+    root.provide('webServer', { register: () => () => {} })
+    for (const name of ['tools', 'commands', 'settings', 'agents', 'subagents'] as const) root.provide(name, stub.ctx[name])
+
+    const host = await root.plugin({
+      inject,
+      apply: ctx => {
+        Object.assign(ctx.fiber, { entry })
+        apply(ctx, { dataDir: dataDir() })
+      },
+    })
+    const settingsHandler = handlers.get('/dsh-mnemon-settings')
+    expect(settingsHandler).toBeDefined()
+    await expect(settingsHandler!('mutate', {
+      namespace: 'mnemon',
+      ops: [{ op: 'set', path: ['embedding'], value: { enabled: true, endpoint: 'https://embed.example/v1', model: 'm1', apiKey: 'sk-test' } }],
+    })).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('DSH credentials storage is unavailable') },
+    })
+    await host.dispose()
+  })
+
   it('keeps the installed DSH release family coherent', () => {
     // Every direct DSH package and locked DSH package follows one release, the development
     // baseline, which is one of the hosts the Starter states it runs on.

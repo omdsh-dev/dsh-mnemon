@@ -681,6 +681,72 @@ describe('automatic Git backup', () => {
     expect(scheduler.snapshot().nextAt).toBe('2026-11-30T13:00:00.000Z')
     stop()
   })
+
+  it('defers overdue startup catch-up until readiness settles and applies refreshes after ready (#793)', async () => {
+    const time = clock('2026-11-30T12:00:00.000Z')
+    const state: Harness = {
+      minutes: 4320, repoUrl: '/srv/memory.git', syncEnabled: true, writeEnabled: true,
+      pushes: 0, pushed: true, committed: true,
+      lastRun: { at: '2026-11-14T09:09:26.478Z', kind: 'sync', commit: 'f26527c0', pushed: true },
+    }
+    const ready = Promise.withResolvers<void>()
+    const scheduler = new MnemonAutoBackupScheduler(runtimeFor(state, time.now), time.now)
+    const stop = scheduler.start(ready.promise)
+
+    expect(scheduler.snapshot()).toEqual({ available: true })
+    await vi.advanceTimersByTimeAsync(10 * MINUTE)
+    expect(state.pushes).toBe(0)
+
+    state.minutes = 60
+    scheduler.refresh()
+    await vi.advanceTimersByTimeAsync(10 * MINUTE)
+    expect(state.pushes).toBe(0)
+
+    ready.resolve()
+    await Promise.resolve()
+    expect(scheduler.snapshot()).toEqual({ available: true, nextAt: '2026-11-30T12:00:00.000Z' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state.pushes).toBe(1)
+    expect(scheduler.snapshot()).toMatchObject({ available: true, lastPushed: true, nextAt: '2026-11-30T13:00:00.000Z' })
+    stop()
+  })
+
+  it('does not schedule if stopped before startup readiness settles (#793)', async () => {
+    const time = clock('2026-11-30T12:00:00.000Z')
+    const state: Harness = {
+      minutes: 60, repoUrl: '/srv/memory.git', syncEnabled: true, writeEnabled: true,
+      pushes: 0, pushed: true, committed: true,
+      lastRun: { at: '2026-11-14T09:09:26.478Z', kind: 'sync', commit: 'f26527c0', pushed: true },
+    }
+    const ready = Promise.withResolvers<void>()
+    const scheduler = new MnemonAutoBackupScheduler(runtimeFor(state, time.now), time.now)
+    const stop = scheduler.start(ready.promise)
+    stop()
+
+    ready.resolve()
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(10 * MINUTE)
+    expect(state.pushes).toBe(0)
+    expect(scheduler.snapshot()).toEqual({ available: false })
+  })
+
+  it('still activates scheduling when startup readiness rejects (#793)', async () => {
+    const time = clock('2026-11-30T12:00:00.000Z')
+    const state: Harness = {
+      minutes: 60, repoUrl: '/srv/memory.git', syncEnabled: true, writeEnabled: true,
+      pushes: 0, pushed: true, committed: true,
+      lastRun: { at: '2026-11-14T09:09:26.478Z', kind: 'sync', commit: 'f26527c0', pushed: true },
+    }
+    const ready = Promise.withResolvers<void>()
+    const scheduler = new MnemonAutoBackupScheduler(runtimeFor(state, time.now), time.now)
+    const stop = scheduler.start(ready.promise)
+
+    ready.reject(new Error('optional plugin failed'))
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state.pushes).toBe(1)
+    stop()
+  })
 })
 
 describe.skipIf(!gitAvailable)('Mnemon Git sync over RPC', { timeout: 90_000 }, () => {

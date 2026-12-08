@@ -41,6 +41,7 @@ dsh-mnemon 为 DeepSeek Harness 提供三类记忆：每一轮都会用到的**�
 
 ## 最新变化
 
+- 「存入记忆」的自动保存会显示耗时，关闭再打开仍可查看结果。DSH 启动就绪后会补跑已到期的 Git 备份，无需凭据的本地仓库也可正常备份。 [v0.5.63](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.63)
 - `/mnemon` 随配置中的语言偏好切换，新生成的技能建议也采用所选语言。Mnemon Native CLI 崩溃时，记忆空间会显示实际调用的程序和退出原因。 [v0.5.62](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.62)
 - DSH 0.2.3-alpha.3 的 PTC 会话按权限展示记忆工具，只读会话跳过写入型复盘。DSH 无法弹出必要的写入确认时，Mnemon 会说明原因。文档工作区被移走后，其他记忆来源仍可使用。 [v0.5.61](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.61)
 - 生成带附件的技能草案时，如果回传的 JSON 格式有误，同一子代理有一次重新提交结果的机会。附件列表后多写右花括号时，提示会指出具体错误。[v0.5.60](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.60)
