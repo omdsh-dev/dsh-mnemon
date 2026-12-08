@@ -2362,6 +2362,19 @@ describe('Phase 1 converged settings, deep-linking, and lent component host', ()
     ]))
   })
 
+  it('lists the two Project Documents settings with their hints and no section headings, keeping both deep-link targets', () => {
+    const scope = liveSettingsScope<Config>(readySnapshot({}))
+    render(<DocumentsSettings scope={scope} page={page(DOCUMENTS_PACKAGE, { language: 'en' })} t={translateEn} />)
+
+    expect(screen.queryAllByRole('heading')).toEqual([])
+    expect(screen.getByText('Kept in the selected storage root alongside MEMORY.md')).toBeTruthy()
+    expect(screen.getByText('Total ceiling for active Documents (default 10 MiB, max 100 MiB).')).toBeTruthy()
+    const scopeTarget = document.querySelector<HTMLElement>('[data-settings-section="documents-scope"]')!
+    expect(selector('Project Documents scope', scopeTarget)).toBeTruthy()
+    const capacityTarget = document.querySelector<HTMLElement>('[data-settings-section="capacity"]')!
+    expect(within(capacityTarget).getByLabelText(translateEn('config.documents.limitBytes'))).toBeTruthy()
+  })
+
   it('aligns RuntimeSettings and DocumentsSettings numeric inputs as compact horizontal SettingRows', () => {
     const scope = liveSettingsScope<Config>(readySnapshot({
       runtimeMemory: { inheritToSubagents: true, userLimitBytes: 12_000, memoryLimitBytes: 24_000 },

@@ -242,43 +242,34 @@ export function DocumentsSettings(props: ShippedSettingsServices & { page: Memor
   const parsedLimit = documentsLimitValue(capacity.draft.limitBytes)
   const invalid = parsedLimit === undefined
   const equiv = formatByteEquivalent(parsedLimit)
-  return <>
-    <section className={css.panelSection} data-settings-section="documents-scope" aria-labelledby={`${baseId}-scope-heading`}>
-      <div className={css.panelHeading}>
-        <h3 id={`${baseId}-scope-heading`}>{t('config.documentsScopeSection')}</h3>
-        <p>{t('config.componentScopeSwitchHint')}</p>
-      </div>
-      <div className={css.rows}>
+  return <section className={css.panelSection} aria-label={page.component.label}>
+    <div className={css.rows}>
+      <div data-settings-section="documents-scope">
         <SelectRow id="mnemon-documents-modal-scope" label={t('config.documentsScopeTitle')} value={documentsScope.value} disabled={disabled} onChange={documentsScope.set} options={[
           { value: 'storage', label: t('config.componentScopeStorage'), detail: t('config.documentsScopeStorageHint') },
           { value: 'global', label: t('config.componentScopeGlobal'), detail: t('config.documentsScopeGlobalHint') },
         ]} />
+        <div className={css.rowDetail}><p className={css.panelNote}>{t('config.componentScopeSwitchHint')}</p></div>
       </div>
-      <WriteFailure error={documentsScope.failed} t={t} />
-    </section>
-    <section className={css.panelSection} data-settings-section="capacity" aria-labelledby="mnemon-documents-limits">
-      <div className={css.panelHeading}>
-        <h3 id="mnemon-documents-limits">{t('config.documentsLimitsTitle')}</h3>
-        <p id="mnemon-documents-limits-hint">{t('config.documentsLimitsHint', {
+      <div data-settings-section="capacity">
+        <SettingRow htmlFor={`${baseId}-limit`} title={t('config.documents.limitBytes')} hint={<span id={`${baseId}-limit-hint`}>{t('config.documentsLimitsHint', {
           defaultMiB: DOCUMENTS_DEFAULT_LIMIT_BYTES / (1024 * 1024),
           maxMiB: DOCUMENTS_MAX_LIMIT_BYTES / (1024 * 1024),
-        })}</p>
-      </div>
-      <div className={css.rows}>
-        <SettingRow htmlFor={`${baseId}-limit`} title={t('config.documents.limitBytes')}>
+        })}</span>}>
           {equiv !== null && <span className={css.inputEquiv} aria-hidden="true">{equiv}</span>}
           <input id={`${baseId}-limit`} className={css.numberInput} type="number" min="1" max={DOCUMENTS_MAX_LIMIT_BYTES} step="1" inputMode="numeric"
-            value={capacity.draft.limitBytes} disabled={disabled || capacity.saving} aria-describedby="mnemon-documents-limits-hint"
+            value={capacity.draft.limitBytes} disabled={disabled || capacity.saving} aria-describedby={`${baseId}-limit-hint`}
             aria-invalid={invalid}
             onChange={event => capacity.edit({ limitBytes: event.target.value })} />
         </SettingRow>
       </div>
-      <PanelActions dirty={capacity.dirty} saving={capacity.saving} applied={capacity.applied} failed={capacity.failed} disabled={disabled} t={t}
-        note={t('config.documentsLimitsApply')}
-        invalid={invalid ? t('config.documentsLimitInvalid', { field: t('config.documents.limitBytes'), max: DOCUMENTS_MAX_LIMIT_BYTES }) : null}
-        onDiscard={capacity.discard} onApply={() => { void capacity.apply() }} />
-    </section>
-  </>
+    </div>
+    <WriteFailure error={documentsScope.failed} t={t} />
+    <PanelActions dirty={capacity.dirty} saving={capacity.saving} applied={capacity.applied} failed={capacity.failed} disabled={disabled} t={t}
+      note={t('config.documentsLimitsApply')}
+      invalid={invalid ? t('config.documentsLimitInvalid', { field: t('config.documents.limitBytes'), max: DOCUMENTS_MAX_LIMIT_BYTES }) : null}
+      onDiscard={capacity.discard} onApply={() => { void capacity.apply() }} />
+  </section>
 }
 
 type ReviewChoice = Pick<ResolvedIdleReviewConfig, 'enabled' | 'silent' | 'runtimeMemory' | 'persistWatermark' | 'provider' | 'fallback' | 'agentTeams'>
