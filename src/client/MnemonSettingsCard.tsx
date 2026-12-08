@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
-import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
+import { Button, SegmentedTabs, Tag, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   normalizeDisplayMode,
   type ClientConnectionHandle,
@@ -11,7 +12,7 @@ import {
 import type { MemoryPluginEntryView } from '../host/view-protocol.ts'
 import { MnemonClient } from './api.ts'
 import { isRemoteConnection } from './remote-rpc.ts'
-import { CompositionBoard, usePageTrail, type ComponentSettingsRenderer, type LayerSettings } from './CompositionBoard.tsx'
+import { CompositionBoard, compositionUnavailable, usePageTrail, type ComponentSettingsRenderer, type LayerSettings } from './CompositionBoard.tsx'
 import { subscribeComponentPage, takeComponentPageRequest } from './component-page-request.ts'
 import { componentCopy } from './component-copy.ts'
 import { useViewFeedback } from './view-feedback.tsx'
@@ -49,6 +50,8 @@ export interface MnemonSettingsCardProps {
   component?: string
   componentList?: Pick<MnemonComponentListSeat, 'subscribe' | 'getSnapshot'>
 }
+
+type SettingsTab = 'composition' | 'storage' | 'general'
 
 const NO_CHANGE_SIGNAL: Pick<MnemonChangeSignal, 'subscribe' | 'getSnapshot' | 'bump'> = { subscribe: () => () => {}, getSnapshot: () => 0, bump: () => {} }
 const NO_COMPONENT_LIST: Pick<MnemonComponentListSeat, 'subscribe' | 'getSnapshot'> = { subscribe: () => () => {}, getSnapshot: () => undefined }
@@ -106,7 +109,10 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
     },
   }), [scope])
   const root = useRef<HTMLElement | null>(null)
-  const feedbackToast = useViewFeedback(view, root, t, language)
+  const [tab, setTab] = useState<SettingsTab>('composition')
+  const tabsId = useId()
+  const revealBoard = useCallback(() => { flushSync(() => setTab('composition')) }, [])
+  const feedbackToast = useViewFeedback(view, root, t, language, revealBoard)
   const [memorySystem, setMemorySystem] = useState<MemoryCompositionStatus | null>(null)
   const [memorySystemState, setMemorySystemState] = useState<'unavailable' | 'loading' | 'ready' | 'error'>(sharedClient === undefined ? 'unavailable' : 'loading')
   const topologyRequest = useRef(0)
@@ -182,58 +188,78 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
       {feedbackToast}
     </section>
   }
+  const tabIds = (value: SettingsTab) => ({ tab: `${tabsId}-${value}-tab`, panel: `${tabsId}-${value}-panel` })
+  const tabItem = (value: SettingsTab, label: string): SegmentedTab<SettingsTab> => ({ value, label, id: tabIds(value).tab, panelId: tabIds(value).panel })
+  const storageTab = tabItem('storage', t('config.storageTitle'))
+  const generalTab = tabItem('general', t('config.generalTab'))
+  const tabs: readonly [SegmentedTab<SettingsTab>, ...SegmentedTab<SettingsTab>[]] = compositionUnavailable(view, memorySystem)
+    ? [storageTab, generalTab]
+    : [tabItem('composition', t('config.compositionTab')), storageTab, generalTab]
+  const shownTab = tabs.some(item => item.value === tab) ? tab : tabs[0].value
+  const panelProps = (value: SettingsTab) => ({
+    role: 'tabpanel', id: tabIds(value).panel, 'aria-labelledby': tabIds(value).tab,
+    className: css.tabPanel, hidden: value !== shownTab,
+  })
   return (
     <section ref={root} className={css.page} aria-label={t('config.aria')} aria-busy={loading}>
       {readFailure}
       {loading ? <p className={css.loading} role="status">{t('common.loading')}</p> : <>
         {readOnly && <p className={css.readOnlyNotice}>{readOnlyNotice}</p>}
-        <CompositionBoard view={view} system={memorySystem} systemPending={memorySystemState === 'loading'} layers={layerSettings} readOnly={!coreSnapshot.writable} language={language} t={t}
-          pages={pages} {...(settingsRenderer === undefined ? {} : { componentSettings: settingsRenderer })} />
+        <SegmentedTabs items={tabs} value={shownTab} onChange={setTab} label={t('config.sectionTabs')} className={css.tabs} />
 
-        <section className={css.section} data-settings-section="write-confirmation" aria-labelledby="mnemon-write-confirmation-heading">
-          <div className={css.sectionHeading}><h2 id="mnemon-write-confirmation-heading">{t('config.memoryWriting')}</h2></div>
-          <div className={css.rows}>
-            <ToggleRow id="mnemon-confirm-writes" label={t('config.confirmWrites')}
-              badge={confirmWrites.value ? <Tag tone="warning">{t('config.confirmWritesBadge')}</Tag> : undefined}
-              hint={t('config.confirmWritesHint')}
-              checked={confirmWrites.value} disabled={coreDisabled} onChange={confirmWrites.set} />
-          </div>
-          <WriteFailure error={confirmWrites.failed} t={t} />
-        </section>
+        <div {...panelProps('composition')}>
+          <CompositionBoard view={view} system={memorySystem} systemPending={memorySystemState === 'loading'} layers={layerSettings} readOnly={!coreSnapshot.writable} language={language} t={t}
+            pages={pages} {...(settingsRenderer === undefined ? {} : { componentSettings: settingsRenderer })} />
+        </div>
 
-        <section className={css.section} data-settings-section="task-agent" aria-labelledby="mnemon-task-agent-heading">
-          <div className={css.sectionHeading}>
-            <h2 id="mnemon-task-agent-heading">{t('config.taskAgentSectionTitle')}</h2>
-            <p>{t('config.taskAgentSectionDescription')}</p>
-            {taskAgent.catalog.state === 'loading' && <span className={css.miniSpinner} aria-hidden="true" />}
-          </div>
-          <div className={css.rows}>
-            <TaskAgentModelRows idPrefix="mnemon-card-task-agent" mode={taskAgent.choosing ? 'fixed' : taskAgent.route.mode} route={taskAgent.route}
-              settled={taskAgent.settled} choosing={taskAgent.choosing} catalog={taskAgent.catalog.value} state={taskAgent.catalog.state}
-              error={taskAgent.catalog.error} retry={taskAgent.retry} disabled={coreDisabled} onMode={taskAgent.setMode} onRoute={taskAgent.setRoute} t={t} />
-          </div>
-          <WriteFailure error={taskAgent.failed} t={t} />
-        </section>
+        <div {...panelProps('storage')}>
+          <MnemonStorageSection scope={scope} value={coreSnapshot.value} user={coreUser} disabled={coreDisabled} dashboard={view.state.dashboard} target={target}
+            {...(sharedClient === undefined ? {} : { client: sharedClient })}
+            {...(directoryPicker === undefined ? {} : { directoryPicker })}
+            {...(connection === undefined ? {} : { connection })} {...(sessionId === undefined ? {} : { sessionId })} {...(workspaceId === undefined ? {} : { workspaceId })}
+            language={language} t={t} onOpen={(entry, section) => pages.open(entry.entryId, 'configuration', section)} onSaved={() => setTargetRevision(revision => revision + 1)}
+            onDataChanged={componentChanges.bump} />
+        </div>
 
-        <MnemonStorageSection scope={scope} value={coreSnapshot.value} user={coreUser} disabled={coreDisabled} dashboard={view.state.dashboard} target={target}
-          {...(sharedClient === undefined ? {} : { client: sharedClient })}
-          {...(directoryPicker === undefined ? {} : { directoryPicker })}
-          {...(connection === undefined ? {} : { connection })} {...(sessionId === undefined ? {} : { sessionId })} {...(workspaceId === undefined ? {} : { workspaceId })}
-          language={language} t={t} onOpen={(entry, section) => pages.open(entry.entryId, 'configuration', section)} onSaved={() => setTargetRevision(revision => revision + 1)}
-          onDataChanged={componentChanges.bump} />
+        <div {...panelProps('general')}>
+          <section className={css.section} data-settings-section="write-confirmation" aria-labelledby="mnemon-write-confirmation-heading">
+            <div className={css.sectionHeading}><h2 id="mnemon-write-confirmation-heading">{t('config.memoryWriting')}</h2></div>
+            <div className={css.rows}>
+              <ToggleRow id="mnemon-confirm-writes" label={t('config.confirmWrites')}
+                badge={confirmWrites.value ? <Tag tone="warning">{t('config.confirmWritesBadge')}</Tag> : undefined}
+                hint={t('config.confirmWritesHint')}
+                checked={confirmWrites.value} disabled={coreDisabled} onChange={confirmWrites.set} />
+            </div>
+            <WriteFailure error={confirmWrites.failed} t={t} />
+          </section>
 
-        <section className={css.section} aria-labelledby="mnemon-interface-heading">
-          <div className={css.sectionHeading}><h2 id="mnemon-interface-heading">{t('config.interfaceTitle')}</h2></div>
-          <div className={css.rows}>
-            <SelectRow id="mnemon-display" label={t('config.displayTitle')} value={display.value} disabled={coreDisabled} onChange={display.set} options={[
-              { value: 'sidebar', label: t('config.displaySidebar'), detail: t('config.displaySidebarHint') },
-              { value: 'builtin', label: t('config.displayBuiltin'), detail: t('config.displayBuiltinHint') },
-            ]} />
-            <ToggleRow id="mnemon-interaction-turn-bar" label={t('config.interactionTurnBar')} hint={t('config.interactionTurnBarHint')} checked={turnBar.value} disabled={interactionDisabled} onChange={turnBar.set} />
-            <ToggleRow id="mnemon-interaction-save-action" label={t('config.interactionSaveAction')} hint={t('config.interactionSaveActionHint')} checked={saveAction.value} disabled={interactionDisabled} onChange={saveAction.set} />
-          </div>
-          <WriteFailure error={display.failed ?? turnBar.failed ?? saveAction.failed} t={t} />
-        </section>
+          <section className={css.section} data-settings-section="task-agent" aria-labelledby="mnemon-task-agent-heading">
+            <div className={css.sectionHeading}>
+              <h2 id="mnemon-task-agent-heading">{t('config.taskAgentSectionTitle')}</h2>
+              <p>{t('config.taskAgentSectionDescription')}</p>
+              {taskAgent.catalog.state === 'loading' && <span className={css.miniSpinner} aria-hidden="true" />}
+            </div>
+            <div className={css.rows}>
+              <TaskAgentModelRows idPrefix="mnemon-card-task-agent" mode={taskAgent.choosing ? 'fixed' : taskAgent.route.mode} route={taskAgent.route}
+                settled={taskAgent.settled} choosing={taskAgent.choosing} catalog={taskAgent.catalog.value} state={taskAgent.catalog.state}
+                error={taskAgent.catalog.error} retry={taskAgent.retry} disabled={coreDisabled} onMode={taskAgent.setMode} onRoute={taskAgent.setRoute} t={t} />
+            </div>
+            <WriteFailure error={taskAgent.failed} t={t} />
+          </section>
+
+          <section className={css.section} aria-labelledby="mnemon-interface-heading">
+            <div className={css.sectionHeading}><h2 id="mnemon-interface-heading">{t('config.interfaceTitle')}</h2></div>
+            <div className={css.rows}>
+              <SelectRow id="mnemon-display" label={t('config.displayTitle')} value={display.value} disabled={coreDisabled} onChange={display.set} options={[
+                { value: 'sidebar', label: t('config.displaySidebar'), detail: t('config.displaySidebarHint') },
+                { value: 'builtin', label: t('config.displayBuiltin'), detail: t('config.displayBuiltinHint') },
+              ]} />
+              <ToggleRow id="mnemon-interaction-turn-bar" label={t('config.interactionTurnBar')} hint={t('config.interactionTurnBarHint')} checked={turnBar.value} disabled={interactionDisabled} onChange={turnBar.set} />
+              <ToggleRow id="mnemon-interaction-save-action" label={t('config.interactionSaveAction')} hint={t('config.interactionSaveActionHint')} checked={saveAction.value} disabled={interactionDisabled} onChange={saveAction.set} />
+            </div>
+            <WriteFailure error={display.failed ?? turnBar.failed ?? saveAction.failed} t={t} />
+          </section>
+        </div>
 
         {groupRowListed && <p className={css.componentListNote}>{t('config.componentListNote')}</p>}
 

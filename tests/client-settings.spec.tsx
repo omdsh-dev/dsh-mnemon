@@ -55,6 +55,7 @@ function choose(title: string, option: string, root: HTMLElement = document.body
 }
 
 const checked = (element: HTMLElement) => element.getAttribute('aria-checked') === 'true'
+const openTab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }))
 
 /** A component page's props, as the configuration hands them to the settings a component contributed. */
 function page(packageName: string, options: { enabled?: boolean; writable?: boolean; language?: string; sessionId?: string; workspaceId?: string; workspaceLabel?: string } = {}) {
@@ -248,6 +249,7 @@ describe('MnemonSettingsCard', () => {
     const mutate = rejected ? vi.fn(async () => { throw new Error('Synthetic rejection') }) : vi.fn(async () => {})
     const scope = liveSettingsScope<Config>(readySnapshot({ storageScope: 'workspace' }), mutate)
     const view = render(<MnemonSettingsCard scope={scope} />)
+    openTab('通用')
     const toggle = screen.getByRole('switch', { name: '记忆工具写入前确认' })
     expect(checked(toggle)).toBe(false)
     expect(screen.queryByText('暂停闲时整理')).toBeNull()
@@ -265,6 +267,7 @@ describe('MnemonSettingsCard', () => {
     view.unmount()
     const readOnly = settingsScope<Config>(readySnapshot({ confirmWrites: true }, { writable: false }), vi.fn())
     render(<MnemonSettingsCard scope={readOnly} t={translateEn} />)
+    openTab('General')
     expect((screen.getByRole('switch', { name: 'Confirm memory tool writes' }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText('Pauses idle review')).toBeTruthy()
   })
@@ -736,6 +739,7 @@ describe('MnemonSettingsCard', () => {
       args: { endpoint: 'task-agent-models', payload: { includeCatalog: false } },
     }))
     expect(selector('存储范围').disabled).toBe(false)
+    openTab('通用')
     const taskAgentSelectors = screen.getAllByRole('button', { name: /^任务 Agent 模型 /u }) as HTMLButtonElement[]
     expect(taskAgentSelectors).toHaveLength(2)
     for (const item of taskAgentSelectors) expect(item.disabled).toBe(false)
@@ -978,6 +982,7 @@ describe('MnemonSettingsCard', () => {
     const scope = liveSettingsScope<Config>(readySnapshot({ storageScope: 'global', ...(displayMode === undefined ? {} : { displayMode }) }), mutate)
 
     render(<MnemonSettingsCard scope={scope} />)
+    openTab('通用')
 
     const isBuiltin = displayMode === 'builtin' || displayMode === 'buildin'
     expect(selector('记忆系统入口').textContent).toBe(isBuiltin ? '会话标签页' : '侧边栏')
@@ -986,6 +991,7 @@ describe('MnemonSettingsCard', () => {
     await waitFor(() => expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['displayMode'], value: isBuiltin ? 'sidebar' : 'builtin' }]))
     expect(selector('记忆系统入口').textContent).toBe(isBuiltin ? '侧边栏' : '会话标签页')
     // Moving the storage says what it does and waits for its own Apply.
+    openTab('存储')
     choose('存储范围', '工作区')
     expect(mutate).toHaveBeenCalledTimes(1)
     expect(screen.getByText('应用后读写新位置，已有数据不会迁移')).toBeTruthy()
@@ -1349,6 +1355,7 @@ describe('MnemonSettingsCard', () => {
     expect(directoryChoice('自定义').disabled).toBe(true)
     expect((screen.getByRole('switch', { name: '启用空闲审查' }) as HTMLButtonElement).disabled).toBe(true)
     expect(selector('审查方式').disabled).toBe(true)
+    openTab('通用')
     expect(selector('记忆系统入口').disabled).toBe(true)
     expect((screen.getByRole('switch', { name: '回合记忆栏' }) as HTMLButtonElement).disabled).toBe(true)
     // The notice leads the page, above every group, as on DSH's own settings forms.
@@ -1386,6 +1393,7 @@ describe('MnemonSettingsCard', () => {
     const interactionScope = liveSettingsScope(readySnapshot({ turnBar: true, saveAction: true }), interactionMutate)
 
     const view = render(<MnemonSettingsCard scope={scope} />)
+    openTab('通用')
     expect(view.queryByLabelText('记忆工具卡')).toBeNull()
     expect(checked(view.getByRole('switch', { name: '回合记忆栏' }))).toBe(true)
     expect(checked(view.getByRole('switch', { name: '存入记忆按钮' }))).toBe(true)
@@ -1408,6 +1416,7 @@ describe('MnemonSettingsCard', () => {
       vi.fn(async () => { throw new Error('settings are locked') }))
 
     render(<MnemonSettingsCard scope={scope} interactionScope={interactionScope} />)
+    openTab('通用')
     fireEvent.click(screen.getByRole('switch', { name: '存入记忆按钮' }))
     expect((await screen.findByRole('alert')).textContent).toBe('保存失败：settings are locked')
     expect(checked(screen.getByRole('switch', { name: '存入记忆按钮' }))).toBe(true)
@@ -1844,6 +1853,7 @@ describe('centralized workspace storage settings', () => {
         render: (_entry, current) => runtime(scope, current),
       }} />)
 
+    fireEvent.click(await screen.findByRole('tab', { name: '存储' }))
     const storage = screen.getByRole('region', { name: '存储' })
     const shortcut = await within(storage).findByRole('button', { name: '运行时记忆设置' })
     expect(within(storage).getByText('每个工作区都有独立的用户画像。')).toBeTruthy()
@@ -2179,7 +2189,7 @@ describe('settings scope this-binding', () => {
 })
 
 describe('Phase 1 converged settings, deep-linking, and lent component host', () => {
-  it('promotes global taskAgentModel to a top-level MnemonSettingsCard section between CompositionBoard and Storage', async () => {
+  it('promotes global taskAgentModel to a top-level MnemonSettingsCard section on the General tab', async () => {
     const mutate = vi.fn(async () => {})
     const scope = liveSettingsScope<Config>(readySnapshot({ storageScope: 'global' }), mutate)
     const call = vi.fn(async (channel: string, endpoint: string) => {
@@ -2199,10 +2209,9 @@ describe('Phase 1 converged settings, deep-linking, and lent component host', ()
     })
     render(<MnemonSettingsCard scope={scope} connection={{ rpc: { call }, isLoopback: true } as unknown as ClientConnectionHandle} t={translateEn} />)
 
-    const taskAgentSection = document.querySelector('section[data-settings-section="task-agent"]') as HTMLElement
-    expect(taskAgentSection).not.toBeNull()
-    const storageSection = document.getElementById('mnemon-storage-heading')!.closest('section')!
-    expect(taskAgentSection.compareDocumentPosition(storageSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    fireEvent.click(await screen.findByRole('tab', { name: 'General' }))
+    const taskAgentSection = screen.getByRole('region', { name: 'Task Agent' })
+    expect(taskAgentSection.getAttribute('data-settings-section')).toBe('task-agent')
 
     choose('Task Agent model', 'Custom', taskAgentSection)
     await waitFor(() => expect(mutate).toHaveBeenCalledWith([

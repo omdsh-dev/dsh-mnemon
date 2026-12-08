@@ -179,6 +179,14 @@ export interface CompositionBoardProps {
   t: MnemonTranslate
 }
 
+function dashboardUnavailable(view: View): boolean {
+  return view.state.dashboard === null && view.state.status === 'unavailable'
+}
+
+export function compositionUnavailable(view: View, system: MemoryCompositionStatus | null): boolean {
+  return dashboardUnavailable(view) && system === null
+}
+
 export function CompositionBoard(props: CompositionBoardProps): JSX.Element | null {
   const { view, system, t, language } = props
   const localePreference = useLocalePreference(language)
@@ -189,9 +197,10 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
   const [othersOpen, setOthersOpen] = useState(false)
   const [query, setQuery] = useState('')
   const dashboard = view.state.dashboard
-  const componentsUnavailable = dashboard === null && view.state.status === 'unavailable'
+  const componentsUnavailable = dashboardUnavailable(view)
   const pageMode = props.page !== undefined
-  if (componentsUnavailable && (pageMode || system === null)) return pageMode ? <p className={css.boardEmpty} role="status">{t('board.componentsUnavailable')}</p> : null
+  if (pageMode && componentsUnavailable) return <p className={css.boardEmpty} role="status">{t('board.componentsUnavailable')}</p>
+  if (compositionUnavailable(view, system)) return null
   const name: Name = entry => componentCopy(entry, localePreference).label
   const model = dashboard === null ? undefined : componentModel(dashboard)
   const working = view.state.working

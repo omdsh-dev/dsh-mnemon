@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { useMemo, useRef } from 'react'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MnemonClient } from '../src/client/api.ts'
+import { MnemonChangeSignal } from '../src/client/change-signal.ts'
 import { CompositionBoard, type ComponentSettingsRenderer, type LayerSettings } from '../src/client/CompositionBoard.tsx'
 import { translateEn, translateZh, type MnemonTranslate } from '../src/client/locales.ts'
 import { MnemonSettingsCard } from '../src/client/MnemonSettingsCard.tsx'
@@ -593,6 +594,7 @@ describe('Memory enhancement settings', () => {
   ] as const
 
   const SYNCING: Config = { storageScope: 'global', syncEnabled: true }
+  const openStorageTab = async () => fireEvent.click(await screen.findByRole('tab', { name: '存储' }))
 
   function readyScope(value: Config = { storageScope: 'global' }) {
     return settingsScope<Config>({
@@ -760,6 +762,7 @@ describe('Memory enhancement settings', () => {
   it('offers a GitHub sign-in or an address first, and keeps the branch, directory and author under Advanced', async () => {
     const { connection } = settingsCardFixture({ github: { available: true, signedIn: false, writable: true } })
     render(<MnemonSettingsCard scope={readyScope(SYNCING)} connection={connection} />)
+    await openStorageTab()
 
     expect(await screen.findByRole('button', { name: '使用 GitHub 登录' })).toBeTruthy()
     expect(screen.getByRole('radio', { name: '仓库地址' })).toBeTruthy()
@@ -774,6 +777,7 @@ describe('Memory enhancement settings', () => {
 
     const signedIn = settingsCardFixture({ github: { available: true, signedIn: true, writable: true, login: 'octocat' } })
     render(<MnemonSettingsCard scope={readyScope(SYNCING)} connection={signedIn.connection} />)
+    await openStorageTab()
 
     expect(await screen.findByPlaceholderText('搜索仓库，或输入新仓库名')).toBeTruthy()
     expect(await screen.findByText('账号下还没有仓库，输入名称即可新建')).toBeTruthy()
@@ -784,6 +788,7 @@ describe('Memory enhancement settings', () => {
     const scope = liveSettingsScope<Config>({ status: 'ready', value: { storageScope: 'global' }, base: {}, user: {}, revision: 0, writable: true, mode: 'host' }, mutate)
     const { connection, call } = settingsCardFixture({ github: { available: true, signedIn: false, writable: true } })
     render(<MnemonSettingsCard scope={scope} connection={connection} />)
+    await openStorageTab()
 
     const offSwitch = await screen.findByRole('switch', { name: 'Git 同步' })
     expect(offSwitch.getAttribute('aria-checked')).toBe('false')
@@ -818,6 +823,7 @@ describe('Memory enhancement settings', () => {
       return answer(channel, endpoint, payload)
     })
     render(<MnemonSettingsCard scope={scope} connection={connection} />)
+    await openStorageTab()
 
     fireEvent.click(await screen.findByRole('switch', { name: 'Git 同步' }))
     expect(await screen.findByText('选择保存记忆的 Git 仓库')).toBeTruthy()
@@ -832,7 +838,74 @@ describe('Memory enhancement settings', () => {
     await waitFor(() => expect(call).toHaveBeenCalledWith('/dsh-mnemon-view', 'dashboard', {}))
     await waitFor(() => expect(screen.queryByRole('heading', { name: '记忆组合' })).toBeNull())
     expect(screen.queryByText(/dashboard failed/u)).toBeNull()
+    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['存储', '通用'])
     expect(screen.getByRole('heading', { name: '存储' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: '通用' }))
     expect(screen.getByRole('heading', { name: '界面' })).toBeTruthy()
+  })
+})
+
+describe('Settings page tabs', () => {
+  const tab = (name: string) => within(screen.getByRole('tablist', { name: 'Settings sections' })).getByRole('tab', { name })
+  const sectionTitles = () => screen.getAllByRole('heading', { level: 2 }).map(heading => heading.textContent)
+
+  const scope = () => settingsScope<Config>({ status: 'ready', value: { storageScope: 'global' }, base: {}, user: {}, revision: 0, writable: true, mode: 'host' })
+
+  it('groups the page into Composition, Storage and General tabs and opens on Composition', async () => {
+    const { connection } = fixture([threeTier, capture])
+    render(<MnemonSettingsCard scope={scope()} connection={connection} t={translateEn} language="en" />)
+
+    expect(await screen.findByRole('heading', { name: 'Memory composition' })).toBeTruthy()
+    expect(within(screen.getByRole('tablist', { name: 'Settings sections' })).getAllByRole('tab').map(item => item.textContent)).toEqual(['Composition', 'Storage', 'General'])
+    expect(tab('Composition').getAttribute('aria-selected')).toBe('true')
+    expect(sectionTitles()).toEqual(['Memory composition'])
+
+    fireEvent.click(tab('Storage'))
+    expect(tab('Storage').getAttribute('aria-selected')).toBe('true')
+    expect(sectionTitles()).toEqual(['Storage'])
+
+    fireEvent.click(tab('General'))
+    expect(sectionTitles()).toEqual(['Memory writes', 'Task Agent', 'Interface'])
+  })
+
+  it('keeps an unapplied edit when another tab is opened and closed', async () => {
+    const { connection } = fixture([threeTier, capture])
+    render(<MnemonSettingsCard scope={scope()} connection={connection} t={translateEn} language="en" />)
+    await screen.findByRole('heading', { name: 'Memory composition' })
+
+    fireEvent.click(tab('Storage'))
+    fireEvent.click(screen.getByRole('button', { name: /^Storage scope /u }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Workspace/u }))
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeTruthy()
+
+    fireEvent.click(tab('General'))
+    fireEvent.click(tab('Storage'))
+    expect(screen.getByRole('button', { name: /^Storage scope Workspace/u })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeTruthy()
+  })
+
+  it('brings the board back into view from another tab when a change made elsewhere is shown', async () => {
+    const { connection, switchElsewhere } = fixture([threeTier, capture])
+    const componentChanges = new MnemonChangeSignal()
+    const scrollIntoView = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoView
+    try {
+      render(<MnemonSettingsCard scope={scope()} connection={connection} componentChanges={componentChanges} t={translateEn} language="en" />)
+      await screen.findByRole('heading', { name: 'Memory composition' })
+      fireEvent.click(tab('Storage'))
+
+      switchElsewhere('mnemon-strategy-auto-capture', true)
+      act(() => componentChanges.bump())
+      const toast = await screen.findByRole('alert')
+      fireEvent.click(within(toast).getByRole('button', { name: 'Show' }))
+
+      expect(tab('Composition').getAttribute('aria-selected')).toBe('true')
+      expect(sectionTitles()).toEqual(['Memory composition'])
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+      expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole('region', { name: 'Memory composition' }))
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView
+    }
   })
 })
