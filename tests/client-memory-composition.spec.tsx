@@ -7,6 +7,7 @@ import { MnemonChangeSignal } from '../src/client/change-signal.ts'
 import { CompositionBoard, type ComponentSettingsRenderer, type LayerSettings } from '../src/client/CompositionBoard.tsx'
 import { translateEn, translateZh, type MnemonTranslate } from '../src/client/locales.ts'
 import { MnemonSettingsCard } from '../src/client/MnemonSettingsCard.tsx'
+import { MnemonRowHead, MnemonRowHeadSeat } from '../src/client/row-head.tsx'
 import { useViewFeedback } from '../src/client/view-feedback.tsx'
 import { useViewStore } from '../src/client/view-store.ts'
 import type { ClientConnectionHandle, Config, MemoryCompositionStatus, MemoryPluginEntryView, MemoryViewConfigurationRequest, MemoryViewDashboard, MnemonSyncGitHubStatus } from '../src/host/protocol.ts'
@@ -907,5 +908,48 @@ describe('Settings page tabs', () => {
     } finally {
       Element.prototype.scrollIntoView = originalScrollIntoView
     }
+  })
+})
+
+describe('component page head on DSH\'s row page', () => {
+  const rowSubject = (rowId: string, pkg = 'dsh-mnemon') => ({
+    kind: 'row' as const,
+    pkg: { name: pkg, installed: true, availability: 'profile' as const, official: false, enabled: true, rows: [] },
+    row: { rowId, moduleName: rowId, enabled: true },
+  })
+  const scope = () => settingsScope<Config>({ status: 'ready', value: { storageScope: 'global' }, base: {}, user: {}, revision: 0, writable: true, mode: 'host' })
+
+  it('moves the state, tags and switch beside the title and into the head actions DSH declares', async () => {
+    const seat = new MnemonRowHeadSeat()
+    const { applied, connection } = fixture([threeTier, source('runtime'), source('documents')])
+    render(<>
+      <div data-testid="title"><MnemonRowHead part="status" seat={seat} subject={rowSubject('mnemon-source-runtime')} /></div>
+      <div data-testid="actions"><MnemonRowHead part="control" seat={seat} subject={rowSubject('mnemon-source-runtime')} /></div>
+      <MnemonSettingsCard scope={scope()} connection={connection} component="dsh-mnemon-source-runtime" rowHead={seat} t={translateEn} language="en" />
+    </>)
+
+    const title = screen.getByTestId('title')
+    await waitFor(() => expect(within(title).getByText('Running')).toBeTruthy())
+    expect(within(title).getByText('Shipped')).toBeTruthy()
+    expect(within(screen.getByTestId('actions')).getByRole('switch', { name: 'Runtime Memory' })).toBeTruthy()
+    expect(screen.getAllByText('Running')).toHaveLength(1)
+    expect(screen.getAllByRole('switch', { name: 'Runtime Memory' })).toHaveLength(1)
+    // The switch in DSH's head is the page's own control.
+    fireEvent.click(within(screen.getByTestId('actions')).getByRole('switch', { name: 'Runtime Memory' }))
+    await waitFor(() => expect(applied).toHaveLength(1))
+    expect(applied[0]!.entries['mnemon-source-runtime']).toEqual({ enabled: false, config: {} })
+  })
+
+  it('keeps the head on the page itself where DSH declares no head slots or the row is another bundle\'s', async () => {
+    const seat = new MnemonRowHeadSeat()
+    const { connection } = fixture([threeTier, source('runtime'), source('documents')])
+    render(<>
+      <div data-testid="title"><MnemonRowHead part="status" seat={seat} subject={rowSubject('mnemon-source-runtime', 'acme-memory')} /></div>
+      <MnemonSettingsCard scope={scope()} connection={connection} component="dsh-mnemon-source-runtime" rowHead={seat} t={translateEn} language="en" />
+    </>)
+
+    expect(await screen.findByRole('switch', { name: 'Runtime Memory' })).toBeTruthy()
+    expect(screen.getByTestId('title').textContent).toBe('')
+    expect(screen.getAllByText('Running')).toHaveLength(1)
   })
 })

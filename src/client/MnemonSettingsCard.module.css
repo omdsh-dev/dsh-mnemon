@@ -107,6 +107,7 @@
 .detailsHead { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
 .detailsHead + .detailsSection,
 .detailsHead + .detailsContributed { margin-top: 6px; border-top: 0; padding-top: 0; }
+.detailsBody > :is(.detailsSection, .detailsContributed):first-child { border-top: 0; padding-top: 0; }
 .detailsHeadLine { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .detailsHeadLine .boardState { height: 22px; line-height: 1; }
 .detailsHeadLine .boardState > span { display: inline-flex; align-items: center; line-height: 1; }
@@ -129,6 +130,10 @@
   white-space: nowrap;
 }
 .detailsControl { display: inline-flex; min-height: 22px; align-items: center; margin-left: auto; }
+.rowHeadStatus,
+.rowHeadControl { display: inline-flex; min-width: 0; align-items: center; }
+.rowHeadStatus:empty,
+.rowHeadControl:empty { display: none; }
 .detailsSection { display: flex; min-width: 0; flex-direction: column; gap: 8px; border-top: .5px solid var(--dsw-alias-border-l2); padding-top: 12px; }
 .detailsSection > h3 { margin: 0; color: var(--dsw-alias-label-primary); font-size: 15px; font-weight: 600; line-height: 22px; }
 .detailsRelations { display: grid; min-width: 0; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 6px 14px; margin: 0; font-size: 13px; line-height: 20px; }

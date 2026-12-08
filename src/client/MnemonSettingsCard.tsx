@@ -29,6 +29,7 @@ import { MnemonStorageSection } from './MnemonStorageSection.tsx'
 import type { MnemonDirectoryPicker } from './picker.ts'
 import type { MnemonChangeSignal } from './change-signal.ts'
 import type { MnemonComponentListSeat } from './component-list-seat.ts'
+import type { MnemonRowHeadSeat, RowHeadTargets } from './row-head.tsx'
 
 export interface ComponentSettingsSource {
   has(packageName: string): boolean
@@ -49,11 +50,14 @@ export interface MnemonSettingsCardProps {
   componentSettings?: ComponentSettingsSource
   component?: string
   componentList?: Pick<MnemonComponentListSeat, 'subscribe' | 'getSnapshot'>
+  rowHead?: MnemonRowHeadSeat
 }
 
 type SettingsTab = 'composition' | 'storage' | 'general'
 
 const NO_CHANGE_SIGNAL: Pick<MnemonChangeSignal, 'subscribe' | 'getSnapshot' | 'bump'> = { subscribe: () => () => {}, getSnapshot: () => 0, bump: () => {} }
+const NO_HEADS: ReadonlyMap<string, RowHeadTargets> = new Map()
+const NO_ROW_HEADS = { subscribe: () => () => {}, getSnapshot: () => NO_HEADS }
 const NO_COMPONENT_LIST: Pick<MnemonComponentListSeat, 'subscribe' | 'getSnapshot'> = { subscribe: () => () => {}, getSnapshot: () => undefined }
 
 function dataRelevantConfigKey(status: 'loading' | 'ready' | 'unavailable', value: Config | undefined): string {
@@ -72,7 +76,7 @@ function dataRelevantConfigKey(status: 'loading' | 'ready' | 'unavailable', valu
   ])
 }
 
-export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractionScope, connection, directoryPicker, sessionId, workspaceId, workspaceLabel, language = 'zh', t: translate, componentChanges = NO_CHANGE_SIGNAL, componentSettings, component, componentList = NO_COMPONENT_LIST }: MnemonSettingsCardProps): JSX.Element | null {
+export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractionScope, connection, directoryPicker, sessionId, workspaceId, workspaceLabel, language = 'zh', t: translate, componentChanges = NO_CHANGE_SIGNAL, componentSettings, component, componentList = NO_COMPONENT_LIST, rowHead }: MnemonSettingsCardProps): JSX.Element | null {
   const localePreference = useLocalePreference(language)
   const t = translate ?? translateFor(localePreference)
   const interactionScope = suppliedInteractionScope ?? scope as unknown as ClientSettingsScope<InteractionConfig>
@@ -81,6 +85,7 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
   const [targetRevision, setTargetRevision] = useState(0)
   const componentRevision = useSyncExternalStore(componentChanges.subscribe, componentChanges.getSnapshot, componentChanges.getSnapshot)
   const groupRowListed = useSyncExternalStore(componentList.subscribe, componentList.getSnapshot, componentList.getSnapshot) === true
+  const rowHeads = useSyncExternalStore(rowHead?.subscribe ?? NO_ROW_HEADS.subscribe, rowHead?.getSnapshot ?? NO_ROW_HEADS.getSnapshot, rowHead?.getSnapshot ?? NO_ROW_HEADS.getSnapshot)
   const dataConfigKey = dataRelevantConfigKey(coreSnapshot.status, coreSnapshot.value)
   const seenDataConfig = useRef({ key: dataConfigKey, revision: 0 })
   if (seenDataConfig.current.key !== dataConfigKey) {
@@ -184,7 +189,7 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
       {readFailure}
       {readOnly && !loading && <p className={css.readOnlyNotice}>{readOnlyNotice}</p>}
       <CompositionBoard view={view} system={memorySystem} systemPending={memorySystemState === 'loading'} layers={layerSettings} readOnly={!coreSnapshot.writable} language={language} t={t}
-        pages={pages} page={component} {...(settingsRenderer === undefined ? {} : { componentSettings: settingsRenderer })} />
+        pages={pages} page={component} head={rowHeads.get(component)} {...(settingsRenderer === undefined ? {} : { componentSettings: settingsRenderer })} />
       {feedbackToast}
     </section>
   }

@@ -3,6 +3,7 @@ import { IconChevronDownOutlineRegular, IconLinkOutlineRegular, IconSearchOutlin
 import type { MemoryCompositionStatus } from '../host/protocol.ts'
 import type { MemoryPluginEntryView, MemoryPluginPreference, MemoryViewDashboard } from '../host/view-protocol.ts'
 import { componentCopy, isExperimental, nameList } from './component-copy.ts'
+import type { RowHeadTargets } from './row-head.tsx'
 import { ComponentDetails, ComponentPage, MainChoice, type ComponentDetailsProps, type ComponentState } from './component-details.tsx'
 import { componentModel, enhancementApplies, layerOf, mainPlan, relationsOf, sourceOf, switchPlan, unmetRequirements, type MemoryComponentModel, type SwitchPlan } from './component-model.ts'
 import { ActionButton, Callout, Reveal, TARGET } from './feedback.tsx'
@@ -174,6 +175,7 @@ export interface CompositionBoardProps {
   componentSettings?: ComponentSettingsRenderer
   pages?: PageTrail
   page?: string | undefined
+  head?: RowHeadTargets | undefined
   readOnly: boolean
   language: string
   t: MnemonTranslate
@@ -361,7 +363,7 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
     return <section className={css.componentRowPage} aria-busy={working !== null}>
       {own === undefined || dashboard === null
         ? <p className={css.boardEmpty} role="status">{t('board.componentsUnavailable')}</p>
-        : <ComponentPage {...pageOf(own, dashboard)} headed onOpen={other => pages.open(other.entryId, 'configuration')} />}
+        : <ComponentPage {...pageOf(own, dashboard)} headed head={props.head} onOpen={other => pages.open(other.entryId, 'configuration')} />}
       {details}
     </section>
   }

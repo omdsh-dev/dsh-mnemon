@@ -234,7 +234,7 @@ Every switch applies to future turns; a turn that already started keeps its View
 
 ![The Layered strategy's page with its background tasks](../../assets/webui/en/plugin-layered.jpg)
 
-The gear on a row, the gear beside **Main strategy**, and a component's name anywhere open its page. It shows the component's state and switch, whether it ships with dsh-mnemon or came from an installed package, what it needs, what depends on it and what cannot run beside it, its declared options and its own settings. A related name opens in place with **Back**. Options are checked against the Host's limits; **Apply** appears once one changes, and **Reset to default** restores one.
+The gear on a row, the gear beside **Main strategy**, and a component's name anywhere open its page. It shows the component's state and switch, whether it ships with dsh-mnemon or came from an installed package (on DSH's page for a component row, the state and tags sit beside the title and the switch at the top right), what it needs, what depends on it and what cannot run beside it, its declared options and its own settings. A related name opens in place with **Back**. Options are checked against the Host's limits; **Apply** appears once one changes, and **Reset to default** restores one.
 
 <a id="memory-spaces-page"></a>
 

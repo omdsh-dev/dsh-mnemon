@@ -1,4 +1,5 @@
 import { useEffect, useRef, type JSX, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Button, IconChevronLeftOutlineRegular, Modal, StateDot, Tag, TextShimmer, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MemoryJsonValue } from '../core/contracts/index.ts'
 import type { MemoryPluginEntryView, MemoryViewDashboard } from '../host/view-protocol.ts'
@@ -7,6 +8,7 @@ import { relationsOf, switchPlan } from './component-model.ts'
 import { ComponentOptions } from './component-options.tsx'
 import type { MnemonTranslate } from './locales.ts'
 import css from './MnemonSettingsCard.module.css'
+import type { RowHeadTargets } from './row-head.tsx'
 
 export interface ComponentState {
   tone?: StateDotState | undefined
@@ -29,6 +31,7 @@ export interface ComponentDetailsProps {
   section?: string | undefined
   back?: { name: string; go: () => void } | undefined
   headed?: boolean | undefined
+  head?: RowHeadTargets | undefined
   onOpen: (entry: MemoryPluginEntryView) => void
   onApply: (config: Record<string, MemoryJsonValue>) => Promise<boolean>
   onClose: () => void
@@ -96,23 +99,30 @@ export function ComponentPage(props: Omit<ComponentDetailsProps, 'onClose'>): JS
     <StateDot state={on ? 'done' : 'idle'} /><span>{name(other)}</span>
   </button>
 
+  const status = <>
+    {props.state !== undefined && <span className={css.boardState} data-tone={props.state.pending === true ? 'ongoing' : props.state.tone}>
+      {props.state.pending === true
+        ? <><StateDot state="ongoing" /><TextShimmer active>{props.state.text}</TextShimmer></>
+        : <>{props.state.tone !== undefined && <StateDot state={props.state.tone} />}<span>{props.state.text}</span></>}
+    </span>}
+    <Tag tone={isShipped(entry) ? 'neutral' : 'info'}>{t(isShipped(entry) ? 'details.shipped' : 'details.installed')}</Tag>
+    {isExperimental(entry) && <Tag tone="info">{t('board.experimental')}</Tag>}
+  </>
+  const { status: headStatus, control: headControl } = props.head ?? {}
+
   return <div ref={bodyRef} className={`${css.surface} ${css.detailsBody}`}>
     {props.back !== undefined && <button type="button" className={css.detailsBack} onClick={props.back.go}>
       <IconChevronLeftOutlineRegular size={12} aria-hidden="true" />{t('details.back', { component: props.back.name })}
     </button>}
-    <div className={css.detailsHead}>
-      <div className={css.detailsHeadLine}>
-        {props.state !== undefined && <span className={css.boardState} data-tone={props.state.pending === true ? 'ongoing' : props.state.tone}>
-          {props.state.pending === true
-            ? <><StateDot state="ongoing" /><TextShimmer active>{props.state.text}</TextShimmer></>
-            : <>{props.state.tone !== undefined && <StateDot state={props.state.tone} />}<span>{props.state.text}</span></>}
-        </span>}
-        <Tag tone={isShipped(entry) ? 'neutral' : 'info'}>{t(isShipped(entry) ? 'details.shipped' : 'details.installed')}</Tag>
-        {isExperimental(entry) && <Tag tone="info">{t('board.experimental')}</Tag>}
-        {props.headed !== true && <code className={css.detailsPackage}>{entry.packageName}</code>}
-        <span className={css.detailsControl}>{props.control}</span>
-      </div>
-    </div>
+    {headStatus !== undefined && headControl !== undefined
+      ? <>{createPortal(<span className={css.detailsHeadLine}>{status}</span>, headStatus)}{createPortal(props.control, headControl)}</>
+      : <div className={css.detailsHead}>
+        <div className={css.detailsHeadLine}>
+          {status}
+          {props.headed !== true && <code className={css.detailsPackage}>{entry.packageName}</code>}
+          <span className={css.detailsControl}>{props.control}</span>
+        </div>
+      </div>}
     {hasRelations && <section className={css.detailsSection} aria-label={t('details.relations')}>
       <h3>{t('details.relations')}</h3>
       <dl className={css.detailsRelations}>
