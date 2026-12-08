@@ -16,6 +16,7 @@ import { AdvancedSection, SelectRow, SettingRow } from './settings-controls.tsx'
 import { PanelActions, useLive, WriteFailure, useStaged } from './settings-panel.tsx'
 import type { MnemonClient } from './api.ts'
 import type { MnemonDirectoryPicker } from './picker.ts'
+import { Heading } from './heading-level.tsx'
 
 type StorageChoice = 'global' | 'workspace' | 'workspaces'
 type LocationChoice = 'default' | 'custom'
@@ -95,6 +96,7 @@ export interface MnemonStorageSectionProps {
   onOpen: (entry: MemoryPluginEntryView, section?: string) => void
   onSaved: () => void
   onDataChanged?: () => void
+  onDraftChange?: (pending: boolean) => void
 }
 
 export function MnemonStorageSection(props: MnemonStorageSectionProps): JSX.Element {
@@ -178,9 +180,12 @@ export function MnemonStorageSection(props: MnemonStorageSectionProps): JSX.Elem
     disabled={props.disabled} autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off"
     ref={element => { if (element !== null && focusDirectory.current) { focusDirectory.current = false; element.focus() } }}
     onChange={event => storage.edit({ dataDir: event.target.value })} />
+  const pending = storage.dirty || exclusion.dirty
+  const onDraftChange = props.onDraftChange
+  useEffect(() => { onDraftChange?.(pending) }, [onDraftChange, pending])
   return <section className={css.section} aria-labelledby="mnemon-storage-heading">
     <div className={css.sectionHeading}>
-      <h2 id="mnemon-storage-heading">{t('config.storageTitle')}</h2>
+      <Heading id="mnemon-storage-heading">{t('config.storageTitle')}</Heading>
       <ComponentChips label={t('storage.usedBy')} chips={users.map(entry => {
         const name = componentCopy(entry, localePreference).label
         return { key: entry.entryId, name, on: entry.enabled, title: t('storage.usedByTitle', { component: name }), open: () => props.onOpen(entry) }

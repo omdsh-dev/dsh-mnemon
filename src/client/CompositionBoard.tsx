@@ -13,6 +13,7 @@ import css from './MnemonSettingsCard.module.css'
 import { useLocalePreference } from './page-kit.tsx'
 import { SettingSelect } from './settings-controls.tsx'
 import { switchedEntries, type MnemonViewState, type MnemonViewStore } from './view-store.ts'
+import { Heading } from './heading-level.tsx'
 
 const ROLE_GROUPS: ReadonlyArray<{ role: string; title: MnemonKey }> = [
   { role: 'source', title: 'board.sources' },
@@ -214,9 +215,9 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
   const placeholders = (count: number): JSX.Element => <div className={css.boardGroup} aria-hidden="true">
     {Array.from({ length: count }, (_, index) => <div key={index} className={css.placeholderRow}><span /><span /></div>)}
   </div>
-  const frame = (content: ReactNode, pending: boolean): JSX.Element => <section className={`${css.section} ${css.boardSection}`} aria-labelledby={`${instance}-heading`} aria-busy={pending} {...{ [TARGET]: 'overview' }}>
+  const frame = (content: ReactNode, pending: boolean): JSX.Element => <section className={`${css.section} ${css.boardSection}`} aria-labelledby={`${instance}-heading`} aria-busy={pending} tabIndex={-1} {...{ [TARGET]: 'overview' }}>
     <div className={css.sectionHeading}>
-      <h2 id={`${instance}-heading`}>{t('board.title')}</h2>
+      <Heading id={`${instance}-heading`}>{t('board.title')}</Heading>
       <p>{t('board.description')}</p>
       <span className={css.appliesNow}>{t('config.appliesNow')}</span>
     </div>
@@ -315,7 +316,7 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
     const hidden = rows(later)
     if (needle !== '' && visible.length === 0 && hidden.length === 0) return null
     return <div key={role} className={css.boardGroup}>
-      <div className={css.boardGroupHead}><h3>{title === undefined ? role : t(title)}</h3><span>{count(items)}</span></div>
+      <div className={css.boardGroupHead}><Heading group>{title === undefined ? role : t(title)}</Heading><span>{count(items)}</span></div>
       {visible}
       {later.length > 0 && (needle === ''
         ? <div className={css.boardOthers}>
@@ -379,7 +380,7 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
       <input type="search" value={query} placeholder={t('board.search')} aria-label={t('board.search')} onChange={event => setQuery(event.target.value)} />
     </label>}
     {sourceRows.length > 0 ? <div className={css.boardGroup}>
-      <div className={css.boardGroupHead}><h3>{t('board.sources')}</h3><span>{count(sourceItems)}</span></div>
+      <div className={css.boardGroupHead}><Heading group>{t('board.sources')}</Heading><span>{count(sourceItems)}</span></div>
       {sourceRows}
     </div> : needle === '' && props.systemPending === true ? placeholders(3) : null}
     {groups}

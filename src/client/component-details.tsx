@@ -9,6 +9,7 @@ import { ComponentOptions } from './component-options.tsx'
 import type { MnemonTranslate } from './locales.ts'
 import css from './MnemonSettingsCard.module.css'
 import type { RowHeadTargets } from './row-head.tsx'
+import { Heading, SectionLevelProvider } from './heading-level.tsx'
 
 export interface ComponentState {
   tone?: StateDotState | undefined
@@ -39,7 +40,7 @@ export interface ComponentDetailsProps {
 
 export function ComponentDetails(props: ComponentDetailsProps): JSX.Element {
   return <Modal open onClose={props.onClose} title={props.name(props.entry)} description={props.hint} closeLabel={props.t('common.close')} className={css.detailsDialog ?? ''} contentClassName={css.detailsScroll ?? ''}>
-    <ComponentPage {...props} />
+    <SectionLevelProvider level={3}><ComponentPage {...props} /></SectionLevelProvider>
   </Modal>
 }
 
@@ -124,7 +125,7 @@ export function ComponentPage(props: Omit<ComponentDetailsProps, 'onClose'>): JS
         </div>
       </div>}
     {hasRelations && <section className={css.detailsSection} aria-label={t('details.relations')}>
-      <h3>{t('details.relations')}</h3>
+      <Heading>{t('details.relations')}</Heading>
       <dl className={css.detailsRelations}>
         {needs.map(need => <div key={need.requirement}>
           <dt>{t(need.providers.length > 1 ? 'details.needsAny' : 'details.needs')}</dt>
@@ -144,7 +145,7 @@ export function ComponentPage(props: Omit<ComponentDetailsProps, 'onClose'>): JS
       {effect !== undefined && <p className={css.detailsEffect}>{effect}</p>}
     </section>}
     {entry.fields.length > 0 && <section className={css.detailsSection} aria-label={t('details.options')}>
-      <h3>{t('details.options')}</h3>
+      <Heading>{t('details.options')}</Heading>
       <ComponentOptions key={entry.entryId + JSON.stringify(entry.config)} entry={entry} name={name(entry)} dashboard={dashboard} language={props.language} t={t}
         disabled={!props.writable || !entry.writable} pending={props.applying} onApply={props.onApply} />
     </section>}

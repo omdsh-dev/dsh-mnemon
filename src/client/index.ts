@@ -21,6 +21,7 @@ import { SkillTurnTail } from './SkillTurnTail.tsx'
 import { isSkillsPage, mountSkillsPanel, SkillsPanelSeat } from './skills-panel.tsx'
 import { MnemonPluginActions, MNEMON_PACKAGE_NAME } from './MnemonPluginActions.tsx'
 import { MnemonRowHead, MnemonRowHeadSeat } from './row-head.tsx'
+import { MnemonSettingsTabSeat } from './settings-tab-seat.ts'
 import { MnemonSaveAction } from './MnemonSaveAction.tsx'
 import { MnemonActionSeat } from './action-seat.ts'
 import { MnemonComponentListSeat } from './component-list-seat.ts'
@@ -395,6 +396,7 @@ export function apply(rawContext: unknown): void {
   const componentSettingsDirectory = createComponentSettingsDirectory(ctx)
   const componentHost = createComponentHosts({ scope: settings, connection: ctx.connection, componentChanges: seats.components })
   const rowHead = new MnemonRowHeadSeat()
+  const settingsTab = new MnemonSettingsTabSeat()
   const configurationServices = () => ({
     componentSettingsDirectory,
     componentHost,
@@ -418,7 +420,7 @@ export function apply(rawContext: unknown): void {
     children: {
       [MNEMON_COMPONENT_SETTINGS_SLOT]: { kind: 'keyed', scope: 'root' },
     },
-    inject: () => ({ ...configurationServices(), renderContributed }),
+    inject: () => ({ ...configurationServices(), settingsTab, renderContributed }),
   }, MnemonSettingsHost))
   for (const { rowId, packageName } of STARTER_COMPONENT_ROWS) {
     ctx.slots.inject('plugins.row.config', () => ctx.slots.register({

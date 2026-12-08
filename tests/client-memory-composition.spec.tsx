@@ -8,6 +8,7 @@ import { CompositionBoard, type ComponentSettingsRenderer, type LayerSettings } 
 import { translateEn, translateZh, type MnemonTranslate } from '../src/client/locales.ts'
 import { MnemonSettingsCard } from '../src/client/MnemonSettingsCard.tsx'
 import { MnemonRowHead, MnemonRowHeadSeat } from '../src/client/row-head.tsx'
+import { MnemonSettingsTabSeat } from '../src/client/settings-tab-seat.ts'
 import { useViewFeedback } from '../src/client/view-feedback.tsx'
 import { useViewStore } from '../src/client/view-store.ts'
 import type { ClientConnectionHandle, Config, MemoryCompositionStatus, MemoryPluginEntryView, MemoryViewConfigurationRequest, MemoryViewDashboard, MnemonSyncGitHubStatus } from '../src/host/protocol.ts'
@@ -848,7 +849,7 @@ describe('Memory enhancement settings', () => {
 
 describe('Settings page tabs', () => {
   const tab = (name: string) => within(screen.getByRole('tablist', { name: 'Settings sections' })).getByRole('tab', { name })
-  const sectionTitles = () => screen.getAllByRole('heading', { level: 2 }).map(heading => heading.textContent)
+  const sectionTitles = () => screen.getAllByRole('heading', { level: 4 }).map(heading => heading.textContent)
 
   const scope = () => settingsScope<Config>({ status: 'ready', value: { storageScope: 'global' }, base: {}, user: {}, revision: 0, writable: true, mode: 'host' })
 
@@ -880,7 +881,7 @@ describe('Settings page tabs', () => {
     expect(screen.getByRole('button', { name: 'Apply' })).toBeTruthy()
 
     fireEvent.click(tab('General'))
-    fireEvent.click(tab('Storage'))
+    fireEvent.click(tab('Storage Unsaved changes'))
     expect(screen.getByRole('button', { name: /^Storage scope Workspace/u })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Apply' })).toBeTruthy()
   })
@@ -905,9 +906,46 @@ describe('Settings page tabs', () => {
       expect(sectionTitles()).toEqual(['Memory composition'])
       expect(scrollIntoView).toHaveBeenCalledTimes(1)
       expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole('region', { name: 'Memory composition' }))
+      expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Memory composition' }))
     } finally {
       Element.prototype.scrollIntoView = originalScrollIntoView
     }
+  })
+
+  it('reopens on the tab chosen last, as after leaving for a component page and coming back', async () => {
+    const { connection } = fixture([threeTier, capture])
+    const tabs = new MnemonSettingsTabSeat()
+    const first = render(<MnemonSettingsCard scope={scope()} connection={connection} settingsTab={tabs} t={translateEn} language="en" />)
+    await screen.findByRole('heading', { name: 'Memory composition' })
+    fireEvent.click(tab('General'))
+    first.unmount()
+
+    render(<MnemonSettingsCard scope={scope()} connection={connection} settingsTab={tabs} t={translateEn} language="en" />)
+    expect(tab('General').getAttribute('aria-selected')).toBe('true')
+    expect(sectionTitles()).toEqual(['Memory writes', 'Task Agent', 'Interface'])
+  })
+
+  it('marks the Storage tab while it holds an edit that is not applied', async () => {
+    const { connection } = fixture([threeTier, capture])
+    render(<MnemonSettingsCard scope={scope()} connection={connection} t={translateEn} language="en" />)
+    await screen.findByRole('heading', { name: 'Memory composition' })
+
+    fireEvent.click(tab('Storage'))
+    fireEvent.click(screen.getByRole('button', { name: /^Storage scope /u }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Workspace/u }))
+    fireEvent.click(tab('General'))
+    expect(tab('Storage Unsaved changes')).toBeTruthy()
+
+    fireEvent.click(tab('Storage Unsaved changes'))
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(tab('Storage')).toBeTruthy()
+  })
+
+  it('places its headings below DSH\'s h3 page title, and one level deeper for groups', async () => {
+    const { connection } = fixture([threeTier, capture])
+    render(<MnemonSettingsCard scope={scope()} connection={connection} t={translateEn} language="en" />)
+    expect(await screen.findByRole('heading', { name: 'Memory composition', level: 4 })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Enhancements', level: 5 })).toBeTruthy()
   })
 })
 

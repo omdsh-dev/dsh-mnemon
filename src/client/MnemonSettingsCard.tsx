@@ -30,6 +30,8 @@ import type { MnemonDirectoryPicker } from './picker.ts'
 import type { MnemonChangeSignal } from './change-signal.ts'
 import type { MnemonComponentListSeat } from './component-list-seat.ts'
 import type { MnemonRowHeadSeat, RowHeadTargets } from './row-head.tsx'
+import type { MnemonSettingsTabSeat, SettingsTab } from './settings-tab-seat.ts'
+import { Heading } from './heading-level.tsx'
 
 export interface ComponentSettingsSource {
   has(packageName: string): boolean
@@ -51,9 +53,8 @@ export interface MnemonSettingsCardProps {
   component?: string
   componentList?: Pick<MnemonComponentListSeat, 'subscribe' | 'getSnapshot'>
   rowHead?: MnemonRowHeadSeat
+  settingsTab?: MnemonSettingsTabSeat
 }
-
-type SettingsTab = 'composition' | 'storage' | 'general'
 
 const NO_CHANGE_SIGNAL: Pick<MnemonChangeSignal, 'subscribe' | 'getSnapshot' | 'bump'> = { subscribe: () => () => {}, getSnapshot: () => 0, bump: () => {} }
 const NO_HEADS: ReadonlyMap<string, RowHeadTargets> = new Map()
@@ -76,7 +77,7 @@ function dataRelevantConfigKey(status: 'loading' | 'ready' | 'unavailable', valu
   ])
 }
 
-export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractionScope, connection, directoryPicker, sessionId, workspaceId, workspaceLabel, language = 'zh', t: translate, componentChanges = NO_CHANGE_SIGNAL, componentSettings, component, componentList = NO_COMPONENT_LIST, rowHead }: MnemonSettingsCardProps): JSX.Element | null {
+export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractionScope, connection, directoryPicker, sessionId, workspaceId, workspaceLabel, language = 'zh', t: translate, componentChanges = NO_CHANGE_SIGNAL, componentSettings, component, componentList = NO_COMPONENT_LIST, rowHead, settingsTab }: MnemonSettingsCardProps): JSX.Element | null {
   const localePreference = useLocalePreference(language)
   const t = translate ?? translateFor(localePreference)
   const interactionScope = suppliedInteractionScope ?? scope as unknown as ClientSettingsScope<InteractionConfig>
@@ -114,9 +115,14 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
     },
   }), [scope])
   const root = useRef<HTMLElement | null>(null)
-  const [tab, setTab] = useState<SettingsTab>('composition')
+  const [tab, setLocalTab] = useState<SettingsTab>(() => settingsTab?.getSnapshot() ?? 'composition')
+  const setTab = useCallback((next: SettingsTab) => { setLocalTab(next); settingsTab?.choose(next) }, [settingsTab])
+  const [storagePending, setStoragePending] = useState(false)
   const tabsId = useId()
-  const revealBoard = useCallback(() => { flushSync(() => setTab('composition')) }, [])
+  const revealBoard = useCallback(() => {
+    flushSync(() => setTab('composition'))
+    root.current?.querySelector<HTMLElement>('[data-mnemon-target="overview"]')?.focus({ preventScroll: true })
+  }, [setTab])
   const feedbackToast = useViewFeedback(view, root, t, language, revealBoard)
   const [memorySystem, setMemorySystem] = useState<MemoryCompositionStatus | null>(null)
   const [memorySystemState, setMemorySystemState] = useState<'unavailable' | 'loading' | 'ready' | 'error'>(sharedClient === undefined ? 'unavailable' : 'loading')
@@ -194,8 +200,14 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
     </section>
   }
   const tabIds = (value: SettingsTab) => ({ tab: `${tabsId}-${value}-tab`, panel: `${tabsId}-${value}-panel` })
-  const tabItem = (value: SettingsTab, label: string): SegmentedTab<SettingsTab> => ({ value, label, id: tabIds(value).tab, panelId: tabIds(value).panel })
-  const storageTab = tabItem('storage', t('config.storageTitle'))
+  const tabItem = (value: SettingsTab, label: string, pending = false): SegmentedTab<SettingsTab> => ({
+    value, id: tabIds(value).tab, panelId: tabIds(value).panel,
+    label: <span className={css.tabLabel}>
+      <span className={css.tabText}>{label}</span>
+      {pending && <><span className={css.tabPending} aria-hidden="true" /><span className={css.visuallyHidden}> {t('config.unsaved')}</span></>}
+    </span>,
+  })
+  const storageTab = tabItem('storage', t('config.storageTitle'), storagePending)
   const generalTab = tabItem('general', t('config.generalTab'))
   const tabs: readonly [SegmentedTab<SettingsTab>, ...SegmentedTab<SettingsTab>[]] = compositionUnavailable(view, memorySystem)
     ? [storageTab, generalTab]
@@ -223,12 +235,12 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
             {...(directoryPicker === undefined ? {} : { directoryPicker })}
             {...(connection === undefined ? {} : { connection })} {...(sessionId === undefined ? {} : { sessionId })} {...(workspaceId === undefined ? {} : { workspaceId })}
             language={language} t={t} onOpen={(entry, section) => pages.open(entry.entryId, 'configuration', section)} onSaved={() => setTargetRevision(revision => revision + 1)}
-            onDataChanged={componentChanges.bump} />
+            onDataChanged={componentChanges.bump} onDraftChange={setStoragePending} />
         </div>
 
         <div {...panelProps('general')}>
           <section className={css.section} data-settings-section="write-confirmation" aria-labelledby="mnemon-write-confirmation-heading">
-            <div className={css.sectionHeading}><h2 id="mnemon-write-confirmation-heading">{t('config.memoryWriting')}</h2></div>
+            <div className={css.sectionHeading}><Heading id="mnemon-write-confirmation-heading">{t('config.memoryWriting')}</Heading></div>
             <div className={css.rows}>
               <ToggleRow id="mnemon-confirm-writes" label={t('config.confirmWrites')}
                 badge={confirmWrites.value ? <Tag tone="warning">{t('config.confirmWritesBadge')}</Tag> : undefined}
@@ -240,7 +252,7 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
 
           <section className={css.section} data-settings-section="task-agent" aria-labelledby="mnemon-task-agent-heading">
             <div className={css.sectionHeading}>
-              <h2 id="mnemon-task-agent-heading">{t('config.taskAgentSectionTitle')}</h2>
+              <Heading id="mnemon-task-agent-heading">{t('config.taskAgentSectionTitle')}</Heading>
               <p>{t('config.taskAgentSectionDescription')}</p>
               {taskAgent.catalog.state === 'loading' && <span className={css.miniSpinner} aria-hidden="true" />}
             </div>
@@ -253,7 +265,7 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
           </section>
 
           <section className={css.section} aria-labelledby="mnemon-interface-heading">
-            <div className={css.sectionHeading}><h2 id="mnemon-interface-heading">{t('config.interfaceTitle')}</h2></div>
+            <div className={css.sectionHeading}><Heading id="mnemon-interface-heading">{t('config.interfaceTitle')}</Heading></div>
             <div className={css.rows}>
               <SelectRow id="mnemon-display" label={t('config.displayTitle')} value={display.value} disabled={coreDisabled} onChange={display.set} options={[
                 { value: 'sidebar', label: t('config.displaySidebar'), detail: t('config.displaySidebarHint') },

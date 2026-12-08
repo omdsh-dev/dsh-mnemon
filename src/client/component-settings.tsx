@@ -26,6 +26,7 @@ import { AdvancedSection, SelectRow, SettingRow, ToggleRow } from './settings-co
 import { PanelActions, useLive, useScope, useStaged, WriteFailure } from './settings-panel.tsx'
 import { SKILLS_PACKAGE, SkillsSettings } from './skills-settings.tsx'
 import { TaskAgentModelRows, useTaskAgentModel } from './task-agent-model.tsx'
+import { Heading } from './heading-level.tsx'
 
 export const RUNTIME_PACKAGE = 'dsh-mnemon-source-runtime'
 export const DOCUMENTS_PACKAGE = 'dsh-mnemon-source-documents'
@@ -143,7 +144,7 @@ export function RuntimeSettings(props: ShippedSettingsServices & { page: MemoryC
   return <>
     <section className={css.panelSection} aria-labelledby={`${baseId}-scope-heading`}>
       <div className={css.panelHeading}>
-        <h3 id={`${baseId}-scope-heading`}>{t('config.runtimeSectionScope')}</h3>
+        <Heading id={`${baseId}-scope-heading`}>{t('config.runtimeSectionScope')}</Heading>
       </div>
       <div className={css.rows}>
         <div data-settings-section="user-scope">
@@ -177,7 +178,7 @@ export function RuntimeSettings(props: ShippedSettingsServices & { page: MemoryC
     </section>
     <section className={css.panelSection} data-settings-section="limits" aria-labelledby="mnemon-runtime-limits">
       <div className={css.panelHeading}>
-        <h3 id="mnemon-runtime-limits">{t('config.runtimeLimitsTitle')}</h3>
+        <Heading id="mnemon-runtime-limits">{t('config.runtimeLimitsTitle')}</Heading>
         <p id="mnemon-runtime-limits-hint">{t('config.runtimeLimitsHint', { user: RUNTIME_MEMORY_LIMITS.user / 1024, memory: RUNTIME_MEMORY_LIMITS.memory / 1024 })}</p>
       </div>
       <div className={css.rows}>
@@ -342,7 +343,7 @@ export function ThreeTierSettings(props: ShippedSettingsServices & { page: Memor
   const disabled = !page.writable || snapshot.status === 'loading' || !snapshot.writable
   return <section className={css.panelSection} aria-labelledby="mnemon-three-tier-background">
     <div className={css.panelHeading}>
-      <h3 id="mnemon-three-tier-background">{t('config.backgroundTitle')}</h3>
+      <Heading id="mnemon-three-tier-background">{t('config.backgroundTitle')}</Heading>
       <p>{t('config.backgroundDescription')}</p>
       {taskAgent.catalog.state === 'loading' && <span className={css.miniSpinner} aria-hidden="true" />}
     </div>
