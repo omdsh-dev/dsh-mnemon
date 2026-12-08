@@ -6,6 +6,7 @@ This file summarizes each release. Full release notes and published artifacts ar
 
 ## v0.5
 
+- [v0.5.64 · Settings tabs, document actions and startup cleanup](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.64) · The DSH Mnemon settings page groups options under Composition, Storage and General. Unapplied edits survive tab switches. Long document titles leave Edit and Delete together, and startup cleanup reads less session data.
 - [v0.5.63 · Save progress and Git backups after restart](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.63) · Auto saves show elapsed time and keep the result when you close and reopen the dialog. Overdue Git backups resume after DSH starts, including for local repositories that use no credentials.
 - [v0.5.62 · Command and skill language, Native CLI diagnostics](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.62) · `/mnemon` follows the profile language, and new skill suggestions use the selected language. When the Mnemon Native CLI crashes, Memory Spaces reports which executable ran and shows the exit reason.
 - [v0.5.61 · PTC memory tools, write confirmation and unavailable workspaces](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.61) · DSH 0.2.3-alpha.3 PTC sessions use the memory tools their session allows. Read-only sessions skip write reviews. Mnemon explains when DSH forbids a required confirmation, and other memory Sources keep working when a Documents workspace disappears.
