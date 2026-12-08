@@ -157,7 +157,7 @@ export const coreFr: Record<CoreMnemonKey, string> = {
   'status.reviewFailed': 'Échec de la révision en veille',
   'status.reviewFailedDetail': 'Ce point de contrôle n\'a pas abouti et ne sera pas rejoué automatiquement. Les révisions suivantes respectent le délai d\'attente et la limite par session.',
   'status.reviewPartial': 'Certaines écritures ont été validées. Vérifiez les reçus ci-dessous ; elles n\'ont pas été annulées.',
-  'status.reviewTeamPaused': 'La révision en veille est suspendue par le paramètre de compatibilité Agent Teams. Pour continuer à réviser, sélectionnez « Révision par Agent de tâches restreint » sous Révision en veille sur la page dsh-mnemon dans Plugins. Les paramètres de rappel et d\'écriture restent inchangés.',
+  'status.reviewTeamPaused': 'La révision en veille est suspendue par le paramètre de compatibilité Agent Teams. Pour continuer à réviser, sélectionnez « Révision par Agent de tâches restreint » sous Révision en veille sur la page DSH Mnemon dans Plugins. Les paramètres de rappel et d\'écriture restent inchangés.',
   'status.reviewConfirmationPaused': 'La confirmation d\'écriture mémoire est activée ; la révision mémoire en veille est donc suspendue. Vous pouvez toujours modifier la mémoire manuellement.',
   'status.reviewToolAccessPaused': 'L\'outil de finalisation requis par la révision automatique est actuellement indisponible. Ce point de contrôle a été ignoré sans consommer de tentative. L\'accès sera vérifié de nouveau après un prochain tour de conversation éligible. Vérifiez les restrictions d\'outils ou les paramètres d\'approbation de cette session.',
   'status.reviewWatermarkUsage': 'Tentatives de révision de la session : {attempts} / {max} ({restored} restaurée(s)).',

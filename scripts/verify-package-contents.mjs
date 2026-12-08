@@ -20,19 +20,21 @@ const parsedPack = JSON.parse(result.stdout)
 const pack = Array.isArray(parsedPack) ? parsedPack[0] : Object.values(parsedPack)[0]
 const paths = pack.files.map(file => file.path)
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+const icon = manifest.icon.replace(/^\.\//u, '')
+const iconDirectoryReadmes = icon.split('/').slice(0, -1).map((_, depth, directories) => `${directories.slice(0, depth + 1).join('/')}/README.md`)
 const localeAssets = readPackageLocales(fileURLToPath(new URL('../', import.meta.url)), manifest)
 const locales = localeAssets.map(asset => asset.path)
 const details = [...new Set(localeAssets
   .map(asset => asset.dictionary.meta?.detail)
   .filter(detail => typeof detail === 'string' && detail.trim() !== ''))].sort()
 const executables = Object.values(manifest.bin ?? {})
-const required = [...executables, ...locales, ...details, 'package.json', 'cordis.patch.yml', 'lib/client.js', ...Object.entries(manifest.exports)
+const required = [...executables, ...locales, ...details, 'package.json', 'cordis.patch.yml', 'lib/client.js', icon, ...Object.entries(manifest.exports)
   .filter(([name]) => name !== './package.json' && name !== localeExport)
   .flatMap(([, value]) => [value.default.slice(2), value.types.slice(2)])]
 
 const allowedRootFiles = new Set(['package.json', 'cordis.patch.yml', 'LICENSE', 'README.md', 'README.zh-CN.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md'])
 const missing = required.filter(path => !paths.includes(path))
-const unexpected = paths.filter(path => !allowedRootFiles.has(path) && !executables.includes(path) && !locales.includes(path) && !details.includes(path) && !(/^lib\/.+\.(?:js|d\.ts)$/.test(path)))
+const unexpected = paths.filter(path => !allowedRootFiles.has(path) && path !== icon && !iconDirectoryReadmes.includes(path) && !executables.includes(path) && !locales.includes(path) && !details.includes(path) && !(/^lib\/.+\.(?:js|d\.ts)$/.test(path)))
 const clientBundle = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
 const hostLeaks = [
   'require("node:', "require('node:", '#region src/host/version-updates.ts', '#region src/host/rpc.ts',

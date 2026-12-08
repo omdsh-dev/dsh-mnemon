@@ -163,7 +163,7 @@ Git sync's default author follows the Host's Git identity as resolved in `state/
 
 ### Confirm model memory writes
 
-Enable **Plugins → dsh-mnemon → Memory writes → Confirm memory tool writes**, or set `mnemon.confirmWrites: true`. It is off by default. Every model-facing Mnemon write tool, including `mnemon_view_action` and calls nested inside PTC, requests DSH approval before its handler runs. Approval applies to that single tool operation; its normal capacity-maintenance workflow remains part of the operation. Existing permission denials and read-only restrictions still apply. Rejection, cancellation, a missing approval channel or DSH's `never` approval policy prevents the write without an automatic retry. When a session's effective DSH approval policy is `never` (such as under the `danger-full-access` preset), Mnemon denies the write directly with an explicit policy explanation rather than issuing an approval prompt that DSH would auto-reject as a user rejection.
+Enable **Plugins → DSH Mnemon → Memory writes → Confirm memory tool writes**, or set `mnemon.confirmWrites: true`. It is off by default. Every model-facing Mnemon write tool, including `mnemon_view_action` and calls nested inside PTC, requests DSH approval before its handler runs. Approval applies to that single tool operation; its normal capacity-maintenance workflow remains part of the operation. Existing permission denials and read-only restrictions still apply. Rejection, cancellation, a missing approval channel or DSH's `never` approval policy prevents the write without an automatic retry. When a session's effective DSH approval policy is `never` (such as under the `danger-full-access` preset), Mnemon denies the write directly with an explicit policy explanation rather than issuing an approval prompt that DSH would auto-reject as a user rejection.
 
 The preference is read at dispatch, including for existing Views and children. It does not revoke a write already approved or running. Idle memory review pauses while confirmation is required, with the reason shown in the Memory System; turning the setting off permits later eligible turns to schedule review again. Read tools and explicitly initiated management operations keep their existing behavior. This setting covers Mnemon memory tools, not Shell/filesystem writes, manual edits, Git synchronization or separately configured skill automation; those keep their own permissions and confirmations.
 
@@ -171,7 +171,7 @@ No memory data is migrated or deleted. Disable the switch or remove the field to
 
 ### Subagent Runtime inheritance
 
-In **Plugins → dsh-mnemon → Runtime memory**, **Automatically share Runtime memory with subagents** controls automatic injection of the user profile and working memory. It is **off by default**, including for existing configurations without this field. Enable it with the switch or `runtimeMemory.inheritToSubagents: true`.
+In **Plugins → DSH Mnemon → Runtime memory**, **Automatically share Runtime memory with subagents** controls automatic injection of the user profile and working memory. It is **off by default**, including for existing configurations without this field. Enable it with the switch or `runtimeMemory.inheritToSubagents: true`.
 
 The setting applies to newly created subagents. Each child captures the current choice at dispatch and keeps it across live settings changes, alongside its delegated memory View. When enabled, the captured Runtime projection is appended once per accepted turn, including native and PTC tool modes; later tool steps do not append another copy or rewrite the request prefix. The setting filters Runtime projections from all Runtime Source instances only. Parent task context, explicit memory-tool access, other Source projections and required background maintenance inputs retain their existing behavior. It does not remove content already included in a task or its conversation history.
 
@@ -222,7 +222,7 @@ When both this backend and experimental BM25 search are enabled, compaction excl
 
 ### Runtime Memory budgets
 
-In **Plugins → dsh-mnemon → Runtime memory → Capacity limits**, set the user-profile and working-memory limits in bytes, then choose **Apply**. Each accepts an integer from 1 to 1048576; **Discard changes** restores the saved values. The defaults remain 4096 bytes (4 KiB) and 10240 bytes (10 KiB). This form preserves the separate maintenance-token budget.
+In **Plugins → DSH Mnemon → Runtime memory → Capacity limits**, set the user-profile and working-memory limits in bytes, then choose **Apply**. Each accepts an integer from 1 to 1048576; **Discard changes** restores the saved values. The defaults remain 4096 bytes (4 KiB) and 10240 bytes (10 KiB). This form preserves the separate maintenance-token budget.
 
 Long conversations can raise the two runtime memory byte limits and the bounded migration/compaction worker budget without patching generated package files:
 
@@ -336,7 +336,7 @@ Headless has no `workspaceRegistry`; its fresh session cwd is the directory from
 
 ### Global USER.md with workspace project memory
 
-To share user-level collaboration requirements across repositories while keeping project facts isolated, set Storage scope to **Workspace** on the `dsh-mnemon` page and User profile scope to **Shared globally** on Runtime Memory's page, or configure:
+To share user-level collaboration requirements across repositories while keeping project facts isolated, set Storage scope to **Workspace** on the DSH Mnemon page and User profile scope to **Shared globally** on Runtime Memory's page, or configure:
 
 ```yaml
 mnemon:
@@ -449,7 +449,7 @@ When the active Strategy does not drive idle review or runtime capacity maintena
 
 ## Skills settings
 
-Skills keeps its settings under `skills` in the `mnemon` entry, edited on its own page under **Plugins → dsh-mnemon** through the `mnemon-skills` settings scope. Settings apply live once saved; changing linked-update permission refreshes the Source runtime, while other skill settings retain it; the destination selector, draft budgets and review parameters wait for **Apply** or **Discard**. Draft budgets are read at the start of each draft. The [Skills guide](../guides/skills.md#self-evolution) explains what each does.
+Skills keeps its settings under `skills` in the `mnemon` entry, edited on its own page under **Plugins → DSH Mnemon** through the `mnemon-skills` settings scope. Settings apply live once saved; changing linked-update permission refreshes the Source runtime, while other skill settings retain it; the destination selector, draft budgets and review parameters wait for **Apply** or **Discard**. Draft budgets are read at the start of each draft. The [Skills guide](../guides/skills.md#self-evolution) explains what each does.
 
 | Key | Default | Range | Meaning |
 |---|---:|---|---|
@@ -538,7 +538,7 @@ Finished review workers are disposed through DSH's public API. Persisted session
 
 **Agent Teams compatibility:** `idleReview.agentTeams: pause` remains the default for existing profiles. It pauses before child creation when both the public `agentTeams` service and parent-scoped `spawn_teammate` tool are present. TeamService alone does not pause review.
 
-With the official Agent Teams components of either supported DSH release, select **Scoped task Agent review** under Idle review on the Layered strategy's page (**Plugins → dsh-mnemon**), or set `idleReview.agentTeams: scoped`. That published Team policy supports both bounded spawn and explicit fork. The opt-in retains parent ownership checks, local child publication, `maxDepth: 1`, and the monotonic review-tool allowlist, including Code Mode dispatch. Team tools and further delegation stay denied to the reviewer; the parent keeps Teams. No package-version guess or other plugin policy removal is used. Missing guard/ownership support or a policy error fails the run without fallback replay. Keep `pause` to leave review off while Team tools are installed, or use `idleReview.enabled: false` to disable only review while keeping Teams, recall and explicit writes.
+With the official Agent Teams components of either supported DSH release, select **Scoped task Agent review** under Idle review on the Layered strategy's page (**Plugins → DSH Mnemon**), or set `idleReview.agentTeams: scoped`. That published Team policy supports both bounded spawn and explicit fork. The opt-in retains parent ownership checks, local child publication, `maxDepth: 1`, and the monotonic review-tool allowlist, including Code Mode dispatch. Team tools and further delegation stay denied to the reviewer; the parent keeps Teams. No package-version guess or other plugin policy removal is used. Missing guard/ownership support or a policy error fails the run without fallback replay. Keep `pause` to leave review off while Team tools are installed, or use `idleReview.enabled: false` to disable only review while keeping Teams, recall and explicit writes.
 
 Bounded spawn reads live-user evidence from the public flat `user/message` event payload. It includes only whole visible messages before the completed checkpoint; injected recall, summaries and messages without a live-user source are not promoted to user assertions. This preserves explicit decisions and no-write instructions within the configured character budget.
 
@@ -605,7 +605,7 @@ The existing `runtimeUserScope: global` exception still keeps USER.md global. Ch
 
 The canonical spelling is **`builtin`**. Historical `displayMode: buildin` preferences are accepted, and runtime and UI state normalize them to `builtin`. On startup and external settings changes, the Host rewrites that one field through DSH's revision-fenced settings writer. Old-client RPC writes also persist `builtin` directly. Other fields and document comments are preserved; an explicit newer Sidebar choice wins a concurrent migration.
 
-Saving on the `dsh-mnemon` page under Plugins updates the current UI immediately. On loopback pages the Client also follows DSH's settings document: a save from another window, or a profile edit the Host reloads, shows up without a browser reload. Remote pages do not receive DSH's settings mirror; reload them to observe changes made elsewhere.
+Saving on the DSH Mnemon page under Plugins updates the current UI immediately. On loopback pages the Client also follows DSH's settings document: a save from another window, or a profile edit the Host reloads, shows up without a browser reload. Remote pages do not receive DSH's settings mirror; reload them to observe changes made elsewhere.
 
 If the old value comes only from a composition profile, migration saves a canonical user-setting override instead of rewriting the profile file. A read-only settings provider still recognizes the alias but is not written; a persistence failure is reported in the Host log without disabling the normalized entry.
 

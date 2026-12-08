@@ -47,7 +47,7 @@ Mnemon 和 ByteRover 都可以通过 npm 或 pnpm 全局安装（`pnpm add -g @m
 | ByteRover | 默认随工作区，可由目录覆盖 | `cliPath`、`apiKey`、`defaultDirectory` | `workingDirectory` |
 | Supermemory | 保持 Provider 全局作用域 | `endpoint`、`apiKey` | `containerTag`、`searchMode` |
 
-“记忆空间”页面（在**插件 → 可组合记忆**中点击“记忆空间”）的“记忆 Provider”保存 Provider 服务配置，同一范围内该 Provider 的所有记忆空间复用它。启用或保存 Provider 时会进行权威发现，把它可见的命名空间（bank、project、workspace、user 或 container tag 等）同步进记忆空间目录，Provider 提供的标题与描述成为本地路由元数据。“**记忆空间 → 概览**”负责创建、编辑、启停与删除记忆空间，并只呈现 workspace、user、bank、container、target URI 等实例范围。Host 在调用适配器前合并两层配置。Secret 保存在 `<storageRoot>/state/memory-providers.json`，权限为 `0600`；WebUI 只以掩码表示已配置的 Secret，输入新值即可替换。
+“记忆空间”页面（在**插件 → DSH Mnemon**中点击“记忆空间”）的“记忆 Provider”保存 Provider 服务配置，同一范围内该 Provider 的所有记忆空间复用它。启用或保存 Provider 时会进行权威发现，把它可见的命名空间（bank、project、workspace、user 或 container tag 等）同步进记忆空间目录，Provider 提供的标题与描述成为本地路由元数据。“**记忆空间 → 概览**”负责创建、编辑、启停与删除记忆空间，并只呈现 workspace、user、bank、container、target URI 等实例范围。Host 在调用适配器前合并两层配置。Secret 保存在 `<storageRoot>/state/memory-providers.json`，权限为 `0600`；WebUI 只以掩码表示已配置的 Secret，输入新值即可替换。
 
 **之后新建的命名空间。** 设置保存之后才在 Provider 端新建的命名空间，无需再次保存设置也能找到。Host 开始服务一个数据目录后不久，会再询问一次每个已启用的 Provider；**记忆空间 → 概览**中的**重新发现**可以随时再问。重新发现只做添加：
 

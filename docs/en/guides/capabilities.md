@@ -20,7 +20,7 @@ The short rule: **keep every-turn context in runtime memory, complete narratives
 | Title and describe several spaces | **Memory Spaces → Overview → Tidy** | One isolated task per space | Local catalog metadata only |
 | Move a document out of hot capacity | **Project Documents → Archive** | A task Agent indexes a cold reference before the Host moves the original; without a Memory Space, the Host archives it locally without one | Yes |
 | See what memory a turn used | **Turn memory** under the reply | The documents and memories each tool read or wrote, each opening where it lives | No |
-| Change how memory is composed | **Plugins → dsh-mnemon → Memory composition** | Switches apply to future turns | Configuration only |
+| Change how memory is composed | **Plugins → DSH Mnemon → Memory composition** | Switches apply to future turns | Configuration only |
 | Switch, use, edit and restore DSH skills | **Memory System → Skills** | The Host reads and writes the `SKILL.md` folders under a hash fence, keeping every version | Yes, each write leaves a version |
 | Improve skills from real conversations | **Skills → Evolution**, after turning on Self-evolution | A task Agent reviews finished conversations, suggests changes and drafts them; drafts are backtested before you adopt | Only on **Adopt** |
 | Test a skill | **Skills → Evals** | A simulated run per case, graded check by check by a judge | Cases and runs only |
@@ -38,7 +38,7 @@ Each is its own Source plugin. Runtime memory and Project Documents keep local s
 
 ## Strategies and enhancements
 
-One **main strategy** composes each turn. **Enhancements** add to whichever main strategy runs, through standard slots, and can be combined. All are chosen under **Plugins → dsh-mnemon**.
+One **main strategy** composes each turn. **Enhancements** add to whichever main strategy runs, through standard slots, and can be combined. All are chosen under **Plugins → DSH Mnemon**.
 
 | Component | What it does | Options |
 |---|---|---|
@@ -64,7 +64,7 @@ Switching strategies never moves data. A turn keeps the composition it started w
 | **ByteRover** | Local `brv` CLI | Code knowledge and curation workflows | Follows the workspace; directory override allowed |
 | **Supermemory** | HTTP container | Document ingestion and container sharing | Container tag |
 
-Memory Spaces' page under **Plugins → dsh-mnemon** holds each Provider's reusable service settings and switch; the Memory System's Memory Spaces page holds the spaces themselves. Providers are off until enabled. Only Mnemon Native needs the Mnemon CLI; when it is missing, another ready Provider can serve Memory Spaces. See [Providers](./memory-providers.md).
+Memory Spaces' page under **Plugins → DSH Mnemon** holds each Provider's reusable service settings and switch; the Memory System's Memory Spaces page holds the spaces themselves. Providers are off until enabled. Only Mnemon Native needs the Mnemon CLI; when it is missing, another ready Provider can serve Memory Spaces. See [Providers](./memory-providers.md).
 
 ## Who does the work
 

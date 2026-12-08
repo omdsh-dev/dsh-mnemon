@@ -134,7 +134,7 @@ pnpm e2e:serve
 
 夹具输出临时工作区及 loopback URL，隔离 `DSH_HOME`、`MNEMON_DATA_DIR`、工作区和模型端点，并把 DSH 创建首个工作区所在的“文稿”目录也指向夹具内部。会话选择 **Mnemon E2E**：该测试自有 preset 去除 Shell 依赖，保留 Host 记忆工具。模型固定回复，因此这里只检查 UI/传输，不评价真实模型沉淀质量。Ctrl-C 停止并清理合成测试数据；向输出的 PID 发送 `SIGUSR2` 会在保留数据的情况下重启 WebUI，设置 `MNEMON_E2E_PORT` 可让重启前后保持同一个地址。
 
-检查无会话 Sidebar、所有一级/二级页面、Runtime 增改删与清空分支、Documents 创建/搜索/读取、Provider 设置与发现、激活、故障态、取消弹窗、存入记忆、布局切换、locale、返回聊天后交互恢复。在“插件 → 可组合记忆”页面中，还要检查主策略选择器、各组件开关与组件页面、DSH 组件行及其打开的页面、默认/自定义存储位置，以及备份导入预览。读写/删除使用临时 Provider 或受控夹具，不能对个人记忆做实验。
+检查无会话 Sidebar、所有一级/二级页面、Runtime 增改删与清空分支、Documents 创建/搜索/读取、Provider 设置与发现、激活、故障态、取消弹窗、存入记忆、布局切换、locale、返回聊天后交互恢复。在“插件 → DSH Mnemon”页面中，还要检查主策略选择器、各组件开关与组件页面、DSH 组件行及其打开的页面、默认/自定义存储位置，以及备份导入预览。读写/删除使用临时 Provider 或受控夹具，不能对个人记忆做实验。
 
 Source 页面保留中文和英文文案。其他语言优先使用 Host 绑定的 `mnemon` 语言包，缺失翻译回退到英文。应验证部分语言包，以及 Runtime、Documents、Memory Spaces 和 Skills 的语言切换；翻译不能改变读写权限。
 
@@ -168,7 +168,7 @@ Source 页面保留中文和英文文案。其他语言优先使用 Host 绑定�
 | `--better-sidebar=<包目录>` | 把一个布局或皮肤包（例如 Better Sidebar 或 ORCA LINK 皮肤）链接进 profile | [#232](https://github.com/omdsh-dev/dsh-mnemon/issues/232) |
 | `--electron=<可执行文件>` | 将正式发布的 DSH Web 栈运行在真实的 Electron 主进程内，Host 不设置 `ELECTRON_RUN_AS_NODE`，也无需重新编译 DSH；macOS 上指向 `Electron.app/Contents/MacOS/Electron`。通过 `npm_config_prefix` 给测试用 Electron 指定隔离的 npm 安装，通过 `MNEMON_CLI_PATH` 指定 CLI | [#201](https://github.com/omdsh-dev/dsh-mnemon/issues/201) |
 | `--trusted-host=<主机:端口>` | 把该授权主机（例如 `memory.test:4331`）加入 DSH 的浏览器信任边界，用于以远程页面身份检查 WebUI。同时把 `MNEMON_E2E_PORT` 设为同一端口，在测试浏览器中把该名称解析到 127.0.0.1，再把打印出的启动 URL 中的回环地址换成该授权主机打开 | — |
-| `--remote-management` | 设置 `remoteAccess: trusted-host`，因此与 `--trusted-host` 一起使用时，“插件 → 可组合记忆”页面可以保存 | — |
+| `--remote-management` | 设置 `remoteAccess: trusted-host`，因此与 `--trusted-host` 一起使用时，“插件 → DSH Mnemon”页面可以保存 | — |
 | `--without-mnemon-cli` | 把 `cliPath` 指向不存在的文件，即使 PATH 中有 Mnemon CLI，Host 也按未安装处理；请先连接另一个 Provider，例如 [Provider Lab](../../../provider-lab/README.md) 的服务 | — |
 | `--document-protection` | 空闲审查等待缩短为 5 秒，审查会尝试覆盖一份已有档案。两轮用户文本合计至少 320 字。`Document protection:` | [PR #199](https://github.com/omdsh-dev/dsh-mnemon/pull/199) |
 | `--review-failure` | 空闲审查等待缩短为 5 秒，每个委派子 Agent（例如审查）都会收到 HTTP 400 `CONTEXT_WINDOW_EXCEEDED`。发送一段超过 150 字符、带“Please remember”的长期决策，再确认一次。`Review fixture:` | [#210](https://github.com/omdsh-dev/dsh-mnemon/issues/210) |
