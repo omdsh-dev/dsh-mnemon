@@ -218,7 +218,7 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
     className: css.tabPanel, hidden: value !== shownTab,
   })
   return (
-    <section ref={root} className={css.page} aria-label={t('config.aria')} aria-busy={loading}>
+    <section ref={root} className={`${css.page} ${css.mainPage}`} aria-label={t('config.aria')} aria-busy={loading}>
       {readFailure}
       {loading ? <p className={css.loading} role="status">{t('common.loading')}</p> : <>
         {readOnly && <p className={css.readOnlyNotice}>{readOnlyNotice}</p>}

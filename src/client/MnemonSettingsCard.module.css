@@ -9,6 +9,7 @@
   font-family: inherit;
 }
 
+.mainPage { border-bottom: .5px solid var(--dsw-alias-border-l2); padding-bottom: 24px; }
 .surface { color: var(--dsw-alias-label-primary); }
 :where(.page, .surface) *, :where(.page, .surface) *::before, :where(.page, .surface) *::after { box-sizing: border-box; }
 :where(.page, .surface) :where(button, input, select, textarea) { color: inherit; font: inherit; }
