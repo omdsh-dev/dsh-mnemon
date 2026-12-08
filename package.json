@@ -53,6 +53,7 @@
   },
   "type": "module",
   "main": "lib/index.js",
+  "icon": "./docs/assets/icon.svg",
   "types": "lib/types/src/index.d.ts",
   "typesVersions": {
     "*": {
@@ -106,6 +107,7 @@
   },
   "files": [
     "locale",
+    "docs/assets/icon.svg",
     "lib",
     "bin/repair-legacy-session.mjs",
     "cordis.patch.yml",

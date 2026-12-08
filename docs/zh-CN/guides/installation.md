@@ -308,7 +308,7 @@ mnemon-bundle (cordis:group): pending (waiting for service: mnemonStarterReady)
 
 侧栏没有**记忆系统**，插件页中 dsh-mnemon 的组件全部显示“已关闭”。这是因为 `dsh-mnemon/starter` 被关闭了：0.5.18 与 0.5.19 由这一行单独在记忆组件加载前准备依赖解析，其余组件都要等它就绪。
 
-- 点击**插件 → 可组合记忆**，打开 `dsh-mnemon/starter` 一行的开关。记忆系统随即出现；没有出现时重启 DSH。
+- 点击**插件 → DSH Mnemon**，打开 `dsh-mnemon/starter` 一行的开关。记忆系统随即出现；没有出现时重启 DSH。
 - 桌面版会把它当作启动失败，显示插件恢复页。点击**卸载此插件并继续检测**（记忆数据保留），应用启动后按[第 3 步](#3-安装并启用-dsh-mnemon)重新添加 dsh-mnemon。重新安装 0.5.18 或 0.5.19 时，这个开关仍是关闭的（它保存在 profile 中），因此接着按上一条打开它。
 - 0.5.20 起没有单独的开关：组件组自己准备依赖解析，残留的设置会被忽略。提示中的名称是 `dsh-mnemon/bundle` 时，说明刚更新到 0.5.20 而没有重启，DSH 仍在运行旧的组件组，完全退出 DSH 再重新打开即可。
 

@@ -98,7 +98,7 @@ v0.5 保留默认 v0.4 的存储、配置与侧栏工作流。可选的会话标
 
 dsh-mnemon 在两个版本上运行方式相同，使用同一份记忆数据。
 
-“本回合记忆”以稳定 ID 注册到 DSH 的 `conversation.chat.turnTail` list 插槽，并在读取或展示活动前检查回合是否已完成。侧栏入口与**插件 → 可组合记忆**页面跟随 DSH 公开的默认／主会话 binding；会话标签页入口和 Better Sidebar 保留显式所属会话。DSH 将动态设置保存在 profile Config 中，并在“插件”中每个插件的页面编辑其配置；Mnemon 的配置页通过它写入。记忆数据和 Provider 格式不变。
+“本回合记忆”以稳定 ID 注册到 DSH 的 `conversation.chat.turnTail` list 插槽，并在读取或展示活动前检查回合是否已完成。侧栏入口与**插件 → DSH Mnemon**页面跟随 DSH 公开的默认／主会话 binding；会话标签页入口和 Better Sidebar 保留显式所属会话。DSH 将动态设置保存在 profile Config 中，并在“插件”中每个插件的页面编辑其配置；Mnemon 的配置页通过它写入。记忆数据和 Provider 格式不变。
 
 两者不同的地方，dsh-mnemon 走各自提供的路径：
 
@@ -135,14 +135,14 @@ Mnemon 同时在自己的传输注入作用域内注册 Web RPC，已运行的�
 
 ## DSH 0.2.0 上的 bundle 组件列表
 
-与 0.1.7 一样，DSH 0.2.0 的“插件 → 可组合记忆”详情页会把 `mnemon-bundle` 内部容器列为“已关闭”的组件（0.5.20 起显示为 `dsh-mnemon/bundle`，此前为 `cordis:group`）。9 个实际组件全部运行时，列表显示“共 10 个 · 9 运行中 · 1 已停用”。点击容器开关会返回 `unknown-plugin`，中文界面提示“组件启用失败：找不到该插件”（[上游问题 #649](https://github.com/dsh-external/issues/issues/649)）。DSH 0.2.1 不再列出这个容器。
+与 0.1.7 一样，DSH 0.2.0 的“插件 → DSH Mnemon”详情页会把 `mnemon-bundle` 内部容器列为“已关闭”的组件（0.5.20 起显示为 `dsh-mnemon/bundle`，此前为 `cordis:group`）。9 个实际组件全部运行时，列表显示“共 10 个 · 9 运行中 · 1 已停用”。点击容器开关会返回 `unknown-plugin`，中文界面提示“组件启用失败：找不到该插件”（[上游问题 #649](https://github.com/dsh-external/issues/issues/649)）。DSH 0.2.1 不再列出这个容器。
 
 这是宿主的展示与管理清单不一致：bundle 声明列表包含原生 group，但可管理插件清单明确排除了 group。该行的“已关闭”不代表 Mnemon 核心或其子插件已停用，也不能据此判断记忆读写是否正常。
 
 遇到这一现象时：
 
 1. 查看“记忆系统 → 状态”以及实际 Source、Strategy 组件的状态。如果只有内部容器误显示关闭，而所需组件和读写正常，可以继续使用；实际组件报错或读写失败仍需单独排查。
-2. 停用或恢复整套组合时，使用顶层 `dsh-mnemon` bundle 开关，或对应 `mnemon` 条目的核心组件开关；不要使用 `mnemon-bundle` 容器行的开关。DSH 列出该行时，可组合记忆配置页会在组件列表上方注明这一点。
+2. 停用或恢复整套组合时，使用顶层 `dsh-mnemon` bundle 开关，或对应 `mnemon` 条目的核心组件开关；不要使用 `mnemon-bundle` 容器行的开关。DSH 列出该行时，DSH Mnemon 配置页会在组件列表上方注明这一点。
 3. 保留已有配置和记忆。此显示问题不需要重置数据，也不需要迁移配置或记忆。
 
 Starter 保留稳定的 group ID 和已有 `mnemon` 配置目标。停用核心会停止其 Source、Strategy 和私有 Provider 子项；重新启用后，各组件恢复各自的独立选择。移除 group 会让仍启用的依赖项等待缺失的核心；将 group 改为匿名条目则可能在 profile 重载后留下旧实例。不要通过删除容器、稳定 ID 或修改分组声明来隐藏这一行。[正式宿主生命周期回归](../development/README.md#测试归属与覆盖)在不修改已安装宿主的前提下，验证管理器持久化、重启及旧版字面值／表达式停用标志。
@@ -204,7 +204,7 @@ Desktop 可能删除插件 generation 内的私有 `@deepseek-ai/*` 包，改用
 
 ### 产品素材
 
-[WebUI 图集](../../assets/webui/README.md)覆盖双语桌面页面、DSH 的插件页与可组合记忆的页面，以及 390 × 844 下的窄屏布局（较长名称会截断，英文界面中当前的记忆系统标签可能位于屏幕之外）。它没有复测所有 Host 设置页、DSH 0.2.0 或真实手机，因此不宣称完整支持手机。
+[WebUI 图集](../../assets/webui/README.md)覆盖双语桌面页面、DSH 的插件页与 DSH Mnemon 的页面，以及 390 × 844 下的窄屏布局（较长名称会截断，英文界面中当前的记忆系统标签可能位于屏幕之外）。它没有复测所有 Host 设置页、DSH 0.2.0 或真实手机，因此不宣称完整支持手机。
 
 <a id="其他记录"></a>
 

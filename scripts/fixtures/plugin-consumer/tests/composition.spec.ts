@@ -116,24 +116,24 @@ describe('external consumer of packed artifacts', () => {
     }
   })
 
-  it('ships localized plugin details and keeps manifest title and description fallback for English', () => {
+  it('ships localized plugin details under the DSH Mnemon title, with the manifest description as the English fallback', () => {
     const require = createRequire(import.meta.url)
     const english = JSON.parse(readFileSync(require.resolve('dsh-mnemon/locale/en.json'), 'utf8'))
     const chinese = JSON.parse(readFileSync(require.resolve('dsh-mnemon/locale/zh.json'), 'utf8'))
     const manifest = JSON.parse(readFileSync(require.resolve('dsh-mnemon/package.json'), 'utf8'))
-    expect(english.meta).toEqual({ detail: 'locale/detail.en.md' })
+    expect(english.meta).toEqual({ title: 'DSH Mnemon', detail: 'locale/detail.en.md' })
     expect(manifest.name).toBe('dsh-mnemon')
     expect(manifest.description).toMatch(/Composable, view-based context/)
-    expect(chinese.meta.title).toBe('可组合记忆 (dsh-mnemon)')
+    expect(chinese.meta.title).toBe('DSH Mnemon')
     expect(chinese.meta.description).toMatch(/可组合视图上下文/)
     expect(chinese.meta.detail).toBe('locale/detail.zh.md')
     const directory = dirname(require.resolve('dsh-mnemon/package.json'))
+    expect(readFileSync(join(directory, manifest.icon), 'utf8')).toMatch(/<svg\b/u)
     for (const id of ['en', 'zh', 'ja', 'es', 'fr', 'de', 'ru', 'pt']) {
       const locale = JSON.parse(readFileSync(require.resolve(`dsh-mnemon/locale/${id}.json`), 'utf8'))
       expect(locale.meta.detail).toBe(`locale/detail.${id}.md`)
+      expect(locale.meta.title).toBe('DSH Mnemon')
       if (id !== 'en') {
-        expect(typeof locale.meta.title).toBe('string')
-        expect(locale.meta.title.trim().length).toBeGreaterThan(0)
         expect(typeof locale.meta.description).toBe('string')
         expect(locale.meta.description.trim().length).toBeGreaterThan(0)
       }

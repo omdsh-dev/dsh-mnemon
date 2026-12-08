@@ -18,7 +18,7 @@ Existing v0.5.x identifiers such as `mnemon_memory_bodies`, `mnemon_memory_body_
 | Conversation tab | No | The same workbench inside a conversation, scoped to that session |
 | Turn memory | Yes | Memory-tool summary under a completed turn, with links to the matching page |
 | Save to memory | Yes | Action beside finalized assistant replies; confirmation invokes supervised writing |
-| dsh-mnemon's page under Plugins | Yes | Memory composition, component pages, storage, interface and backup |
+| DSH Mnemon's page under Plugins | Yes | Memory composition, component pages, storage, interface and backup |
 | `/mnemon` | — | Conversation command entry |
 | Model tools | — | Structured Root Agent read/write entry |
 
@@ -140,7 +140,7 @@ Everything Mnemon shows inside DSH is registered into DSH's own UI regions. The 
 | `conversation.chat.turnTail` | list, `id=dsh-mnemon/skill-tail` | While `skills.hints` is on: `skill-activity` names the skills each completed turn used and the state of the review that followed, with its waiting suggestions; a turn with nothing to say renders nothing |
 | `conversation.chat.assistant-actions` | list, `id=mnemon-save` | `assistant-message` reads finalized text; `supervise` runs only after confirmation |
 | `conversation.session.header.lineage` | lower-priority copy of DSH's own entry | A task Agent's session header counts that Agent's own tokens, not the log it was forked from |
-| `plugins.bundle.config` | keyed, `dsh-mnemon` | The whole configuration on dsh-mnemon's page under Plugins |
+| `plugins.bundle.config` | keyed, `dsh-mnemon` | The whole configuration on DSH Mnemon's page under Plugins |
 | `plugins.row.config` | keyed, `dsh-mnemon#<row>` | The page each shipped component's row opens, with the settings that component contributed |
 | `plugins.detail.actions` | list, `id=dsh-mnemon/open-workspace` | Opens the Memory System from the plugin's detail page |
 | `sidebar.panellist` and `main` | `id=mnemon-skills` | While `skills.sidebar` is on: Skills' own sidebar entry and page, after the Memory System, which then leaves the Skills page out |
@@ -283,7 +283,7 @@ A reconciliation never writes memory by itself: the model returns a plan, the pl
 
 ### Settings channel
 
-`/dsh-mnemon-settings` offers `get` and `mutate` for three namespaces: `mnemon` owns Host and storage settings, `mnemon-ui` owns `turnBar` and `saveAction`, saved as `conversationInteraction`, and `mnemon-skills` owns Skills' settings, saved as `skills` (see [Skills settings](./configuration.md#skills-settings)); a `mnemon-skills` change applies without rebuilding the memory runtime. Mutations carry settings revisions so concurrent edits are not overwritten. dsh-mnemon's page under Plugins (`plugins.bundle.config`) reads and writes through this channel on loopback and remote pages alike. On loopback pages it also follows DSH's `ctx.configForms` revision of the `mnemon` entry and re-reads the channel when another page or a profile reload changes it.
+`/dsh-mnemon-settings` offers `get` and `mutate` for three namespaces: `mnemon` owns Host and storage settings, `mnemon-ui` owns `turnBar` and `saveAction`, saved as `conversationInteraction`, and `mnemon-skills` owns Skills' settings, saved as `skills` (see [Skills settings](./configuration.md#skills-settings)); a `mnemon-skills` change applies without rebuilding the memory runtime. Mutations carry settings revisions so concurrent edits are not overwritten. DSH Mnemon's page under Plugins (`plugins.bundle.config`) reads and writes through this channel on loopback and remote pages alike. On loopback pages it also follows DSH's `ctx.configForms` revision of the `mnemon` entry and re-reads the channel when another page or a profile reload changes it.
 
 ### Memory composition channels
 

@@ -88,7 +88,7 @@ The default **Layered strategy** keeps runtime memory resident and reads the oth
 - **Install.** The market searches skills.sh's open index and reads any GitHub repository, any site publishing an Agent Skills discovery index, and curated catalogs; every install is previewed, with security reviews where they exist.
 - **In the conversation.** A line under each turn names the skills it used and what its review suggested, each one click from its page.
 
-Self-evolution stays off until you turn it on under **Plugins → dsh-mnemon → Skills**. The [Skills guide](https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/en/guides/skills.md) walks through every screen.
+Self-evolution stays off until you turn it on under **Plugins → DSH Mnemon → Skills**. The [Skills guide](https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/en/guides/skills.md) walks through every screen.
 
 ## Quick start
 
@@ -109,7 +109,7 @@ npx @deepseek-ai/dsh web
 2. Open **Memory System** in the sidebar. **Status** shows each memory component and Provider.
 3. Tell a conversation something to remember. The turn memory bar under the reply lists what the turn read and wrote, and the brain mark saves a reply to memory.
 4. For Memory Spaces, install the Mnemon CLI for Mnemon Native with `npm install --global @mnemon-dev/mnemon`, or enable another Provider on the Memory Spaces page.
-5. Choose the main strategy and enhancements under **Plugins → dsh-mnemon**.
+5. Choose the main strategy and enhancements under **Plugins → DSH Mnemon**.
 
 dsh-mnemon supports published DSH `0.2.2-rc.1` and retains support for the `0.2.1` RC line and `0.2.0-rc.2`. RC1 requires Node.js >=24.9.0; older Hosts follow their own Node.js requirements. The same package serves the desktop app's Plugins page, `dsh plugin --profile web add dsh-mnemon` on the command line, and Headless with `dsh plugin --profile headless add dsh-mnemon`; older hosts keep the release [compatibility and upgrades](https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/en/reference/compatibility.md) names for them. [Getting started](https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/en/guides/getting-started.md) continues from here, and [compatibility and upgrades](https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/en/reference/compatibility.md) covers existing installations.
 

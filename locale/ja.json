@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "コンポーザブルメモリ (dsh-mnemon)",
+    "title": "DSH Mnemon",
     "description": "プラガブルなソースと戦略、階層型メモリ、自己進化スキルを備えた DeepSeek Harness 向けコンポーザブルビューコンテキスト。",
     "detail": "locale/detail.ja.md"
   }

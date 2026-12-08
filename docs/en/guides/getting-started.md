@@ -69,7 +69,7 @@ Ordinary conversation does not force recall. Current requests, repository files 
 
 ## 4. Choose how memory is composed
 
-Open **Plugins → dsh-mnemon**, or the gear in the Memory System header.
+Open **Plugins → DSH Mnemon**, or the gear in the Memory System header.
 
 ![The Memory composition board](../../assets/webui/en/plugin-composition.jpg)
 

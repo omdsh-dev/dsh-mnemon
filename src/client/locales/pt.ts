@@ -157,7 +157,7 @@ export const corePt: Record<CoreMnemonKey, string> = {
   'status.reviewFailed': 'Falha na revisão em inatividade',
   'status.reviewFailedDetail': 'Este ponto de verificação não foi concluído e não será reproduzido automaticamente. Revisões futuras respeitam o tempo de espera e o limite por sessão.',
   'status.reviewPartial': 'Algumas gravações foram efetivadas. Confira os recibos abaixo; elas não foram revertidas.',
-  'status.reviewTeamPaused': 'A revisão em inatividade está pausada pela configuração de compatibilidade do Agent Teams. Para continuar revisando, selecione “Revisão por Agente de tarefas restrito” em Revisão em inatividade na página dsh-mnemon em Plugins. As configurações de recuperação e gravação não foram alteradas.',
+  'status.reviewTeamPaused': 'A revisão em inatividade está pausada pela configuração de compatibilidade do Agent Teams. Para continuar revisando, selecione “Revisão por Agente de tarefas restrito” em Revisão em inatividade na página DSH Mnemon em Plugins. As configurações de recuperação e gravação não foram alteradas.',
   'status.reviewConfirmationPaused': 'A confirmação de gravação na memória está ativada, portanto a revisão em inatividade está pausada. Você ainda pode editar a memória manualmente.',
   'status.reviewToolAccessPaused': 'A ferramenta de conclusão exigida pela revisão automática está indisponível no momento. Este ponto de verificação foi ignorado sem consumir uma tentativa. O acesso será verificado novamente após um turno elegível da conversa. Verifique as restrições de ferramentas ou configurações de aprovação desta sessão.',
   'status.reviewWatermarkUsage': 'Tentativas de revisão da sessão: {attempts} / {max} ({restored} restauradas).',

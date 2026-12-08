@@ -163,7 +163,7 @@ function outsideView(service: MemorySpacesService, memoryBodyId: string): string
   if (body === undefined) return `Memory Space ${JSON.stringify(memoryBodyId)} does not exist`
   const space = `Memory Space ${JSON.stringify(memoryBodyId)} (${body.name})`
   if (!body.active) return `${space} is switched off, so this turn's View does not read it and cannot forget from it. Whether it is on is the user's choice, on the Memory Spaces page; once it is on, a forget there works from the next turn`
-  if (body.providerEnabled === false) return `${space} uses ${body.provider.label}, which is turned off on the dsh-mnemon page under Plugins`
+  if (body.providerEnabled === false) return `${space} uses ${body.provider.label}, which is turned off on the DSH Mnemon page under Plugins`
   const provider = catalog.providers.find(candidate => candidate.id === body.provider.id)
   if (provider?.serviceConfigured === false) return `${space} uses ${body.provider.label}, which is not available here${isNativeProvider(provider) ? ': the Mnemon CLI is not installed' : ''}`
   return `${space} was switched on after this turn began, so this turn's View does not read it yet; a forget there works from the next turn`

@@ -157,7 +157,7 @@ export const coreDe: Record<CoreMnemonKey, string> = {
   'status.reviewFailed': 'Leerlaufprüfung fehlgeschlagen',
   'status.reviewFailedDetail': 'Dieser Checkpoint wurde nicht abgeschlossen und wird nicht automatisch wiederholt. Spätere Prüfungen beachten Abklingzeit und Sitzungslimit.',
   'status.reviewPartial': 'Einige Schreibvorgänge wurden ausgeführt. Prüfen Sie die folgenden Quittungen; sie wurden nicht rückgängig gemacht.',
-  'status.reviewTeamPaused': 'Die Leerlaufprüfung ist durch die Kompatibilitätseinstellung für Agent Teams pausiert. Um weiter zu prüfen, wählen Sie „Eingeschränkte Task-Agent-Prüfung“ unter Leerlaufprüfung auf der dsh-mnemon-Seite unter Plugins. Einstellungen für Abruf und Zurückschreiben bleiben unverändert.',
+  'status.reviewTeamPaused': 'Die Leerlaufprüfung ist durch die Kompatibilitätseinstellung für Agent Teams pausiert. Um weiter zu prüfen, wählen Sie „Eingeschränkte Task-Agent-Prüfung“ unter Leerlaufprüfung auf der Seite „DSH Mnemon“ unter Plugins. Einstellungen für Abruf und Zurückschreiben bleiben unverändert.',
   'status.reviewConfirmationPaused': 'Die Schreibbestätigung für Speicher-Tools ist aktiviert, daher ist die Leerlaufprüfung pausiert. Sie können den Speicher weiterhin manuell bearbeiten.',
   'status.reviewToolAccessPaused': 'Das für die automatische Prüfung erforderliche Abschluss-Tool ist derzeit nicht verfügbar. Dieser Checkpoint wurde ohne Verbrauch eines Versuchs übersprungen. Der Zugriff wird nach einer späteren geeigneten Runde erneut geprüft. Prüfen Sie die Tool-Einschränkungen oder Genehmigungseinstellungen dieser Sitzung.',
   'status.reviewWatermarkUsage': 'Sitzungs-Prüfversuche: {attempts} / {max} ({restored} wiederhergestellt).',
