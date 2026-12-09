@@ -16,7 +16,11 @@ export function isPtcRootRegistry(tools: HostTools | undefined, agent?: HostAgen
   return usesRootToolRegistry(tools) && tools?.get?.('run_code', agent) !== undefined
 }
 
-export function ptcBindingVisible(tools: HostTools, agent: HostAgent, name: string): boolean | undefined {
+export function usesPtcToolInvocation(tools: HostTools | undefined, agent?: HostAgent): boolean {
+  return tools?.get?.('run_code', agent) !== undefined
+}
+
+export function ptcBindingVisible(tools: HostTools, agent: HostAgent | undefined, name: string): boolean | undefined {
   const lookup = tools.executable ?? tools.registered
   return typeof lookup === 'function' ? lookup.call(tools, name, agent) !== undefined : undefined
 }

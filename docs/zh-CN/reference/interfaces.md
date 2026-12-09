@@ -41,7 +41,7 @@ Headless 会获得完整模型工具面。它把命令行任务作为普通用�
 
 ## 模型工具
 
-面向模型的记忆 View 可用性列表跟随该 Agent 在 DSH 中的工具可见性。PTC 模式检查可调用 SDK 的作用域，不把模型仅看到的 `run_code` 当作全部工具。采用 `setRoot()` 的 PTC 根只通过 `tools.get()` 暴露 `run_code`。Mnemon 优先用 `executable(name, agent)` 查询当前 Agent 的绑定，也支持 DSH 0.2.3-alpha.3 提供的可选查询 `registered(name, agent)`。委派工具取会话可用绑定与 Mnemon 实际注册工具的交集。只读会话展示可用的读取工具，跳过写入提示和写入型自动复盘。会话权限变化后，即使使用「仅会话开始时刷新」也会更新工具列表。若 PTC 宿主未提供作用域查询，Mnemon 会隐藏无法确认的工具并跳过自动复盘；显式委派继续使用实际注册的工具，由 DSH 继承的限制和执行守卫约束。
+面向模型的记忆 View 可用性列表跟随该 Agent 在 DSH 中的工具可见性。PTC 模式检查可调用 SDK 的作用域，不把模型仅看到的 `run_code` 当作全部工具。采用 `setRoot()` 的 PTC 根只通过 `tools.get()` 暴露 `run_code`。Mnemon 优先用 `executable(name, agent)` 查询当前 Agent 的绑定，也支持 DSH 0.2.3-alpha.3 提供的可选查询 `registered(name, agent)`。委派工具取会话可用绑定与 Mnemon 实际注册工具的交集。在 PTC 预设下运行的委派与空闲审查子 Agent 会明确指导模型通过 `run_code` 调用允许的 Mnemon 工具和 `mnemon_subagent_result`，在项目档案工具未暴露时省略档案工具指令，并在模型误对允许的 Mnemon 工具发起直接顶层调用导致 `UNKNOWN_TOOL` 时提供有界的 `run_code` 恢复提示。当 PTC 绑定中缺少 `mnemon_subagent_result` 时，空闲审查会安全跳过，显式委派会快速失败。只读会话展示可用的读取工具，跳过写入提示和写入型自动复盘。会话权限变化后，即使使用「仅会话开始时刷新」也会更新工具列表。若 PTC 宿主未提供作用域查询，Mnemon 会隐藏无法确认的工具并跳过自动复盘；显式委派继续使用实际注册的工具，由 DSH 继承的限制和执行守卫约束。
 
 ### 只读工具
 

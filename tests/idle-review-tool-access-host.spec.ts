@@ -800,6 +800,96 @@ describe('review evidence host', () => {
       await f.dispose()
     }
   }, 20_000)
+
+  it.each([false, true])('recovers a PTC idle review after an accidental direct mnemon_document_search call (silent=%s, issue 811)', async silent => {
+    const f = await compositionFixture()
+    f.config.idleReview.provider = 'spawn'
+    f.config.idleReview.silent = silent
+    const ctx = new Context()
+    let stop: (() => void) | undefined
+    const childReceipts: Array<{ name: string | undefined; isError: boolean }> = []
+    let childStep = 0
+    let sawPtcPrompt = false
+    let sawDirectCallRecovery = false
+    try {
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(JsonlSessionPersistence, { root: join(f.root, 'sessions'), compression: 'none' })
+      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.plugin(SystemPrompt)
+      for (const [index, service] of ptcServices.entries()) {
+        await ctx.plugin(service.default, index === 0 ? { cwd: f.workspace } : index === 3 ? { mode: 'read-only', workspaceRoot: f.workspace } : {})
+      }
+      await ctx.plugin(ptc.default)
+      const selectPtc = await loadTools(ctx, !dsh021 ? 'both' : 'native')
+      await ctx.plugin(AgentRegistry)
+      await ctx.plugin(AgentLoop, { agents: [] })
+      await loadWorkingDirectory(ctx)
+      await ctx.plugin(SubagentRuntime)
+      await ctx.plugin(spawn, { providerName: 'spawn' })
+      ctx.llm.registerAdapter(['mock'], new ReviewAdapter(options => {
+        if (options.sessionId === 'parent') return 'Checkpoint ready for idle review.'
+        const system = options.system ?? JSON.stringify(options.messages.filter(message => message.role === 'system'))
+        const requestId = system.match(/requestId `([^`]+)`/u)?.[1]
+        if (system.includes('await tools.mnemon_document_search') && system.includes('await tools.mnemon_subagent_result')) {
+          sawPtcPrompt = true
+        }
+        const step = childStep++
+        if (step === 0) {
+          return { name: 'mnemon_document_search', args: { query: 'sqlite checkpoint', limit: 1 } }
+        }
+        const messagesText = JSON.stringify(options.messages)
+        if (messagesText.includes('await tools.mnemon_document_search')) sawDirectCallRecovery = true
+        if (step === 1) {
+          return {
+            name: 'run_code',
+            args: {
+              description: 'Search existing documents via PTC after recovery hint',
+              code: 'return await tools.mnemon_document_search({ query: "sqlite checkpoint", limit: 1 })',
+            },
+          }
+        }
+        return {
+          name: 'run_code',
+          args: {
+            description: 'Submit idle review result via PTC',
+            code: `return await tools.mnemon_subagent_result(${JSON.stringify({
+              requestId,
+              result: { summary: 'Recovered via run_code.', action: 'skipped', memoryBodyIds: [], documentIds: [] },
+            })})`,
+          },
+        }
+      }))
+      ctx.on('agent/created', async ({ agent }) => {
+        if (agent.id !== 'parent') await selectPtc(agent.ctx)
+      })
+      ctx.on('tools/result', (execution, result) => {
+        if (execution.agent?.id !== 'parent') {
+          childReceipts.push({ name: execution.name, isError: result.isError })
+        }
+      })
+      const host = ctx as unknown as HostContextShape
+      const coordinator = new MnemonSubagentCoordinator(host.subagents, f.live, host)
+      const lifecycle = new MnemonLifecycle(host, coordinator, f.config, f.live)
+      registerTools(host, f.live, coordinator, f.extensions)
+      stop = lifecycle.start()
+      const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' }, { cwd: f.workspace })
+      await selectPtc(parent.ctx)
+      parent.followup(createUserMessage({ content: [{ type: 'text', text: 'Keep checkpoints in SQLite.' }], source: { kind: 'user' } }))
+      await parent.whenIdle()
+      const reviewed = await coordinator.review(parent as unknown as HostAgent, new AbortController().signal, silent ? () => {} : undefined)
+      expect(reviewed).toMatchObject({ delegated: true, action: 'skipped', summary: 'Recovered via run_code.' })
+      expect(sawPtcPrompt).toBe(true)
+      expect(sawDirectCallRecovery).toBe(true)
+      expect(childReceipts).toContainEqual({ name: 'mnemon_document_search', isError: true })
+      expect(childReceipts).toContainEqual({ name: 'mnemon_document_search', isError: false })
+      expect(childReceipts).toContainEqual({ name: 'mnemon_subagent_result', isError: false })
+    } finally {
+      stop?.()
+      await ctx.fiber.dispose()
+      await f.dispose()
+    }
+  }, 20_000)
 })
 
 describe('retired memory snapshot client projection', () => {

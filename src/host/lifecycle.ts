@@ -26,7 +26,7 @@ import { scoreReviewActivity } from './review-activity.ts'
 import { confineReadOnlyPolicy, idleReviewBlockReason } from './review-tools.ts'
 import { TurnActivityProjection, type TurnMemoryActivitySnapshot } from './activity.ts'
 import { applyMemoryViewGuidance, READ_ONLY_ROUTING, scopedInstruction } from './guidance.ts'
-import { readOnlyPtcMemory } from './tool-execution.ts'
+import { isPtcRootRegistry, ptcBindingVisible, readOnlyPtcMemory, usesPtcToolInvocation } from './tool-execution.ts'
 import { modelMemoryWake } from './view-presentation.ts'
 import { strategyDrives, viewStrategy } from './strategy-workflows.ts'
 import { mainStrategyTypeId } from './main-strategy.ts'
@@ -1605,9 +1605,15 @@ export class MnemonLifecycle {
     if (baseRoute === undefined) throw new Error('no default provider/model is available for an isolated idle review Agent')
     const agentOptions = { ...baseRoute, maxTokens: request.maxTokens }
     const dir = await this.taskAgentDirectories(nonBlankPath(parent.session.header?.cwd))
-    const presetsRaw = this.ctx.get('agentPresets') as (HostAgentPresetService & { composeFrom?(childCtx: unknown, parentCtx: unknown): void }) | undefined
+    const presetsRaw = this.ctx.get('agentPresets') as (HostAgentPresetService & {
+      composeFrom?(childCtx: unknown, parentCtx: unknown): void
+      composedPreset?(ctx: unknown): string | undefined
+    }) | undefined
     const presets = presetService(presetsRaw)
-    const parentPreset = parent.session.header?.agentPreset
+    const livePreset = presetsRaw?.composedPreset?.(parent.ctx)
+    const parentPreset = typeof livePreset === 'string' && livePreset.trim() !== ''
+      ? livePreset.trim()
+      : parent.session.header?.agentPreset
     const presetId = parentPreset !== undefined && parentPreset.trim() !== ''
       ? parentPreset
       : presets === undefined ? undefined : (await presets.resolve()).id
@@ -1640,6 +1646,11 @@ export class MnemonLifecycle {
         }
       }
       const installReview = (agentCtx: HostAgentContext, child: HostAgent) => {
+        const childTools = agentCtx.tools
+        childTools?.restrict?.({ allow: request.allowedTools })
+        if (childTools !== undefined && isPtcRootRegistry(childTools, child) && ptcBindingVisible(childTools, child, 'mnemon_subagent_result') === false) {
+          throw new Error('dsh-mnemon: isolated idle review cannot start because mnemon_subagent_result is not exposed in the PTC tool bindings.')
+        }
         if (typeof agentCtx.systemPrompt?.section === 'function') {
           agentCtx.systemPrompt.section({
             name: 'deployment:persona-prefix',
@@ -1653,9 +1664,9 @@ export class MnemonLifecycle {
           }) as never)
           if (typeof stop === 'function') stopPersona = stop
         }
-        agentCtx.tools?.restrict?.({ allow: request.allowedTools })
-        agentCtx.tools?.guard?.(request.guardTools)
-        stopContinuation = attachContinuationTurns(child)
+        childTools?.guard?.(request.guardTools)
+        const ptc = usesPtcToolInvocation(childTools, child) || usesPtcToolInvocation(parent.ctx?.tools, parent)
+        stopContinuation = attachContinuationTurns(child, ptc ? { ptcTools: request.allowedTools } : undefined)
         disposeMemoryTurn = this.attachChildMemoryTurn(child, runtime, delegation)
       }
       const prompt = [{ type: 'text' as const, text: `${delegatedTaskLine('review')}\n${request.prompt}` }]

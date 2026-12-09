@@ -558,6 +558,31 @@ describe('AutomaticReviewAdmission under DSH 0.2.2 batch Auto review (issue 704)
       { name: 'mnemon_subagent_result', agent: h.agent, nested: true },
     ])
   })
+
+  it('uses registered() visibility on DSH 0.2.3 PTC roots without executable() under Auto (#811)', async () => {
+    const createRootRegistryAutoHarness = (registeredVisible: boolean) => {
+      const h = createBatchAutoHarness({ rootPtc: true })
+      const tools = h.agent.ctx.tools as Record<string, unknown>
+      delete tools.setExecutor
+      delete tools.executable
+      tools.setRoot = () => () => undefined
+      tools.get = (name: string) => name === 'run_code' ? { name } : undefined
+      tools.registered = (name: string) => name === 'mnemon_subagent_result' && !registeredVisible ? undefined : { name }
+      return h
+    }
+
+    const allowed = createRootRegistryAutoHarness(true)
+    expect(await allowed.admission.check(allowed.agent, new AbortController().signal)).toBe(true)
+    expect(allowed.dispatches).toEqual([
+      { name: 'mnemon_subagent_result', agent: undefined },
+      { name: 'run_code', agent: undefined },
+    ])
+
+    const hidden = createRootRegistryAutoHarness(false)
+    expect(await hidden.admission.check(hidden.agent, new AbortController().signal)).toBe(false)
+    expect(hidden.admission.status(hidden.agent)).toMatchObject({ state: 'unavailable', reason: 'handler-not-reached' })
+    expect(hidden.dispatches).toEqual([])
+  })
 })
 
 describe('Host durable completion evidence', () => {

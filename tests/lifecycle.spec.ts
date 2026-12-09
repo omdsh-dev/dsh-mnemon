@@ -2143,6 +2143,118 @@ describe('Mnemon DSH lifecycle integration', () => {
     }
   })
 
+  it('mounts the parent live composedPreset and aborts isolated review if PTC child bindings hide mnemon_subagent_result (#811)', async () => {
+    const config = resolveConfig()
+    const value = fixture(config)
+    ;(value.composableTurns as unknown as { retainView?: () => () => void }).retainView = () => () => undefined
+    ;(value.agent.session as HostAgent['session']).header = { agentPreset: 'native' }
+    const mountedPresets: string[] = []
+    const agentPresets = {
+      resolve: vi.fn(async () => ({ id: 'default' })),
+      mount: vi.fn(async (_ctx: unknown, id: string) => { mountedPresets.push(id) }),
+      composedPreset: vi.fn((ctx: unknown) => ctx === value.agent.ctx ? 'ptc' : undefined),
+    }
+    let runner: IsolatedReviewRunner | undefined
+    const coordinator = {
+      ...value.coordinator,
+      setIsolatedReviewRunner: vi.fn((callback: IsolatedReviewRunner | undefined) => { runner = callback }),
+    }
+    const rootListeners = new Map<string, Set<(...args: never[]) => unknown>>()
+    const createdAgents = new Map<string, HostAgent>([[value.agent.id, value.agent]])
+    const managedChildId = 'mnemon-review-v1-ptc-missing-result'
+    const childCtx = {
+      on: vi.fn(() => () => undefined),
+      get: vi.fn(() => undefined),
+      effect: vi.fn((callback: () => (() => unknown) | void) => {
+        const cleanup = callback()
+        return () => cleanup?.()
+      }),
+      systemPrompt: { section: vi.fn(() => () => undefined), getSectionOrder: () => 0 },
+      tools: {
+        setRoot: () => () => undefined,
+        get: (name: string) => name === 'run_code' ? { name } : undefined,
+        registered: (name: string) => name === 'mnemon_subagent_result' ? undefined : { name },
+        restrict: vi.fn(() => () => undefined),
+        guard: vi.fn(() => () => undefined),
+      },
+    }
+    const managedChild = {
+      id: managedChildId,
+      status: 'idle' as const,
+      session: { header: { origin: 'subagent' as const }, snapshotEvents: () => [], eventAt: () => undefined, surface: { nodes: [] } },
+      ctx: childCtx,
+      followup: vi.fn(),
+      steer: vi.fn(),
+      inject: vi.fn(),
+      cancel: vi.fn(),
+    } as unknown as HostAgent
+    const ctx = {
+      agents: {
+        get: (id: string) => createdAgents.get(id),
+        isOwnedBy: () => true,
+        roots: () => [value.agent],
+        create: vi.fn(async (taskOptions: { sessionId: string; setup?: (agentCtx: unknown, child: unknown) => Promise<void> | void }) => {
+          const ownerCtx = { on: vi.fn(() => () => undefined), get: vi.fn(() => undefined), effect: vi.fn(() => () => undefined) }
+          const owner = {
+            id: taskOptions.sessionId,
+            status: 'idle' as const,
+            session: { header: {}, snapshotEvents: () => [], eventAt: () => undefined, surface: { nodes: [] } },
+            ctx: ownerCtx,
+            followup: vi.fn(),
+            steer: vi.fn(),
+            inject: vi.fn(),
+            cancel: vi.fn(),
+          } as unknown as HostAgent
+          await taskOptions.setup?.(ownerCtx, owner)
+          createdAgents.set(owner.id, owner)
+          return { agent: owner, dispose: vi.fn(async () => { createdAgents.delete(owner.id) }) }
+        }),
+      },
+      subagents: {
+        rootOf: (agent: HostAgent) => agent,
+        getProvider: () => ({ capabilities: { outputSchema: true, depthLimit: true }, prepareContinuable: () => undefined }),
+        startActivation: vi.fn(async (spec: { childId: string }) => {
+          createdAgents.set(spec.childId, managedChild)
+          for (const listener of [...(rootListeners.get('agent/created') ?? [])]) {
+            (listener as (payload: { agent: HostAgent }) => void)({ agent: managedChild })
+          }
+          return {
+            childId: spec.childId,
+            result: Promise.resolve({ output: [], stopReason: 'completed' }),
+            dispose: vi.fn(async () => { createdAgents.delete(spec.childId) }),
+          }
+        }),
+      },
+      get: vi.fn((name: string) => name === 'agentDefaultModel' ? value.defaultModel : name === 'agentPresets' ? agentPresets : undefined),
+      on: vi.fn((name: string, listener: (...args: never[]) => unknown) => {
+        const set = rootListeners.get(name) ?? new Set()
+        set.add(listener)
+        rootListeners.set(name, set)
+        return () => set.delete(listener)
+      }),
+    }
+    const lifecycle = new MnemonLifecycle(ctx as never, coordinator as never, config, { ...value.runtimeSource, config } as never)
+    const stop = lifecycle.start()
+    try {
+      await value.preStep([userMessage()], 1)
+      await expect(runner!({
+        parent: value.agent,
+        provider: 'spawn',
+        sessionId: managedChildId,
+        prompt: 'Review checkpoint.',
+        persona: 'Reviewer.',
+        allowedTools: ['mnemon_document_search', 'mnemon_runtime_memory', 'mnemon_subagent_result'],
+        maxTokens: 1_024,
+        signal: new AbortController().signal,
+        guardTools: () => undefined,
+      })).rejects.toThrow(/mnemon_subagent_result/i)
+      expect(mountedPresets).toEqual(['ptc'])
+    } finally {
+      stop()
+      value.stop()
+    }
+  })
+
   it('reads cold skill activity through observeSession without calling readSession and disposes its lease', async () => {
     let disposed = false
     const observeSession = vi.fn(async (sessionId: string, options?: { projectionMode?: 'all' | 'none' }) => {

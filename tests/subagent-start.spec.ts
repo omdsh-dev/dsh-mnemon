@@ -741,4 +741,71 @@ describe('continuation turns for delegated children', () => {
     await result.dispose()
     expect(plain.disposed).toHaveBeenCalledOnce()
   })
+
+  it('guides a PTC child back to run_code after a direct UNKNOWN_TOOL call on an allowed Mnemon tool (#811)', async () => {
+    const h = host()
+    const parent = agent('parent').value
+    const child = agent('ptc-child')
+    let documentSearchVisible = true
+    Object.assign(child.value.ctx, {
+      tools: {
+        setRoot: () => () => {},
+        get: (name: string) => name === 'run_code' ? { name } : undefined,
+        registered: (name: string) => name === 'mnemon_document_search' ? (documentSearchVisible ? { name } : undefined) : { name },
+      },
+    })
+    const active = await startWithContinuationTurns(h.value, parent, async () => {
+      h.created(child.value, parent)
+      return run('ptc-child', child.value)
+    }, { ptcTools: ['mnemon_document_search', 'mnemon_subagent_result'] })
+
+    const toolsResult = child.handlers.get('tools/result')?.handler as ((execution: ToolExecution, result: unknown) => void) | undefined
+    expect(toolsResult).toBeDefined()
+
+    const unknownTool = (name: string) => ({
+      isError: true,
+      error: {
+        message: `unknown tool "${name}"; tools you can call directly: run_code`,
+        info: { code: 'UNKNOWN_TOOL' },
+      },
+    })
+
+    toolsResult!({ name: 'cua', agent: child.value, signal: live }, unknownTool('cua'))
+    const ignoredForbidden = await child.preStep()({ messages: [], step: 2, signal: live }, async () => ({ kind: 'enter', messages: [] }))
+    expect(ignoredForbidden).toEqual({ kind: 'enter', messages: [] })
+
+    toolsResult!({ name: 'mnemon_document_search', agent: child.value, parent: Symbol('run_code'), signal: live }, unknownTool('mnemon_document_search'))
+    const ignoredNested = await child.preStep()({ messages: [], step: 2, signal: live }, async () => ({ kind: 'enter', messages: [] }))
+    expect(ignoredNested).toEqual({ kind: 'enter', messages: [] })
+
+    documentSearchVisible = false
+    toolsResult!({ name: 'mnemon_document_search', agent: child.value, signal: live }, unknownTool('mnemon_document_search'))
+    const ignoredHidden = await child.preStep()({ messages: [], step: 2, signal: live }, async () => ({ kind: 'enter', messages: [] }))
+    expect(ignoredHidden).toEqual({ kind: 'enter', messages: [] })
+
+    documentSearchVisible = true
+    toolsResult!({ name: 'mnemon_document_search', agent: child.value, signal: live }, unknownTool('mnemon_document_search'))
+    const guided = await child.preStep()({ messages: [], step: 2, signal: live }, async () => ({ kind: 'enter', messages: [] }))
+    expect(guided.kind).toBe('enter')
+    if (guided.kind === 'enter') {
+      expect(guided.messages).toHaveLength(1)
+      const block = guided.messages[0]!.content[0]!
+      expect(block.type).toBe('text')
+      const text = block.type === 'text' ? block.text : ''
+      expect(text).toContain('run_code')
+      expect(text).toContain('await tools.mnemon_document_search')
+      expect(text).toContain('await tools.mnemon_subagent_result')
+    }
+
+    toolsResult!({ name: 'mnemon_subagent_result', agent: child.value, signal: live }, unknownTool('mnemon_subagent_result'))
+    const secondHint = await child.preStep()({ messages: [], step: 3, signal: live }, async () => ({ kind: 'enter', messages: [] }))
+    expect(secondHint.kind === 'enter' ? secondHint.messages : []).toHaveLength(1)
+
+    toolsResult!({ name: 'mnemon_subagent_result', agent: child.value, signal: live }, unknownTool('mnemon_subagent_result'))
+    const capped = await child.preStep()({ messages: [], step: 4, signal: live }, async () => ({ kind: 'enter', messages: [] }))
+    expect(capped).toEqual({ kind: 'enter', messages: [] })
+
+    await active.dispose()
+    expect(child.stops.map(stop => stop.mock.calls.length)).toEqual([1, 1, 1])
+  })
 })

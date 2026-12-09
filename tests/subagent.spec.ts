@@ -2572,4 +2572,103 @@ describe('What delegated children read', () => {
     expect(nativeChild.guards[0]!({ name: 'run_code', agent: nativeChild.child, signal: new AbortController().signal })).toContain('cannot execute "run_code"')
     expect(nativeChild.guards[0]!({ name: 'cua', agent: nativeChild.child, signal: new AbortController().signal })).toContain('cannot execute "cua"')
   })
+
+  it('instructs PTC idle reviews and writes to invoke Mnemon tools through run_code and skips when mnemon_subagent_result is unavailable (#811)', async () => {
+    let resultVisible = true
+    const ptcTools = {
+      setRoot: () => () => {},
+      get: (name: string) => name === 'run_code' ? { name } : undefined,
+      registered: (name: string, scope?: HostAgent) => {
+        if (scope !== undefined && scope !== owner) return undefined
+        if (name === 'mnemon_subagent_result') return resultVisible ? { name } : undefined
+        return { name }
+      },
+    }
+    const owner = { ...parent(), ctx: { ...parent().ctx, tools: ptcTools } } as unknown as HostAgent
+    const registered = new Map([
+      'mnemon_memory_bodies', 'mnemon_recall', 'mnemon_remember',
+      'mnemon_document_search', 'mnemon_runtime_memory', 'mnemon_document_create',
+    ].map(name => [name, true]))
+
+    const host = subagents({ summary: 'Reviewed.', action: 'skipped', memoryBodyIds: [], documentIds: [] }, 'completed', ['spawn', 'fork'])
+    const resultTools = toolRegistry()
+    const coordinator = new MnemonSubagentCoordinator(resultTools.withReviewPublication(host.value), runtimeSource(), resultTools.value)
+    coordinator.trackRegisteredTools(registered)
+
+    const standaloneRequests: Array<{ persona: string; allowedTools: string[] }> = []
+    coordinator.setIsolatedReviewRunner(async request => {
+      standaloneRequests.push({ persona: request.persona, allowedTools: request.allowedTools })
+      const requestId = request.persona.match(/requestId `([^`]+)`/u)?.[1]
+      const resultDef = resultTools.definitions.find(tool => tool.name === 'mnemon_subagent_result')!
+      const child = { ...parent('subagent'), id: request.sessionId } as unknown as HostAgent
+      const exec = { name: 'mnemon_subagent_result', agent: child, signal: request.signal, concludeTurn: () => {} }
+      await resultDef.execute({ requestId, result: { action: 'skipped', summary: 'Checked via run_code.', memoryBodyIds: [], documentIds: [] } } as never, exec as never)
+      resultTools.emit('tools/result', exec, { isError: false, value: { recorded: true } })
+      return { stopReason: 'completed' }
+    })
+
+    await expect(coordinator.review(owner, new AbortController().signal, () => {})).resolves.toMatchObject({ delegated: true, action: 'skipped' })
+    expect(standaloneRequests).toHaveLength(1)
+    expect(standaloneRequests[0]!.persona).toContain('run_code')
+    expect(standaloneRequests[0]!.persona).toContain('await tools.mnemon_document_search')
+    expect(standaloneRequests[0]!.persona).toContain('await tools.mnemon_subagent_result')
+    expect(standaloneRequests[0]!.persona).not.toContain('exactly two closing braces')
+
+    await coordinator.remember(owner, { content: 'Keep PTC writes inside run_code.' }, new AbortController().signal)
+    const writePersona = (host.start.mock.calls[0] as unknown as [string, { persona: string }])[1].persona
+    expect(writePersona).toContain('run_code')
+    expect(writePersona).toContain('await tools.mnemon_subagent_result')
+    expect(writePersona).not.toContain('exactly two closing braces')
+
+    resultVisible = false
+    expect(coordinator.canReview(owner)).toBe(false)
+    await expect(coordinator.review(owner, new AbortController().signal, () => {})).resolves.toMatchObject({
+      delegated: false,
+      action: 'skipped',
+      summary: expect.stringContaining('mnemon_subagent_result'),
+    })
+    await expect(coordinator.remember(owner, { content: 'Should fail fast without result tool.' }, new AbortController().signal))
+      .rejects.toThrow(/mnemon_subagent_result/i)
+    expect(standaloneRequests).toHaveLength(1)
+    expect(host.start).toHaveBeenCalledTimes(1)
+  })
+
+  it('omits unavailable document-tool instructions from idle review personas when document tools are not exposed (#811)', async () => {
+    const contributions = new MemoryRuntime()
+    const stubSource = (typeId: string) => defineMemorySource({
+      manifest: { apiVersion: COMPOSABLE_MEMORY_API_VERSION, kind: 'source', typeId, packageName: 'test-source', role: 'external-memory', capabilities: ['project'], consistency: 'exact-snapshot' },
+      create: context => ({
+        facts: () => ({ sourceInstanceKey: context.sourceInstanceKey, sourceTypeId: typeId, role: 'external-memory', availability: 'ready', revision: '1', capabilities: ['project'], routeIds: [], actionIds: [] }),
+        project: () => ({ fragments: [] }),
+      }),
+    })
+    contributions.service.installContributions({ sources: [stubSource('runtime')] }, { instanceId: 'runtime' })
+    const host = subagents({ summary: 'Reviewed runtime only.', action: 'skipped', memoryBodyIds: [], documentIds: [] }, 'completed', ['spawn', 'fork'])
+    const resultTools = toolRegistry()
+    const coordinator = new MnemonSubagentCoordinator(resultTools.withReviewPublication(host.value), runtimeSource(), resultTools.value)
+    const stopTools = registerTools({ tools: { register: () => () => {} } } as unknown as HostContextShape, runtimeSource(), coordinator, contributions)
+    const owner = {
+      ...parent(),
+      ctx: {
+        ...parent().ctx,
+        tools: {
+          setRoot: () => () => {},
+          get: (name: string) => name === 'run_code' ? { name } : undefined,
+          registered: (name: string, scope?: HostAgent) => scope === undefined || scope === owner ? { name } : undefined,
+        },
+      },
+    } as unknown as HostAgent
+
+    try {
+      await expect(coordinator.review(owner, new AbortController().signal)).resolves.toMatchObject({ delegated: true, action: 'skipped' })
+      const reviewCall = (host.start.mock.calls[0] as unknown as [string, { persona: string; toolFilter: { allow: string[] } }])[1]
+      expect(reviewCall.toolFilter.allow).toEqual(['mnemon_runtime_memory', 'mnemon_subagent_result'])
+      expect(reviewCall.persona).not.toContain('mnemon_document_search')
+      expect(reviewCall.persona).not.toContain('mnemon_document_create')
+    } finally {
+      stopTools()
+      coordinator.dispose()
+      await contributions.dispose()
+    }
+  })
 })

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { HostAgent, HostAgentContext, ToolExecution } from './dsh.ts'
 import { openAgentStep } from './agent-memory-turn.ts'
-import { executeHostTool, usesToolBatchExecution } from './tool-execution.ts'
+import { executeHostTool, isPtcRootRegistry, ptcBindingVisible, usesToolBatchExecution } from './tool-execution.ts'
 import type { ReviewAccessStatus } from './protocol.ts'
 
 const RESULT_TOOL = 'mnemon_subagent_result'
@@ -26,6 +26,7 @@ function isAutoPermissionPreset(agent: HostAgent): boolean {
 
 function resultToolVisible(tools: HostTools, agent?: HostAgent): boolean {
   if (typeof tools.executable === 'function') return tools.executable(RESULT_TOOL, agent) !== undefined
+  if (isPtcRootRegistry(tools, agent)) return ptcBindingVisible(tools, agent, RESULT_TOOL) ?? true
   if (typeof tools.get === 'function') return tools.get(RESULT_TOOL, agent) !== undefined
   return true
 }
