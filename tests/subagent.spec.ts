@@ -893,7 +893,7 @@ describe('Mnemon memory subagent coordinator', () => {
     }
   })
 
-  it.each(['tool', 'outer'])('accepts only an authoritative successful result after a rejected %s execution', async failure => {
+  it.each(['tool', 'outer', 'outer-context'])('accepts only an authoritative successful result after a rejected %s execution', async failure => {
     const resultTools = toolRegistry()
     const child = { ...parent('subagent'), id: 'result-owner' }
     const host = {
@@ -901,10 +901,10 @@ describe('Mnemon memory subagent coordinator', () => {
       start: vi.fn(async (_provider: string, request: HostSubagentStartRequest) => {
         const definition = resultTools.definitions[0]!
         const outer = Symbol('outer')
-        const execution = { name: definition.name, agent: child, signal: new AbortController().signal, concludeTurn: vi.fn(), token: Symbol('first'), ...(failure === 'outer' ? { parent: outer } : {}) }
+        const execution = { name: definition.name, agent: child, signal: new AbortController().signal, concludeTurn: vi.fn(), token: Symbol('first'), ...(failure === 'tool' ? {} : { parent: failure === 'outer' ? outer : { token: outer } }) }
         await definition.execute(resultArguments(request, { summary: 'Must not commit.', action: 'skipped', memoryBodyIds: [] }) as never, execution)
         resultTools.emit('tools/result', execution, { isError: failure === 'tool' })
-        if (failure === 'outer') resultTools.emit('tools/result', { name: 'run_code', agent: child, signal: execution.signal, token: outer }, { isError: true })
+        if (failure !== 'tool') resultTools.emit('tools/result', { name: 'run_code', agent: child, signal: execution.signal, token: outer }, { isError: true })
         const retry = { name: definition.name, agent: child, signal: execution.signal, concludeTurn: vi.fn(), token: Symbol('retry') }
         await definition.execute(resultArguments(request, { summary: 'Authoritative retry.', action: 'skipped', memoryBodyIds: [] }) as never, retry)
         resultTools.emit('tools/result', retry, { isError: false })

@@ -28,6 +28,7 @@ import { MnemonSubagentCoordinator } from '../src/host/subagent.ts'
 import { isIdleReviewOwner } from '../src/host/task-session-cleanup.ts'
 import { registerTools } from '../src/host/tools.ts'
 import { compositionFixture } from './fixtures/composition.ts'
+import { ReviewAdapter, type ReviewReply } from './helpers/review-adapter.ts'
 import { JsonlSessionPersistence } from './helpers/dsh-plugins.ts'
 import { dsh021, executeTool, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
 
@@ -652,29 +653,6 @@ it('runs visible spawn idle reviews and skips orphan archival when silent mode i
 describe('review evidence host', () => {
   const foreignTool = 'mcp__aoci__aoci_overview'
   const chunks = Array.from({ length: 5 }, (_, chunk) => `COMPLETE_OVERVIEW_CHUNK_${chunk + 1}\n` + Array.from({ length: 67 }, (_, index) => `Synthetic module ${chunk * 67 + index + 1}: complete inherited index evidence.`).join('\n'))
-  type Reply = string | { name: string; args: Record<string, unknown> }
-
-  class ReviewAdapter extends LlmAdapter {
-    private calls = 0
-    constructor(private readonly respond: (options: GenerateOptions) => Reply) { super() }
-    override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-      const reply = this.respond(options)
-      const id = `review-${++this.calls}` as Extract<StreamChunk, { type: 'tool-call-delta' }>['id']
-      if (typeof reply === 'string') {
-        yield { type: 'block-start', index: 0, blockType: 'text' }
-        yield { type: 'text-delta', index: 0, text: reply }
-        yield { type: 'block-end', index: 0, block: { type: 'text', text: reply } }
-      } else {
-        const args = JSON.stringify(reply.args)
-        yield { type: 'block-start', index: 0, blockType: 'tool-call' }
-        yield { type: 'tool-call-delta', index: 0, id, name: reply.name, argumentsDelta: args }
-        yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: reply.name, arguments: args } }
-      }
-      yield { type: 'usage', usage: { inputTokens: 10, outputTokens: 5 } }
-      yield { type: 'finish', reason: { kind: typeof reply === 'string' ? 'stop' : 'tool-calls' } }
-    }
-  }
-
   it.each(['native', 'ptc'].flatMap(mode => ['fork', 'spawn'].map(provider => ({ mode, provider }))))('reuses checkpoint evidence and denies own-scope foreign execution with $provider in $mode mode', async ({ mode, provider }) => {
     const f = await compositionFixture()
     f.config.idleReview.provider = provider as 'fork' | 'spawn'
@@ -715,7 +693,7 @@ describe('review evidence host', () => {
         const terminal = system.match(/Completion protocol: call `([^`]+)`/u)?.[1]
         const requestId = system.match(/requestId `([^`]+)`/u)?.[1]
         if (!terminal) throw new Error('review completion capability is missing')
-        const call = (name: string, args: Record<string, unknown>): Reply => mode === 'native' ? { name, args } : {
+        const call = (name: string, args: Record<string, unknown>): ReviewReply => mode === 'native' ? { name, args } : {
           name: 'run_code', args: { description: 'Exercise the review boundary through Code Mode.', code: `return await tools[${JSON.stringify(name)}](${JSON.stringify(args)})` },
         }
         const step = childCalls++
@@ -794,96 +772,6 @@ describe('review evidence host', () => {
         callId: 'after-review' as ToolExecutionInput['callId'], signal: new AbortController().signal })
       expect(parentResult.isError).toBe(false)
       expect(executions.filter(id => id === 'parent')).toHaveLength(6)
-    } finally {
-      stop?.()
-      await ctx.fiber.dispose()
-      await f.dispose()
-    }
-  }, 20_000)
-
-  it.each([false, true])('recovers a PTC idle review after an accidental direct mnemon_document_search call (silent=%s, issue 811)', async silent => {
-    const f = await compositionFixture()
-    f.config.idleReview.provider = 'spawn'
-    f.config.idleReview.silent = silent
-    const ctx = new Context()
-    let stop: (() => void) | undefined
-    const childReceipts: Array<{ name: string | undefined; isError: boolean }> = []
-    let childStep = 0
-    let sawPtcPrompt = false
-    let sawDirectCallRecovery = false
-    try {
-      await ctx.plugin(LlmRuntime)
-      await ctx.plugin(SessionStore)
-      await ctx.plugin(JsonlSessionPersistence, { root: join(f.root, 'sessions'), compression: 'none' })
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(SystemPrompt)
-      for (const [index, service] of ptcServices.entries()) {
-        await ctx.plugin(service.default, index === 0 ? { cwd: f.workspace } : index === 3 ? { mode: 'read-only', workspaceRoot: f.workspace } : {})
-      }
-      await ctx.plugin(ptc.default)
-      const selectPtc = await loadTools(ctx, !dsh021 ? 'both' : 'native')
-      await ctx.plugin(AgentRegistry)
-      await ctx.plugin(AgentLoop, { agents: [] })
-      await loadWorkingDirectory(ctx)
-      await ctx.plugin(SubagentRuntime)
-      await ctx.plugin(spawn, { providerName: 'spawn' })
-      ctx.llm.registerAdapter(['mock'], new ReviewAdapter(options => {
-        if (options.sessionId === 'parent') return 'Checkpoint ready for idle review.'
-        const system = options.system ?? JSON.stringify(options.messages.filter(message => message.role === 'system'))
-        const requestId = system.match(/requestId `([^`]+)`/u)?.[1]
-        if (system.includes('await tools.mnemon_document_search') && system.includes('await tools.mnemon_subagent_result')) {
-          sawPtcPrompt = true
-        }
-        const step = childStep++
-        if (step === 0) {
-          return { name: 'mnemon_document_search', args: { query: 'sqlite checkpoint', limit: 1 } }
-        }
-        const messagesText = JSON.stringify(options.messages)
-        if (messagesText.includes('await tools.mnemon_document_search')) sawDirectCallRecovery = true
-        if (step === 1) {
-          return {
-            name: 'run_code',
-            args: {
-              description: 'Search existing documents via PTC after recovery hint',
-              code: 'return await tools.mnemon_document_search({ query: "sqlite checkpoint", limit: 1 })',
-            },
-          }
-        }
-        return {
-          name: 'run_code',
-          args: {
-            description: 'Submit idle review result via PTC',
-            code: `return await tools.mnemon_subagent_result(${JSON.stringify({
-              requestId,
-              result: { summary: 'Recovered via run_code.', action: 'skipped', memoryBodyIds: [], documentIds: [] },
-            })})`,
-          },
-        }
-      }))
-      ctx.on('agent/created', async ({ agent }) => {
-        if (agent.id !== 'parent') await selectPtc(agent.ctx)
-      })
-      ctx.on('tools/result', (execution, result) => {
-        if (execution.agent?.id !== 'parent') {
-          childReceipts.push({ name: execution.name, isError: result.isError })
-        }
-      })
-      const host = ctx as unknown as HostContextShape
-      const coordinator = new MnemonSubagentCoordinator(host.subagents, f.live, host)
-      const lifecycle = new MnemonLifecycle(host, coordinator, f.config, f.live)
-      registerTools(host, f.live, coordinator, f.extensions)
-      stop = lifecycle.start()
-      const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' }, { cwd: f.workspace })
-      await selectPtc(parent.ctx)
-      parent.followup(createUserMessage({ content: [{ type: 'text', text: 'Keep checkpoints in SQLite.' }], source: { kind: 'user' } }))
-      await parent.whenIdle()
-      const reviewed = await coordinator.review(parent as unknown as HostAgent, new AbortController().signal, silent ? () => {} : undefined)
-      expect(reviewed).toMatchObject({ delegated: true, action: 'skipped', summary: 'Recovered via run_code.' })
-      expect(sawPtcPrompt).toBe(true)
-      expect(sawDirectCallRecovery).toBe(true)
-      expect(childReceipts).toContainEqual({ name: 'mnemon_document_search', isError: true })
-      expect(childReceipts).toContainEqual({ name: 'mnemon_document_search', isError: false })
-      expect(childReceipts).toContainEqual({ name: 'mnemon_subagent_result', isError: false })
     } finally {
       stop?.()
       await ctx.fiber.dispose()

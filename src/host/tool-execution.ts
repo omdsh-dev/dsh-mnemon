@@ -20,6 +20,11 @@ export function usesPtcToolInvocation(tools: HostTools | undefined, agent?: Host
   return tools?.get?.('run_code', agent) !== undefined
 }
 
+export function ptcGuidance(tools: HostTools | undefined, agent: HostAgent, allowed: readonly string[]) {
+  if (usesPtcToolInvocation(tools, agent)) return { tools: allowed, conditional: false }
+  if (typeof tools?.setExecutor === 'function' && !usesRootToolRegistry(tools)) return { tools: allowed, conditional: true }
+}
+
 export function ptcBindingVisible(tools: HostTools, agent: HostAgent | undefined, name: string): boolean | undefined {
   const lookup = tools.executable ?? tools.registered
   return typeof lookup === 'function' ? lookup.call(tools, name, agent) !== undefined : undefined

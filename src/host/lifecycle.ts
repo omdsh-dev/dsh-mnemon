@@ -26,7 +26,7 @@ import { scoreReviewActivity } from './review-activity.ts'
 import { confineReadOnlyPolicy, idleReviewBlockReason } from './review-tools.ts'
 import { TurnActivityProjection, type TurnMemoryActivitySnapshot } from './activity.ts'
 import { applyMemoryViewGuidance, READ_ONLY_ROUTING, scopedInstruction } from './guidance.ts'
-import { isPtcRootRegistry, ptcBindingVisible, readOnlyPtcMemory, usesPtcToolInvocation } from './tool-execution.ts'
+import { isPtcRootRegistry, ptcBindingVisible, ptcGuidance, readOnlyPtcMemory } from './tool-execution.ts'
 import { modelMemoryWake } from './view-presentation.ts'
 import { strategyDrives, viewStrategy } from './strategy-workflows.ts'
 import { mainStrategyTypeId } from './main-strategy.ts'
@@ -1665,7 +1665,7 @@ export class MnemonLifecycle {
           if (typeof stop === 'function') stopPersona = stop
         }
         childTools?.guard?.(request.guardTools)
-        const ptc = usesPtcToolInvocation(childTools, child) || usesPtcToolInvocation(parent.ctx?.tools, parent)
+        const ptc = ptcGuidance(childTools, child, request.allowedTools) ?? ptcGuidance(parent.ctx?.tools, parent, request.allowedTools)
         stopContinuation = attachContinuationTurns(child, ptc ? { ptcTools: request.allowedTools } : undefined)
         disposeMemoryTurn = this.attachChildMemoryTurn(child, runtime, delegation)
       }

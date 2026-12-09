@@ -49,7 +49,7 @@ export interface ToolExecution {
   agent?: HostAgent
   name?: string
   arguments?: unknown
-  parent?: symbol
+  parent?: symbol | { readonly token: symbol }
   token?: symbol
   concludeTurn?: () => void
 }
