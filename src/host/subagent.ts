@@ -16,7 +16,7 @@ import { DEFAULT_MEMORY_VIEW_BUDGET, type ComposableMemoryView, type MemoryEvide
 import { agentScope, type MnemonAgentRuntimeSource, type MnemonRuntimeGraph } from './runtime.ts'
 import type { ComposableMemoryTurn } from '../core/turns.ts'
 import { confineReadOnlyPolicy, idleReviewBlockReason, presentNativeTools, reviewLayerPolicy, startGuardedChild, startGuardedReview, type ReviewToolHost } from './review-tools.ts'
-import { isPtcRootRegistry, ptcBindingVisible, usesRootToolRegistry, usesToolBatchExecution } from './tool-execution.ts'
+import { isPtcRootRegistry, ptcBindingVisible, ptcGuidance, usesRootToolRegistry, usesToolBatchExecution } from './tool-execution.ts'
 import { reviewCheckpoint } from './review-checkpoint.ts'
 import { startWithContinuationTurns } from './continuation-turn.ts'
 import { assertAgentMemoryIncluded } from './workspace-exclusion.ts'
@@ -843,8 +843,13 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
     }
   }
 
+  private resultToolBlocked(parent: HostAgent): boolean {
+    const registry = parent.ctx?.tools
+    return registry !== undefined && isPtcRootRegistry(registry, parent) && ptcBindingVisible(registry, parent, RESULT_TOOL_NAME) === false
+  }
+
   canReview(parent: HostAgent): boolean {
-    return this.reviewTools(parent).some(tool => tool !== 'mnemon_document_search')
+    return !this.resultToolBlocked(parent) && this.reviewTools(parent).some(tool => tool !== 'mnemon_document_search')
   }
 
   checkReviewAccess(parent: HostAgent, signal: AbortSignal): Promise<boolean> {
@@ -877,6 +882,7 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
   async review(parent: HostAgent, signal: AbortSignal, admission?: () => void): Promise<DelegatedWriteResult | { delegated: false; action: 'skipped'; summary: string; documentIds: string[] }> {
     const config = this.runtimeSource.config.idleReview
     if (idleReviewBlockReason(parent, config.agentTeams) !== undefined) return { delegated: false, action: 'skipped', summary: 'Idle review is paused by the Agent Teams compatibility setting.', documentIds: [] }
+    if (this.resultToolBlocked(parent)) return { delegated: false, action: 'skipped', summary: 'Idle review skipped: mnemon_subagent_result is not exposed in the current PTC session tool bindings.', documentIds: [] }
     const skipped = { delegated: false as const, action: 'skipped' as const, summary: 'Idle review has no applicable writable Source target.', documentIds: [] }
     if (!this.canReview(parent)) return skipped
     let preferred = config.provider
@@ -900,7 +906,10 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
       const writers = tools.filter(tool => tool !== 'mnemon_document_search')
       if (writers.length === 0) return skipped
       const prompt = preferred === 'fork' ? 'Review the inherited completed checkpoint now.' : reviewCheckpoint(parent.session, config.maxContextChars)
-      const base = reviewPersona(tools.includes('mnemon_runtime_memory'))
+      const base = reviewPersona(tools.includes('mnemon_runtime_memory'), {
+        documentSearch: tools.includes('mnemon_document_search'),
+        documentCreate: tools.includes('mnemon_document_create'),
+      })
       const persona = preferred === 'fork' ? base : base.replaceAll('inherited', 'supplied bounded')
       const standalone = config.silent && preferred === 'spawn' && admission !== undefined && this.isolatedReviewRunner !== undefined
       const { provider, runId, result } = standalone
@@ -925,6 +934,7 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
     signal: AbortSignal,
     recovery: ToolReceiptRecovery | undefined,
     persona: string,
+    ptc?: ReturnType<typeof ptcGuidance>,
   ) {
     const resultToolName = RESULT_TOOL_NAME
     const requestId = randomUUID()
@@ -963,16 +973,17 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
           if (result.isError !== true) committedReceipts.push(...entries)
         }
       }
+      const parentToken = typeof execution.parent === 'object' ? execution.parent.token : execution.parent
       if (execution.name === resultToolName) {
         const entry = staged.get(execution)
         if (entry === undefined) return
         staged.delete(execution)
         if (activeResultExecution === execution) activeResultExecution = undefined
         if (result.isError === true) return
-        if (execution.parent === undefined) {
+        if (parentToken === undefined) {
           if (captured === undefined) captured = entry
         } else if (captured === undefined && pending === undefined) {
-          pending = { ...entry, parent: execution.parent }
+          pending = { ...entry, parent: parentToken }
         }
         return
       }
@@ -985,8 +996,8 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
       const agent = execution.agent
       if (agent === undefined || !canSubmit(agent)) return
       const receipt: CapturedToolReceipt = { agentId: agent.id, name: execution.name, arguments: execution.arguments, value: result.value }
-      if (execution.parent === undefined) committedReceipts.push(receipt)
-      else stagedReceipts.set(execution.parent, [...(stagedReceipts.get(execution.parent) ?? []), receipt])
+      if (parentToken === undefined) committedReceipts.push(receipt)
+      else stagedReceipts.set(parentToken, [...(stagedReceipts.get(parentToken) ?? []), receipt])
     }) as never)
     if (typeof observer !== 'function') throw new Error('dsh-mnemon subagent result observer registration did not return a disposer')
     const disposeResultObserver = observer as () => unknown
@@ -1003,11 +1014,21 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
       execution.concludeTurn()
       return { recorded: true }
     })
+    const nativeArguments = `The tool arguments must be a complete JSON object with both requestId and result. After the last value in result, write exactly two closing braces: one for result and one for the outer arguments object (when result ends with an array such as files, end with ]}}, never ]} or ]}}}). If the adapter rejects invalid JSON before dispatch, correct only the result submission; do not repeat earlier writes or other completed work.`
+    let invocationProtocol = nativeArguments
+    if (ptc !== undefined) {
+      const introduction = ptc.conditional
+        ? `${nativeArguments}\nWhen your only listed tool is \`run_code\`, follow these PTC instructions.`
+        : 'Use run_code for every Mnemon tool call.'
+      const example = ptc.tools.find(name => name !== resultToolName)
+      const sample = example === undefined ? '' : ` For example, call \`await tools.${example}(...)\` inside \`run_code\`.`
+      invocationProtocol = `${introduction} Inside \`run_code\`, invoke allowed bindings (${ptc.tools.join(', ')}) with \`await tools.<name>(args)\`.${sample} Submit the final result there with \`await tools.${resultToolName}({ requestId: ${JSON.stringify(requestId)}, result: ... })\` using the complete result schema above.`
+    }
     const completionPersona = `${persona}
 
 Completion protocol: call \`${resultToolName}\` exactly once with requestId \`${requestId}\` and result matching this JSON schema:
 ${JSON.stringify(outputSchema)}
-The tool arguments must be a complete JSON object with both requestId and result. After the last value in result, write exactly two closing braces: one for result and one for the outer arguments object (when result ends with an array such as files, end with ]}}, never ]} or ]}}}). If the adapter rejects invalid JSON before dispatch, correct only the result submission; do not repeat earlier writes or other completed work.
+${invocationProtocol}
 This is the only completion channel for this run. Do not finish with a plain-text answer. The requestId expires when this run finishes or is cancelled.`
     return {
       requestId,
@@ -1079,12 +1100,14 @@ This is the only completion channel for this run. Do not finish with a plain-tex
     if (runner === undefined) throw new Error('dsh-mnemon isolated review runner is unavailable')
     const sessionId = `mnemon-review-v1-${randomUUID()}`
     const maxTokens = this.runtimeSource.config.idleReview.maxTokens
+    if (this.resultToolBlocked(parent)) throw new Error('dsh-mnemon: delegated review cannot start because mnemon_subagent_result is not exposed in the current PTC session tool bindings.')
     const available = this.availableTools(parent, tools)
     requireDelegatedTools('review', tools, available, recovery?.terminalTools)
     const allowedTools = [...available, RESULT_TOOL_NAME]
     const allowedWithPtc = new Set([...allowedTools, 'run_code'])
     const layerPolicy = reviewLayerPolicy()
-    const capture = this.openResultCapture('review', outputSchema, signal, recovery, persona)
+    const ptc = ptcGuidance(parent.ctx?.tools, parent, allowedTools)
+    const capture = this.openResultCapture('review', outputSchema, signal, recovery, persona, ptc)
     capture.setRunId(sessionId)
     this.standaloneReviewIds.add(sessionId)
     let completed: { provider: string; runId: string; result: HostSubagentResult } | undefined
@@ -1167,9 +1190,14 @@ This is the only completion channel for this run. Do not finish with a plain-tex
         signal = execution.signal
       }
       if (this.disposed) throw new Error('dsh-mnemon subagent coordinator is disposed')
+      if (this.resultToolBlocked(parent)) throw new Error(`dsh-mnemon: delegated ${operation} cannot start because mnemon_subagent_result is not exposed in the current PTC session tool bindings.`)
       const available = this.availableTools(parent, tools)
       requireDelegatedTools(operation, tools, available, recovery?.terminalTools)
-      capture = this.openResultCapture(operation, outputSchema, signal, recovery, persona)
+      const allowedTools = [...available, resultToolName]
+      const ptc = tools.length > 0 || typeof parent.ctx?.tools?.presentAs !== 'function'
+        ? ptcGuidance(parent.ctx?.tools, parent, allowedTools)
+        : undefined
+      capture = this.openResultCapture(operation, outputSchema, signal, recovery, persona, ptc)
       const perOpMaxTokens = operation === 'migration' || operation === 'compaction' || operation === 'reconcile'
         ? this.maintenanceMaxTokens?.() ?? 8_192
         : operation === 'document-archive' ? 8_192
@@ -1181,7 +1209,6 @@ This is the only completion channel for this run. Do not finish with a plain-tex
       const baseAgentOptions = perOpMaxTokens === undefined ? undefined : { maxTokens: perOpMaxTokens }
       const resolvedAgentOptions = fixed === undefined ? baseAgentOptions : { ...(baseAgentOptions ?? {}), provider: fixed.provider, model: fixed.model }
       const host = this.resultRuntime
-      const allowedTools = [...available, resultToolName]
       const start = () => startWithContinuationTurns(host, parent, () => {
         if (operation === 'review') { signal.throwIfAborted(); admission?.() }
         return startSubagent(this.subagents, host.agents, provider, {
@@ -1195,7 +1222,7 @@ This is the only completion channel for this run. Do not finish with a plain-tex
           toolFilter: { allow: allowedTools },
           persona: capture!.completionPersona,
         }, host)
-      })
+      }, ptc === undefined ? undefined : { ptcTools: ptc.tools })
       if (operation === 'review') {
         run = await startGuardedReview(this.resultRuntime, parent, allowedTools, start, child => { capture!.setRunId(child.id) }, reviewLayerPolicy())
       } else {

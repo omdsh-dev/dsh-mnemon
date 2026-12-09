@@ -49,7 +49,7 @@ export interface ToolExecution {
   agent?: HostAgent
   name?: string
   arguments?: unknown
-  parent?: symbol
+  parent?: symbol | { readonly token: symbol }
   token?: symbol
   concludeTurn?: () => void
 }
@@ -167,7 +167,7 @@ export interface HostAgentContext {
     guard?(guard: (execution: ToolExecution) => string | undefined): unknown
     checkGuards?(execution: ToolExecution): unknown
     executable?(name: string, scope?: HostAgent): unknown
-    registered?(name: string, scope: HostAgent): unknown
+    registered?(name: string, scope?: HostAgent): unknown
     get?(name: string, scope?: HostAgent): unknown
     restrict?(filter: { allow?: string[]; deny?: string[] }): unknown
   }

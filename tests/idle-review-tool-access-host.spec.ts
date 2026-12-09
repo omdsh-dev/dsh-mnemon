@@ -28,6 +28,7 @@ import { MnemonSubagentCoordinator } from '../src/host/subagent.ts'
 import { isIdleReviewOwner } from '../src/host/task-session-cleanup.ts'
 import { registerTools } from '../src/host/tools.ts'
 import { compositionFixture } from './fixtures/composition.ts'
+import { ReviewAdapter, type ReviewReply } from './helpers/review-adapter.ts'
 import { JsonlSessionPersistence } from './helpers/dsh-plugins.ts'
 import { dsh021, executeTool, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
 
@@ -652,29 +653,6 @@ it('runs visible spawn idle reviews and skips orphan archival when silent mode i
 describe('review evidence host', () => {
   const foreignTool = 'mcp__aoci__aoci_overview'
   const chunks = Array.from({ length: 5 }, (_, chunk) => `COMPLETE_OVERVIEW_CHUNK_${chunk + 1}\n` + Array.from({ length: 67 }, (_, index) => `Synthetic module ${chunk * 67 + index + 1}: complete inherited index evidence.`).join('\n'))
-  type Reply = string | { name: string; args: Record<string, unknown> }
-
-  class ReviewAdapter extends LlmAdapter {
-    private calls = 0
-    constructor(private readonly respond: (options: GenerateOptions) => Reply) { super() }
-    override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-      const reply = this.respond(options)
-      const id = `review-${++this.calls}` as Extract<StreamChunk, { type: 'tool-call-delta' }>['id']
-      if (typeof reply === 'string') {
-        yield { type: 'block-start', index: 0, blockType: 'text' }
-        yield { type: 'text-delta', index: 0, text: reply }
-        yield { type: 'block-end', index: 0, block: { type: 'text', text: reply } }
-      } else {
-        const args = JSON.stringify(reply.args)
-        yield { type: 'block-start', index: 0, blockType: 'tool-call' }
-        yield { type: 'tool-call-delta', index: 0, id, name: reply.name, argumentsDelta: args }
-        yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: reply.name, arguments: args } }
-      }
-      yield { type: 'usage', usage: { inputTokens: 10, outputTokens: 5 } }
-      yield { type: 'finish', reason: { kind: typeof reply === 'string' ? 'stop' : 'tool-calls' } }
-    }
-  }
-
   it.each(['native', 'ptc'].flatMap(mode => ['fork', 'spawn'].map(provider => ({ mode, provider }))))('reuses checkpoint evidence and denies own-scope foreign execution with $provider in $mode mode', async ({ mode, provider }) => {
     const f = await compositionFixture()
     f.config.idleReview.provider = provider as 'fork' | 'spawn'
@@ -715,7 +693,7 @@ describe('review evidence host', () => {
         const terminal = system.match(/Completion protocol: call `([^`]+)`/u)?.[1]
         const requestId = system.match(/requestId `([^`]+)`/u)?.[1]
         if (!terminal) throw new Error('review completion capability is missing')
-        const call = (name: string, args: Record<string, unknown>): Reply => mode === 'native' ? { name, args } : {
+        const call = (name: string, args: Record<string, unknown>): ReviewReply => mode === 'native' ? { name, args } : {
           name: 'run_code', args: { description: 'Exercise the review boundary through Code Mode.', code: `return await tools[${JSON.stringify(name)}](${JSON.stringify(args)})` },
         }
         const step = childCalls++
