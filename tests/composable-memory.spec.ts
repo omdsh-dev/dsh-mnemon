@@ -18,6 +18,7 @@ import {
   defineMemorySource,
   defineMemoryStrategy,
   evaluateMemoryComposition,
+  isMemoryCompositionUnavailable,
 } from "../src/core/index.ts"
 import * as core from '../src/core/plugin.ts'
 import { MemoryRuntime } from '../src/core/runtime.ts'
@@ -794,6 +795,27 @@ describe('Memory generation lifecycle', () => {
   function snapshot(revision: number, sources: InstalledMemorySource[], strategies: InstalledMemoryStrategy[] = [strategy()]): MemoryContributionSnapshot {
     return { revision, sources, strategies }
   }
+
+  it('reports a disposed host as an unavailable composition so a background turn can continue without memory', async () => {
+    const host = new MemoryGenerationHost()
+    host.reconcile(snapshot(1, [source('stable', () => {})]))
+    const lease = host.acquire()
+    expect(lease.id).toBeDefined()
+    lease.release()
+    await host.dispose()
+
+    // A background task acquires a lease for every turn. Once the runtime retires
+    // the host, acquire() must stay recognisable through isMemoryCompositionUnavailable()
+    // so the turn degrades to "runs without memory" instead of failing before it starts.
+    let thrown: unknown
+    try {
+      host.acquire()
+    } catch (error) {
+      thrown = error
+    }
+    expect(isMemoryCompositionUnavailable(thrown)).toBe(true)
+    expect((thrown as Error).message).toContain('disposed')
+  })
 
   it('reports cleanup failures even after a Host attachment has detached', async () => {
     const runtime = new MemoryRuntime()
