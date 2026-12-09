@@ -112,15 +112,11 @@ export class MemoryGenerationHost {
   }
 
   acquire(generationId?: string): MemoryGenerationLease {
-    // A disposed host must degrade to "this turn runs without memory" instead of
-    // failing the turn: background tasks (skill drafts, backtests) acquire a lease
-    // for every turn, so a plain Error here aborts the turn before it starts and
-    // the task only settles when its deadline expires. Report the same
-    // unavailable-composition error an unserved host reports so callers can
-    // recognise it through isMemoryCompositionUnavailable().
     if (this.closed) {
       throw new MemoryCompositionUnavailableError({
-        ...this.evaluation,
+        state: 'incomplete',
+        contributionRevision: this.evaluation.contributionRevision,
+        sourceInstanceKeys: [],
         diagnostics: [{ code: 'host-disposed', message: 'The memory generation host is disposed.' }],
       })
     }

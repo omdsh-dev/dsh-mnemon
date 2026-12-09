@@ -804,9 +804,6 @@ describe('Memory generation lifecycle', () => {
     lease.release()
     await host.dispose()
 
-    // A background task acquires a lease for every turn. Once the runtime retires
-    // the host, acquire() must stay recognisable through isMemoryCompositionUnavailable()
-    // so the turn degrades to "runs without memory" instead of failing before it starts.
     let thrown: unknown
     try {
       host.acquire()
@@ -814,7 +811,10 @@ describe('Memory generation lifecycle', () => {
       thrown = error
     }
     expect(isMemoryCompositionUnavailable(thrown)).toBe(true)
-    expect((thrown as Error).message).toContain('disposed')
+    expect(thrown).toHaveProperty('evaluation', {
+      state: 'incomplete', contributionRevision: 1, sourceInstanceKeys: [],
+      diagnostics: [{ code: 'host-disposed', message: 'The memory generation host is disposed.' }],
+    })
   })
 
   it('reports cleanup failures even after a Host attachment has detached', async () => {
