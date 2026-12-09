@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MemoryCompositionUnavailableError } from '../src/core/generation.ts'
+import { MemoryGenerationHost } from '../src/core/generation.ts'
 import { TurnActivityProjection } from '../src/host/activity.ts'
 import { memoryReadPresentation, memoryWritePresentation, namedToolPresentation, parseMnemonActivityMeta } from '../src/host/activity-presentation.ts'
 import { contextIsActive, isInactiveContextError } from '../src/host/agent-compat.ts'
@@ -242,13 +242,19 @@ describe('Mnemon lifecycle with the real DSH SystemPrompt', () => {
     expect(composableTurns.endTurn).toHaveBeenCalledWith('real-prompt-session:1')
   })
 
-  it('assembles a turn without memory while no composition serves, then pins again', async () => {
+  it.each([
+    ['unconfigured', 'No Memory Strategy contribution is installed.'],
+    ['disposed', 'The memory generation host is disposed.'],
+  ])('assembles a turn without memory on a %s host, then pins again', async (state, reason) => {
     const { agent, events, prompt, composableTurns, lifecycle } = setup()
     const pin = composableTurns.beginTurn.getMockImplementation()!
-    composableTurns.beginTurn.mockRejectedValue(new MemoryCompositionUnavailableError({
-      state: 'incomplete', contributionRevision: 2, sourceInstanceKeys: [],
-      diagnostics: [{ code: 'missing-strategy', message: 'No Memory Strategy contribution is installed.' }],
-    }))
+    const host = new MemoryGenerationHost()
+    host.reconcile({ revision: 2, sources: [], strategies: [] })
+    if (state === 'disposed') await host.dispose()
+    composableTurns.beginTurn.mockImplementation(async (...args) => {
+      host.acquire().release()
+      return pin(...args)
+    })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const stop = lifecycle.start()
     try {
@@ -258,7 +264,7 @@ describe('Mnemon lifecycle with the real DSH SystemPrompt', () => {
       expect(composableTurns.beginTurn).toHaveBeenCalledOnce()
       expect(assembly.contexts).not.toContainEqual(expect.objectContaining({ name: 'mnemon:runtime-memory' }))
       expect(lifecycle.memoryView(agent.id)).toBeUndefined()
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('No Memory Strategy contribution is installed.'))
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(reason))
 
       events.push({ type: 'turn/end', data: { turn: 1 } }, { type: 'turn/start', data: { turn: 2 } })
       composableTurns.beginTurn.mockImplementation(pin)

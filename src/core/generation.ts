@@ -112,7 +112,14 @@ export class MemoryGenerationHost {
   }
 
   acquire(generationId?: string): MemoryGenerationLease {
-    this.assertOpen()
+    if (this.closed) {
+      throw new MemoryCompositionUnavailableError({
+        state: 'incomplete',
+        contributionRevision: this.evaluation.contributionRevision,
+        sourceInstanceKeys: [],
+        diagnostics: [{ code: 'host-disposed', message: 'The memory generation host is disposed.' }],
+      })
+    }
     const record = generationId === undefined ? this.serving : this.records.get(generationId)
     if (record === undefined || (generationId === undefined && record.state !== 'serving')) {
       throw new MemoryCompositionUnavailableError(this.evaluation)
