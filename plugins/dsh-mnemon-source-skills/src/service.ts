@@ -8,18 +8,20 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSy
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { withMemoryStorageLock } from 'dsh-mnemon/extension-sdk'
 import {
-  SKILL_ROOT_KINDS, skillCaseSignature, skillDraftSignature, compareAutomaticSkillRuns, type AutoAdoptionEvent, type AutomaticAdoption, type DraftExpectation,
-  type BacktestRun, type CaseResult, type CatalogView, type DraftPreferencesView, type DraftView, type EvalCase, type EvidencePack, type ModelRoute, type SuggestionView,
+  SKILL_ROOT_KINDS, SKILL_ROOT_RANK, skillCaseSignature, skillDraftSignature, compareAutomaticSkillRuns, type AutoAdoptionEvent, type AutomaticAdoption, type DraftExpectation,
+  type BacktestRun, type CaseResult, type CatalogView, type DraftPreferencesView, type DraftView, type EvalCase, type EvidencePack, type EvidenceReference, type ModelRoute, type SuggestionView,
   type MarketEntry, type MarketInstall, type MarketInstallState, type MarketItem, type MarketPreview, type MarketRegistry, type MarketRegistryFile, type MarketSearchResult,
   type MarketSourceKind, type MarketView, type ReviewRecordInput, type ReviewRecordResult, type RunTarget, type SkillCatalog, type SkillDocument,
-  type SkillDraft, type SkillDraftFileChange, type SkillOrigin, type SkillResolution, type SkillResourceFile, type SkillRootKind, type SkillSuggestion, type SkillSummary, type SkillVersion, type SkillVersionReason, type SkillsOverview, type Trajectory, type TrajectorySummary, type TrashEntry, type TrashRestoreInput, type TrashRestorePreview,
+  type SkillDraft, type SkillDraftFileChange, type SkillMergePreview, type SkillMergeResult, type SkillOrigin, type SkillRenamePreview, type SkillRenameResult,
+  type SkillResolution, type SkillResourceFile, type SkillRootKind, type SkillSuggestion, type SkillSummary, type SkillVersion, type SkillVersionReason, type SkillsOverview,
+  type Trajectory, type TrajectorySummary, type TrashEntry, type TrashRestoreInput, type TrashRestorePreview,
 } from './contracts.ts'
-import { activeSkill, catalogFingerprint, findSkill, readCatalog, readSkillDocument, requireWritableRoot, requireWritableSkill, rootPath, sha256, type SkillRootOptions } from './catalog.ts'
+import { activeSkill, catalogFingerprint, findSkill, linkedSkill, readCatalog, readSkillDocument, requireWritableRoot, requireWritableSkill, rootPath, sha256, type SkillRootOptions } from './catalog.ts'
 import { snapshotResourcePreview, snapshotBundleFiles, changedBundleSnapshot, restoreBundleFiles, applyBundleFileChanges, extractConcreteBundleReferences, prepareDraftFileChanges, readBundleResourceState } from './bundle-files.ts'
-import { legacySuggestionWorkspace, skillOrigin, validOrigin } from './identity.ts'
+import { legacySuggestionWorkspace, sameSuggestionSkill, skillOrigin, validOrigin } from './identity.ts'
 import { isSkillName, setFrontmatterKey, skillTemplate, validateSkillContent, withInvocation } from './frontmatter.ts'
 import { admitReview, expireSuggestions, OPEN_STATUSES, policyFrom, similarCase, trajectorySummary } from './policy.ts'
-import { entryExists, MAX_CASES_PER_SKILL, MAX_VERSIONS_PER_SKILL, SkillsStore, writeFileAtomic, type SkillBundleSnapshot, type EvalsFile, type LedgerFile, type RegistryRecord } from './store.ts'
+import { entryExists, keyDirectory, MAX_CASES_PER_SKILL, MAX_VERSIONS_PER_SKILL, SkillsStore, writeFileAtomic, type SkillBundleSnapshot, type EvalsFile, type LedgerFile, type RegistryRecord } from './store.ts'
 import {
   bundledOfficialRegistry, defaultFetcher, fetchSkillDocument, fetchSkillFiles, indexedParts, isDiscoveryIndex, isPluginMarketplace, listSkillFiles, loadDiscovery,
   loadJson, loadRegistry, loadRepository, marketplaceRepository, OFFICIAL_REGISTRY_ID, OFFICIAL_REGISTRY_URL, parseDiscovery, parseRegistry, REGISTRY_REFRESH_MS,
@@ -253,12 +255,49 @@ export class SkillsService {
     })
   }
 
+  aliases(): Record<string, string> {
+    return { ...(this.store.ledger().aliases ?? {}) }
+  }
+
+  resolveSkillName(name: string, ledger?: LedgerFile): string {
+    const aliases = (ledger ?? this.store.ledger()).aliases
+    if (aliases === undefined) return name
+    let current = name
+    for (let step = 0; step < 16; step += 1) {
+      const next = aliases[current]
+      if (next === undefined || next === current) break
+      current = next
+    }
+    return current
+  }
+
+  private recordAlias(ledger: LedgerFile, fromName: string, toName: string): void {
+    const aliases = { ...(ledger.aliases ?? {}) }
+    for (const [alias, target] of Object.entries(aliases)) {
+      if (target === fromName) {
+        if (alias === toName) delete aliases[alias]
+        else aliases[alias] = toName
+      }
+    }
+    delete aliases[toName]
+    if (fromName !== toName) aliases[fromName] = toName
+    ledger.aliases = aliases
+  }
+
+  private clearAlias(ledger: LedgerFile, name: string): void {
+    if (ledger.aliases !== undefined && Object.hasOwn(ledger.aliases, name)) {
+      delete ledger.aliases[name]
+    }
+  }
+
   trajectories(filter: { skill?: string; signal?: string; sessionId?: string } = {}): TrajectorySummary[] {
     const ledger = this.store.ledger()
-    const skillSuggestionIds = filter.skill === undefined
+    const resolvedSkill = filter.skill === undefined ? undefined : this.resolveSkillName(filter.skill, ledger)
+    const names = filter.skill === undefined ? undefined : new Set([filter.skill, resolvedSkill!])
+    const skillSuggestionIds = names === undefined
       ? undefined
-      : new Set(ledger.suggestions.filter(suggestion => suggestion.skillName === filter.skill).map(suggestion => suggestion.id))
-    return ledger.trajectories.filter(entry => (filter.skill === undefined || entry.stats.skills.includes(filter.skill) || entry.suggestionIds.some(id => skillSuggestionIds!.has(id)))
+      : new Set(ledger.suggestions.filter(suggestion => names.has(suggestion.skillName)).map(suggestion => suggestion.id))
+    return ledger.trajectories.filter(entry => (names === undefined || entry.stats.skills.some(name => names.has(name)) || entry.suggestionIds.some(id => skillSuggestionIds!.has(id)))
       && (filter.signal === undefined || entry.signals.includes(filter.signal as never))
       && (filter.sessionId === undefined || entry.sessionId === filter.sessionId))
   }
@@ -269,12 +308,15 @@ export class SkillsService {
 
   cases(skillName?: string): EvalCase[] {
     const cases = this.store.evals().cases
-    return skillName === undefined ? cases : cases.filter(entry => entry.skillName === skillName)
+    if (skillName === undefined) return cases
+    const resolved = this.resolveSkillName(skillName)
+    return cases.filter(entry => entry.skillName === resolved)
   }
 
   runs(skillName?: string): BacktestRun[] {
     const now = this.clock().getTime()
-    return this.store.evals().runs.filter(run => skillName === undefined || run.skillName === skillName).map(run => staleRun(run, now))
+    const resolved = skillName === undefined ? undefined : this.resolveSkillName(skillName)
+    return this.store.evals().runs.filter(run => resolved === undefined || run.skillName === resolved).map(run => staleRun(run, now))
   }
 
   run(id: string): BacktestRun {
@@ -286,8 +328,9 @@ export class SkillsService {
   drafts(filter: { suggestionId?: string; skill?: string; path?: string } = {}): SkillDraft[] {
     return this.withCatalog(() => {
       const ledger = this.store.ledger()
+      const resolvedSkill = filter.skill === undefined ? undefined : this.resolveSkillName(filter.skill, ledger)
       return ledger.drafts.filter(draft => (filter.suggestionId === undefined || draft.suggestionId === filter.suggestionId)
-        && (filter.skill === undefined || draft.skillName === filter.skill)
+        && (resolvedSkill === undefined || draft.skillName === resolvedSkill)
         && (filter.path === undefined || this.draftOriginal(ledger, draft).skill?.path === filter.path))
     })
   }
@@ -355,7 +398,8 @@ export class SkillsService {
       if (prior !== undefined && input.suggestionId !== undefined && prior.suggestionId !== input.suggestionId) throw new Error('draft is for another suggestion')
       const suggestion = input.suggestionId === undefined ? undefined : ledger.suggestions.find(candidate => candidate.id === input.suggestionId)
       if (input.suggestionId !== undefined && suggestion === undefined) throw new Error('suggestion not found: ' + input.suggestionId)
-      const skillName = prior?.skillName ?? suggestion?.skillName ?? input.skill
+      const rawSkillName = prior?.skillName ?? suggestion?.skillName ?? input.skill
+      const skillName = rawSkillName === undefined ? undefined : activeSkill(catalog, rawSkillName) !== undefined ? rawSkillName : this.resolveSkillName(rawSkillName, ledger)
       if (skillName === undefined || !isSkillName(skillName)) throw new Error('a skill name or a suggestion is required')
       const loaded = prior?.action === 'update' ? this.requireOriginal(this.draftOriginal(ledger, prior))
         : suggestion?.action === 'update' ? this.requireOriginal(this.suggestionOriginal(ledger, suggestion)) : activeSkill(catalog, skillName)
@@ -452,9 +496,473 @@ export class SkillsService {
       validateSkillContent(content, input.name)
       this.writeSkillFile(join(directory, 'SKILL.md'), content)
       const ledger = this.store.ledger()
+      this.clearAlias(ledger, input.name)
       this.recordVersion(ledger, `${root}:${input.name}`, content, 'create', undefined)
       this.store.saveLedger(ledger)
       return findSkill(this.catalog(workspace), `${root}:${input.name}`)
+    })
+  }
+
+  private planRename(workspace: string | undefined, input: { key: string; newName: string }) {
+    const newName = input.newName.trim()
+    if (!isSkillName(newName)) throw new Error('a skill name uses lowercase letters, digits and single hyphens (max 64)')
+    const catalog = this.catalog(workspace)
+    const skill = findSkill(catalog, input.key)
+    if (linkedSkill(skill.rootPath, skill.path)) throw new Error('Linked skills cannot be renamed; rename the original skill in its source repository or use a local copy.')
+    if (skill.readOnly === true) throw new Error('Read-only skills cannot be renamed.')
+    requireWritableRoot(skill.rootPath)
+    if (newName === skill.name) throw new Error('Choose a different name; this skill already has the same name.')
+    const toEntry = skill.layout === 'bundle' ? join(skill.rootPath, newName) : join(skill.rootPath, `${newName}.md`)
+    const toPath = skill.layout === 'bundle' ? join(toEntry, 'SKILL.md') : toEntry
+    const fromEntry = skill.layout === 'bundle' ? dirname(skill.path) : skill.path
+    if (catalog.skills.some(candidate => candidate.root === skill.root && candidate.name === newName)
+      || entryExists(join(skill.rootPath, newName))
+      || entryExists(join(skill.rootPath, `${newName}.md`))) {
+      throw new Error(`${newName} already exists in this root`)
+    }
+    const ledger = this.store.ledger()
+    const evals = this.store.evals()
+    const preferences = this.store.preferences()
+    const nowMs = this.clock().getTime()
+    if (ledger.suggestions.some(suggestion => suggestion.status === 'drafting'
+      && (suggestion.skillKey === skill.key || suggestion.skillName === skill.name || suggestion.skillName === newName))) {
+      throw new Error('a draft is currently being written for this skill; wait for it to finish before renaming')
+    }
+    if (evals.runs.some(run => staleRun(run, nowMs).status === 'running'
+      && (run.skillName === skill.name || run.skillName === newName || run.target.skillKey === skill.key))) {
+      throw new Error('a backtest is currently running for this skill; wait for it to finish before renaming')
+    }
+    const toKey = `${skill.root}:${newName}`
+    const otherSameNameExists = catalog.skills.some(candidate => candidate.key !== skill.key && candidate.name === skill.name)
+    const versions = ledger.versions.filter(version => version.skillKey === skill.key)
+    const suggestions = ledger.suggestions.filter(suggestion =>
+      sameSuggestionSkill(ledger, suggestion, catalog, skill)
+      || (!otherSameNameExists && suggestion.skillKey === undefined && suggestion.skillName === skill.name),
+    )
+    const drafts = ledger.drafts.filter(draft =>
+      (draft.baseKey === skill.key && (draft.origin === undefined || resolve(draft.origin.path) === resolve(skill.path)))
+      || (!otherSameNameExists && draft.action === 'create' && draft.skillName === skill.name),
+    )
+    const cases = otherSameNameExists ? [] : evals.cases.filter(entry => entry.skillName === skill.name)
+    const runs = evals.runs.filter(run =>
+      run.target.skillKey === skill.key || (!otherSameNameExists && run.skillName === skill.name),
+    )
+    const installs = ledger.installs.filter(install => install.skillKey === skill.key)
+    const hasPreference = !otherSameNameExists && Object.hasOwn(preferences.skillRunModels, skill.name)
+    const competing = catalog.skills.find(candidate => candidate.name === newName && candidate.root !== skill.root)
+    const shadowWarning = competing === undefined
+      ? undefined
+      : SKILL_ROOT_RANK[competing.root] < SKILL_ROOT_RANK[skill.root]
+        ? `${toKey} will be shadowed by ${competing.key}`
+        : `${toKey} will shadow ${competing.key}`
+    const preview: SkillRenamePreview = {
+      fromKey: skill.key,
+      toKey,
+      fromName: skill.name,
+      toName: newName,
+      fromPath: skill.path,
+      toPath,
+      versionDirectory: { from: keyDirectory(skill.key), to: keyDirectory(toKey) },
+      affected: {
+        versions: versions.length,
+        suggestions: suggestions.length,
+        drafts: drafts.length,
+        cases: cases.length,
+        runs: runs.length,
+        installs: installs.length,
+        preferences: hasPreference ? 1 : 0,
+      },
+      ...(shadowWarning === undefined ? {} : { shadowWarning }),
+    }
+    return {
+      catalog, skill, newName, toKey, fromEntry, toEntry, toPath, otherSameNameExists,
+      ledger, evals, preferences, versions, suggestions, drafts, cases, runs, installs, hasPreference, preview,
+    }
+  }
+
+  previewRenameSkill(workspace: string | undefined, input: { key: string; newName: string }): SkillRenamePreview {
+    return this.withCatalog(() => this.planRename(workspace, input).preview)
+  }
+
+  renameSkill(workspace: string | undefined, input: { key: string; newName: string; expectedHash: string }): Promise<SkillRenameResult> {
+    return this.write(() => {
+      const plan = this.planRename(workspace, input)
+      const { catalog, skill, newName, toKey, fromEntry, toEntry, toPath, otherSameNameExists, preview } = plan
+      const previous = this.requireHash(skill, input.expectedHash)
+      const oldHash = sha256(previous)
+      const updatedContent = setFrontmatterKey(previous, 'name', newName)
+      validateSkillContent(updatedContent, newName)
+      const newHash = sha256(updatedContent)
+      const beforeLedger = structuredClone(plan.ledger)
+      const beforeEvals = structuredClone(plan.evals)
+      const beforePreferences = structuredClone(plan.preferences)
+      const ledger = plan.ledger
+      const evals = plan.evals
+      const preferences = plan.preferences
+      const newOrigin: SkillOrigin = {
+        path: toPath,
+        ...(skill.root.startsWith('project-') && catalog.projectRoot !== undefined ? { workspace: catalog.projectRoot } : {}),
+      }
+      const rewrittenDraftContents = new Map<string, string>()
+      for (const draft of plan.drafts) {
+        if (draft.status !== 'ready') continue
+        const rewritten = setFrontmatterKey(draft.content, 'name', newName)
+        validateSkillContent(rewritten, newName)
+        rewrittenDraftContents.set(draft.id, rewritten)
+      }
+      const nowIso = this.clock().toISOString()
+      let movedOnDisk = false
+      let wroteSkill = false
+      let versionMigration: { rollback(): void } | undefined
+      let addedVersion: SkillVersion | undefined
+      let savedEvals = false
+      let savedPreferences = false
+      let savedLedger = false
+      try {
+        moveInto(fromEntry, toEntry)
+        movedOnDisk = true
+        writeFileAtomic(toPath, updatedContent)
+        wroteSkill = true
+        this.invalidateCatalog()
+
+        versionMigration = this.store.migrateVersionFiles(plan.versions, skill.key, toKey)
+        for (const version of plan.versions) version.skillKey = toKey
+        for (const suggestion of plan.suggestions) {
+          suggestion.skillName = newName
+          if (suggestion.skillKey === skill.key) {
+            suggestion.skillKey = toKey
+            suggestion.origin = newOrigin
+            if (suggestion.skillFileHash === oldHash) suggestion.skillFileHash = newHash
+          }
+          suggestion.updatedAt = nowIso
+        }
+        for (const draft of plan.drafts) {
+          draft.skillName = newName
+          if (draft.baseKey === skill.key) {
+            draft.baseKey = toKey
+            draft.origin = newOrigin
+            if (draft.baseHash === oldHash) draft.baseHash = newHash
+          }
+          const rewritten = rewrittenDraftContents.get(draft.id)
+          if (rewritten !== undefined) draft.content = rewritten
+          draft.updatedAt = nowIso
+        }
+        for (const install of plan.installs) {
+          install.skillKey = toKey
+          install.name = newName
+          if (install.hash === oldHash) install.hash = newHash
+        }
+        for (const entry of plan.cases) {
+          entry.skillName = newName
+          entry.updatedAt = nowIso
+        }
+        for (const run of plan.runs) {
+          run.skillName = newName
+          if (run.target.skillKey === skill.key) run.target.skillKey = toKey
+        }
+        if (plan.hasPreference) {
+          if (!Object.hasOwn(preferences.skillRunModels, newName)) {
+            preferences.skillRunModels[newName] = preferences.skillRunModels[skill.name]!
+          }
+          delete preferences.skillRunModels[skill.name]
+        }
+        if (!otherSameNameExists) this.recordAlias(ledger, skill.name, newName)
+        else this.clearAlias(ledger, newName)
+
+        addedVersion = this.recordVersion(ledger, toKey, updatedContent, 'rename', plan.versions.length === 0 ? previous : undefined, { note: skill.name })
+        if (plan.cases.length > 0 || plan.runs.length > 0) {
+          this.store.saveEvals(evals)
+          savedEvals = true
+        }
+        if (plan.hasPreference) {
+          this.store.savePreferences(preferences)
+          savedPreferences = true
+        }
+        this.store.saveLedger(ledger)
+        savedLedger = true
+      } catch (error) {
+        if (savedLedger) try { this.store.saveLedger(beforeLedger) } catch { }
+        if (savedPreferences) try { this.store.savePreferences(beforePreferences) } catch { }
+        if (savedEvals) try { this.store.saveEvals(beforeEvals) } catch { }
+        if (addedVersion !== undefined) try { this.store.deleteVersionContent(addedVersion) } catch { }
+        versionMigration?.rollback()
+        if (wroteSkill) try { writeFileAtomic(toPath, previous) } catch { }
+        if (movedOnDisk) try { moveInto(toEntry, fromEntry) } catch { }
+        this.invalidateCatalog()
+        throw error
+      }
+      return { skill: findSkill(this.catalog(workspace), toKey), preview }
+    })
+  }
+
+  private planMerge(workspace: string | undefined, input: { targetKey: string; sourceKeys: readonly string[] }) {
+    const sourceKeys = [...new Set(input.sourceKeys.map(key => key.trim()).filter(Boolean))]
+    if (sourceKeys.length === 0) throw new Error('select at least one skill to merge')
+    if (sourceKeys.length > 20) throw new Error('at most 20 skills can be merged at once')
+    if (sourceKeys.includes(input.targetKey)) throw new Error('the survivor skill cannot also be in the absorbed list')
+    const catalog = this.catalog(workspace)
+    const target = findSkill(catalog, input.targetKey)
+    const sources = sourceKeys.map(key => findSkill(catalog, key))
+    const ledger = this.store.ledger()
+    const evals = this.store.evals()
+    const preferences = this.store.preferences()
+    const nowMs = this.clock().getTime()
+    const involved = [target, ...sources]
+    for (const item of involved) {
+      if (linkedSkill(item.rootPath, item.path)) throw new Error(`Linked skill "${item.name}" cannot be merged; merge local skills only.`)
+      if (item.readOnly === true) throw new Error(`Read-only skill "${item.name}" cannot be merged.`)
+      requireWritableRoot(item.rootPath)
+      if (ledger.installs.some(install => install.skillKey === item.key)) {
+        throw new Error(`Market-installed skill "${item.name}" cannot be merged; merge local skills only.`)
+      }
+    }
+    const involvedKeys = new Set(involved.map(item => item.key))
+    const involvedNames = new Set(involved.map(item => item.name))
+    if (ledger.suggestions.some(suggestion => suggestion.status === 'drafting'
+      && ((suggestion.skillKey !== undefined && involvedKeys.has(suggestion.skillKey)) || involvedNames.has(suggestion.skillName)))) {
+      throw new Error('a draft is currently being written for one of the selected skills; wait for it to finish before merging')
+    }
+    if (evals.runs.some(run => staleRun(run, nowMs).status === 'running'
+      && (involvedNames.has(run.skillName) || (run.target.skillKey !== undefined && involvedKeys.has(run.target.skillKey))))) {
+      throw new Error('a backtest is currently running for one of the selected skills; wait for it to finish before merging')
+    }
+    const sourceKeySet = new Set(sourceKeys)
+    const sourceNamesWithoutSurvivorCopy = new Set(
+      sources
+        .filter(source => !catalog.skills.some(candidate => !sourceKeySet.has(candidate.key) && candidate.name === source.name))
+        .map(source => source.name),
+    )
+    const versionsBySource = new Map<string, SkillVersion[]>()
+    let totalVersions = 0
+    for (const source of sources) {
+      const list = ledger.versions.filter(version => version.skillKey === source.key)
+      versionsBySource.set(source.key, list)
+      totalVersions += list.length
+    }
+    const targetOpen = ledger.suggestions.find(suggestion => OPEN_STATUSES.has(suggestion.status) && sameSuggestionSkill(ledger, suggestion, catalog, target))
+    const sourceSuggestions = ledger.suggestions.filter(suggestion =>
+      sources.some(source => sameSuggestionSkill(ledger, suggestion, catalog, source))
+      || (suggestion.skillKey === undefined && sourceNamesWithoutSurvivorCopy.has(suggestion.skillName)),
+    )
+    const openSourceSuggestions = sourceSuggestions.filter(suggestion => OPEN_STATUSES.has(suggestion.status))
+    const mergedSuggestions = targetOpen !== undefined
+      ? openSourceSuggestions.length
+      : Math.max(0, openSourceSuggestions.length - 1)
+    const sourceDrafts = ledger.drafts.filter(draft =>
+      (draft.baseKey !== undefined && sourceKeySet.has(draft.baseKey))
+      || (draft.action === 'create' && sourceNamesWithoutSurvivorCopy.has(draft.skillName)),
+    )
+    const discardedDrafts = sourceDrafts.filter(draft => draft.status === 'ready').length
+
+    const simulatedTargetCases: EvalCase[] = evals.cases.filter(entry => entry.skillName === target.name)
+    const migratedCases: EvalCase[] = []
+    const deduplicatedCases: EvalCase[] = []
+    for (const entry of evals.cases) {
+      if (!sourceNamesWithoutSurvivorCopy.has(entry.skillName)) continue
+      if (similarCase(simulatedTargetCases, target.name, entry.title, entry.prompt) !== undefined
+        || simulatedTargetCases.length >= MAX_CASES_PER_SKILL) {
+        deduplicatedCases.push(entry)
+      } else {
+        migratedCases.push(entry)
+        simulatedTargetCases.push({ ...entry, skillName: target.name })
+      }
+    }
+    const migratedRuns = evals.runs.filter(run =>
+      (run.target.skillKey !== undefined && sourceKeySet.has(run.target.skillKey))
+      || sourceNamesWithoutSurvivorCopy.has(run.skillName),
+    )
+    const preview: SkillMergePreview = {
+      targetKey: target.key,
+      targetName: target.name,
+      targetPath: target.path,
+      sources: sources.map(source => ({ key: source.key, name: source.name, path: source.path, layout: source.layout, hash: source.hash })),
+      affected: {
+        versions: totalVersions,
+        suggestions: openSourceSuggestions.length,
+        mergedSuggestions,
+        discardedDrafts,
+        cases: migratedCases.length,
+        deduplicatedCases: deduplicatedCases.length,
+        runs: migratedRuns.length,
+      },
+    }
+    return {
+      catalog, target, sources, ledger, evals, preferences,
+      sourceKeySet, sourceNamesWithoutSurvivorCopy, versionsBySource, targetOpen,
+      sourceSuggestions, openSourceSuggestions, sourceDrafts, migratedCases, deduplicatedCases, migratedRuns, preview,
+    }
+  }
+
+  previewMergeSkills(workspace: string | undefined, input: { targetKey: string; sourceKeys: readonly string[] }): SkillMergePreview {
+    return this.withCatalog(() => this.planMerge(workspace, input).preview)
+  }
+
+  mergeSkills(workspace: string | undefined, input: { targetKey: string; sourceKeys: readonly string[]; expectedHashes: Record<string, string>; content?: string }): Promise<SkillMergeResult> {
+    return this.write(() => {
+      const plan = this.planMerge(workspace, input)
+      const { catalog, target, sources, preview } = plan
+      const previousSurvivor = this.requireHash(target, input.expectedHashes[target.key])
+      for (const source of sources) this.requireHash(source, input.expectedHashes[source.key])
+      const nextSurvivorContent = input.content !== undefined ? input.content : previousSurvivor
+      if (input.content !== undefined) validateSkillContent(nextSurvivorContent, target.name)
+      const newSurvivorHash = sha256(nextSurvivorContent)
+
+      const beforeLedger = structuredClone(plan.ledger)
+      const beforeEvals = structuredClone(plan.evals)
+      const beforePreferences = structuredClone(plan.preferences)
+      const ledger = plan.ledger
+      const evals = plan.evals
+      const preferences = plan.preferences
+      const nowIso = this.clock().toISOString()
+      const targetOrigin = skillOrigin(catalog, target)
+
+      const trashedRecords: Array<{ key: string; name: string; from: string; trashedTo: string }> = []
+      const versionMigrations: Array<{ rollback(): void }> = []
+      let wroteSurvivor = false
+      let addedVersion: SkillVersion | undefined
+      let savedEvals = false
+      let savedPreferences = false
+      let savedLedger = false
+      let preferencesChanged = false
+
+      try {
+        if (input.content !== undefined && nextSurvivorContent !== previousSurvivor) {
+          writeFileAtomic(target.path, nextSurvivorContent)
+          wroteSurvivor = true
+        }
+        for (const source of sources) {
+          const entryPath = source.layout === 'bundle' ? dirname(source.path) : source.path
+          const trashedTo = this.store.trash(entryPath, source.name, {
+            ...this.trashOrigin(source, catalog),
+            mergedInto: target.name,
+            mergedIntoKey: target.key,
+          })
+          trashedRecords.push({ key: source.key, name: source.name, from: entryPath, trashedTo })
+        }
+        this.invalidateCatalog()
+
+        let survivorHasOriginal = ledger.versions.some(version => version.skillKey === target.key && version.reason === 'original')
+        for (const source of sources) {
+          const list = plan.versionsBySource.get(source.key) ?? []
+          if (list.length === 0) continue
+          versionMigrations.push(this.store.migrateVersionFiles(list, source.key, target.key))
+          for (const version of list) {
+            version.skillKey = target.key
+            if (version.reason === 'original') {
+              if (survivorHasOriginal) {
+                version.reason = 'edit'
+                version.note = version.note === undefined ? `${source.name} (original)` : `${source.name}: ${version.note}`
+              } else {
+                survivorHasOriginal = true
+              }
+            } else {
+              version.note = version.note === undefined ? source.name : `${source.name}: ${version.note}`
+            }
+          }
+        }
+
+        // Discard ready drafts belonging to absorbed skills and migrate historical draft labels.
+        for (const draft of plan.sourceDrafts) {
+          if (draft.status === 'ready') draft.status = 'discarded'
+          draft.skillName = target.name
+          if (draft.baseKey !== undefined && plan.sourceKeySet.has(draft.baseKey)) {
+            draft.baseKey = target.key
+            draft.origin = targetOrigin
+          }
+          draft.updatedAt = nowIso
+        }
+
+        // Consolidate open suggestions onto survivor without breaking one-open-update-per-skill invariant.
+        let survivorOpen = plan.targetOpen
+        for (const suggestion of plan.openSourceSuggestions) {
+          if (survivorOpen === undefined) {
+            suggestion.skillName = target.name
+            suggestion.skillKey = target.key
+            suggestion.action = 'update'
+            suggestion.origin = targetOrigin
+            suggestion.skillFileHash = newSurvivorHash
+            if (suggestion.status === 'review') {
+              suggestion.status = 'pending'
+              delete suggestion.draftId
+            }
+            suggestion.updatedAt = nowIso
+            survivorOpen = suggestion
+          } else {
+            survivorOpen.evidence = mergeEvidenceReferences(survivorOpen.evidence, suggestion.evidence)
+            survivorOpen.signals = [...new Set([...survivorOpen.signals, ...suggestion.signals])]
+            survivorOpen.confidence = Math.max(survivorOpen.confidence, suggestion.confidence)
+            if (survivorOpen.skillFileHash === sha256(previousSurvivor)) survivorOpen.skillFileHash = newSurvivorHash
+            survivorOpen.updatedAt = nowIso
+            suggestion.status = 'dismissed'
+            suggestion.skillName = target.name
+            if (suggestion.skillKey !== undefined && plan.sourceKeySet.has(suggestion.skillKey)) suggestion.skillKey = target.key
+            suggestion.updatedAt = nowIso
+          }
+        }
+        // Keep closed suggestions searchable under survivor.
+        for (const suggestion of plan.sourceSuggestions) {
+          if (OPEN_STATUSES.has(suggestion.status)) continue
+          suggestion.skillName = target.name
+          if (suggestion.skillKey !== undefined && plan.sourceKeySet.has(suggestion.skillKey)) suggestion.skillKey = target.key
+        }
+
+        // Migrate and deduplicate eval cases and migrate runs.
+        const droppedCaseIds = new Set(plan.deduplicatedCases.map(entry => entry.id))
+        if (droppedCaseIds.size > 0) evals.cases = evals.cases.filter(entry => !droppedCaseIds.has(entry.id))
+        for (const entry of plan.migratedCases) {
+          entry.skillName = target.name
+          entry.updatedAt = nowIso
+        }
+        for (const run of plan.migratedRuns) {
+          run.skillName = target.name
+          if (run.target.skillKey !== undefined && plan.sourceKeySet.has(run.target.skillKey)) run.target.skillKey = target.key
+        }
+
+        // Migrate run model preferences when survivor has no override.
+        for (const sourceName of plan.sourceNamesWithoutSurvivorCopy) {
+          if (!Object.hasOwn(preferences.skillRunModels, sourceName)) continue
+          if (!Object.hasOwn(preferences.skillRunModels, target.name)) {
+            preferences.skillRunModels[target.name] = preferences.skillRunModels[sourceName]!
+          }
+          delete preferences.skillRunModels[sourceName]
+          preferencesChanged = true
+        }
+
+        // Record merged-into aliases for absorbed names.
+        for (const sourceName of plan.sourceNamesWithoutSurvivorCopy) {
+          this.recordAlias(ledger, sourceName, target.name)
+        }
+        this.clearAlias(ledger, target.name)
+
+        const note = sources.map(source => source.name).join(', ')
+        addedVersion = this.recordVersion(ledger, target.key, nextSurvivorContent, 'merge', wroteSurvivor ? previousSurvivor : undefined, { note })
+
+        if (plan.migratedCases.length > 0 || plan.deduplicatedCases.length > 0 || plan.migratedRuns.length > 0) {
+          this.store.saveEvals(evals)
+          savedEvals = true
+        }
+        if (preferencesChanged) {
+          this.store.savePreferences(preferences)
+          savedPreferences = true
+        }
+        this.store.saveLedger(ledger)
+        savedLedger = true
+      } catch (error) {
+        if (savedLedger) try { this.store.saveLedger(beforeLedger) } catch { }
+        if (savedPreferences) try { this.store.savePreferences(beforePreferences) } catch { }
+        if (savedEvals) try { this.store.saveEvals(beforeEvals) } catch { }
+        if (addedVersion !== undefined) try { this.store.deleteVersionContent(addedVersion) } catch { }
+        for (const migration of [...versionMigrations].reverse()) migration.rollback()
+        if (wroteSurvivor) try { writeFileAtomic(target.path, previousSurvivor) } catch { }
+        for (const trashed of [...trashedRecords].reverse()) try { this.store.untrash(trashed.trashedTo, trashed.from) } catch { }
+        this.invalidateCatalog()
+        throw error
+      }
+      return {
+        skill: findSkill(this.catalog(workspace), target.key),
+        trashed: trashedRecords.map(({ key, name, trashedTo }) => ({ key, name, trashedTo })),
+        preview,
+      }
     })
   }
 
@@ -575,6 +1083,7 @@ export class SkillsService {
       this.invalidateCatalog()
       const key = `${root}:${name}`
       const ledger = this.store.ledger()
+      this.clearAlias(ledger, name)
       try { content ??= readFileSync(entry.kind === 'file' ? path : join(path, 'SKILL.md'), 'utf8') } catch { }
       if (content !== undefined) this.recordVersion(ledger, key, content, 'restore', undefined)
       this.store.saveLedger(ledger)
@@ -1079,6 +1588,7 @@ export class SkillsService {
           versionBundles = { current: changedBundleSnapshot({ version: 1, complete: true, files: {} }, draft.files!) }
         }
         key = `${root}:${draft.skillName}`
+        this.clearAlias(ledger, draft.skillName)
       }
       const now = this.clock().toISOString()
       const version = this.recordVersion(ledger, key, draft.content, 'evolution', previous, { draftId: draft.id, ...(draft.suggestionId === undefined ? {} : { suggestionId: draft.suggestionId }) }, versionBundles)
@@ -1565,6 +2075,22 @@ export class SkillsService {
   installs(): MarketInstall[] {
     return this.store.ledger().installs
   }
+}
+
+function mergeEvidenceReferences(existing: readonly EvidenceReference[], incoming: readonly EvidenceReference[]): EvidenceReference[] {
+  const byTrajectory = new Map<string, Set<number>>()
+  for (const reference of [...existing, ...incoming]) {
+    let steps = byTrajectory.get(reference.trajectoryId)
+    if (steps === undefined) {
+      steps = new Set()
+      byTrajectory.set(reference.trajectoryId, steps)
+    }
+    for (const step of reference.steps) steps.add(step)
+  }
+  return [...byTrajectory.entries()].map(([trajectoryId, steps]) => ({
+    trajectoryId,
+    steps: [...steps].sort((a, b) => a - b),
+  }))
 }
 
 function stageFiles(stagingRoot: string, files: readonly SkillFile[]): string {

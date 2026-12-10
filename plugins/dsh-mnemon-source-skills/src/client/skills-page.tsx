@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
-import { Button, DiffBlock, IconChevronDownOutlineRegular, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Checkbox, DiffBlock, IconChevronDownOutlineRegular, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { SearchField, SelectField, SidebarModal } from 'dsh-mnemon/client'
-import { type CatalogView, type SkillDocument, type SkillInvocation, type SkillRootKind, type SkillSummary, type SkillVersion } from '../contracts.ts'
+import { type CatalogView, type SkillDocument, type SkillInvocation, type SkillMergePreview, type SkillRenamePreview, type SkillRootKind, type SkillSummary, type SkillVersion } from '../contracts.ts'
 import { css, errorText, MnemonTooltip, points, stamp, useT } from './presentation.ts'
 import { Busy, Confirm, diffLabels, Empty, Field, Fold, FoldLink, MoreMenu, SkillIcon, SkillMarkdown, SkillPath, useLink } from './shared.tsx'
 import type { SkillsLocation, SkillsPageContext } from './ui.tsx'
@@ -89,7 +89,7 @@ export function SkillsPage(props: { context: SkillsPageContext; location: Skills
           </>}>{t('skills.emptyBody')}</Empty>
         : current === undefined
           ? <Empty glyph="✦" title={t('skills.select')}>{t('skills.selectBody')}</Empty>
-          : <SkillDetail key={current.key} context={context} skillKey={current.key} stats={catalog.stats[current.name]} onDeleted={() => setSelected(undefined)} />}
+          : <SkillDetail key={current.key} context={context} skillKey={current.key} skills={catalog.skills} stats={catalog.stats[current.name]} onDeleted={() => setSelected(undefined)} onRenamed={nextKey => { setSelected(nextKey); context.refresh() }} />}
     </div>
     {creating && <CreateDialog context={context} roots={catalog.creation?.roots ?? catalog.roots.map(root => root.kind)} defaultRoot={catalog.creation?.default} onClose={() => setCreating(false)} onCreated={skill => { setCreating(false); setSelected(skill.key); context.refresh() }} />}
   </div>
@@ -136,12 +136,14 @@ function SkillRow(props: { context: SkillsPageContext; skill: SkillSummary; stat
   </div>
 }
 
-function SkillDetail(props: { context: SkillsPageContext; skillKey: string; stats: Stats; onDeleted: () => void }): JSX.Element {
+function SkillDetail(props: { context: SkillsPageContext; skillKey: string; skills: readonly SkillSummary[]; stats: Stats; onDeleted: () => void; onRenamed: (nextKey: string) => void }): JSX.Element {
   const t = useT()
   const { context, stats } = props
   const [loadedSkill, setLoadedSkill] = useState<(SkillDocument & { versions: SkillVersion[] }) | null>(null)
   const [editing, setEditing] = useState<{ key: string; name: string; hash: string; original: string; text: string } | null>(null)
   const [improving, setImproving] = useState(false)
+  const [renaming, setRenaming] = useState(false)
+  const [merging, setMerging] = useState(false)
   const [busy, setBusy] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [comparing, setComparing] = useState<{ version: SkillVersion; content: string } | null>(null)
@@ -149,6 +151,8 @@ function SkillDetail(props: { context: SkillsPageContext; skillKey: string; stat
   useEffect(() => {
     setEditing(null)
     setImproving(false)
+    setRenaming(false)
+    setMerging(false)
     setDeleting(false)
     setComparing(null)
   }, [props.skillKey])
@@ -167,8 +171,11 @@ function SkillDetail(props: { context: SkillsPageContext; skillKey: string; stat
   const invocation = invocationOf(skill.invocation)
   const usable = invocation !== 'off' && skill.shadowedBy === undefined && skill.invocation.userInvocable
   const testsMeta = [t('tests.count', { count: stats?.cases ?? 0 }), ...(stats?.lastScore === undefined ? [] : [t('tests.lastScore', { score: points(stats.lastScore) })])].join(' · ')
+  const mergeCandidates = props.skills.filter(candidate => candidate.key !== skill.key && candidate.linked !== true && candidate.readOnly !== true)
   const more = [
     ...(context.client.canAssist('skill-draft') ? [{ id: 'improve', label: t('skills.improve'), disabled: !context.writable || skill.readOnly === true }] : []),
+    { id: 'rename', label: t('skills.rename'), disabled: !context.writable || skill.readOnly === true || skill.linked === true },
+    { id: 'merge', label: t('skills.merge'), disabled: !context.writable || skill.readOnly === true || skill.linked === true || mergeCandidates.length === 0 },
     { id: 'remove', label: t('skills.remove'), danger: true, disabled: !context.writable },
   ]
   return <article className={css.skDetail}>
@@ -181,7 +188,7 @@ function SkillDetail(props: { context: SkillsPageContext; skillKey: string; stat
       <div className={css.skDetailActions}>
         {usable && <Button variant="outline" size="sm" onClick={() => context.useSkill(skill.name)}>{t('skills.use')}</Button>}
         <Button variant="outline" size="sm" disabled={!context.writable || busy || skill.readOnly === true} onClick={() => setEditing({ key: skill.key, name: skill.name, hash: skill.hash, original: skill.content, text: skill.content })}>{t('common.edit')}</Button>
-        <MoreMenu label={t('common.more')} items={more} onSelect={id => id === 'improve' ? setImproving(true) : setDeleting(true)} />
+        <MoreMenu label={t('common.more')} items={more} onSelect={id => id === 'improve' ? setImproving(true) : id === 'rename' ? setRenaming(true) : id === 'merge' ? setMerging(true) : setDeleting(true)} />
       </div>
     </header>
     {(skill.linked || skill.readOnly) && <p className={css.skWarn}>{t(skill.readOnly ? 'skills.linkedReadOnly' : 'skills.linkedWritable')}</p>}
@@ -221,6 +228,8 @@ function SkillDetail(props: { context: SkillsPageContext; skillKey: string; stat
       <textarea className={css.skEditor} spellCheck={false} value={activeEditing.text} onChange={event => setEditing(current => current === null ? null : { ...current, text: event.target.value })} aria-label={t('diff.code')} />
     </SidebarModal>}
     {improving && <ImproveDialog context={context} name={skill.name} onClose={() => setImproving(false)} />}
+    {renaming && <RenameDialog context={context} skill={skill} onClose={() => setRenaming(false)} onRenamed={nextKey => { setRenaming(false); props.onRenamed(nextKey) }} />}
+    {merging && <MergeDialog context={context} target={skill} candidates={mergeCandidates} onClose={() => setMerging(false)} onMerged={() => { setMerging(false); setReload(value => value + 1); context.refresh() }} />}
     {comparing !== null && <SidebarModal wide title={t('versions.compareTitle', { time: stamp(comparing.version.createdAt) })} onClose={() => setComparing(null)}>
       <DiffBlock maxLines={400} labels={diffLabels(t)} diffs={[{ path: `${skill.name}/SKILL.md`, oldText: comparing.content, newText: skill.content }]} />
     </SidebarModal>}
@@ -235,6 +244,167 @@ function SkillDetail(props: { context: SkillsPageContext; skillKey: string; stat
       } catch (error) { context.fail(error) } finally { setBusy(false) }
     })()} />}
   </article>
+}
+
+function skillOverlapScore(target: SkillSummary, candidate: SkillSummary): number {
+  const tokens = (value: string) => new Set(value.toLowerCase().split(/[^a-z0-9\u4e00-\u9fff]+/u).filter(part => part.length >= 2))
+  const left = tokens(`${target.name} ${target.description}`)
+  const right = tokens(`${candidate.name} ${candidate.description}`)
+  if (left.size === 0 || right.size === 0) return 0
+  let shared = 0
+  for (const token of left) if (right.has(token)) shared += 1
+  return (2 * shared) / (left.size + right.size)
+}
+
+function RenameDialog(props: { context: SkillsPageContext; skill: SkillDocument; onClose: () => void; onRenamed: (nextKey: string) => void }): JSX.Element {
+  const t = useT()
+  const [newName, setNewName] = useState(props.skill.name)
+  const [preview, setPreview] = useState<SkillRenamePreview | null>(null)
+  const [previewing, setPreviewing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const valid = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(newName) && newName.length <= 64 && newName !== props.skill.name
+  useEffect(() => {
+    setError(null)
+    if (!valid) {
+      setPreview(null)
+      setPreviewing(false)
+      return
+    }
+    let active = true
+    setPreviewing(true)
+    const timer = window.setTimeout(() => {
+      void props.context.client.previewRenameSkill({ key: props.skill.key, newName })
+        .then(value => {
+          if (!active) return
+          setPreview(value)
+          setPreviewing(false)
+        })
+        .catch(reason => {
+          if (!active) return
+          setPreview(null)
+          setError(errorText(reason))
+          setPreviewing(false)
+        })
+    }, 150)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [props.context.client, props.skill.key, newName, valid])
+  const submit = async () => {
+    if (!valid || preview === null || previewing) return
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await props.context.client.renameSkill({ key: props.skill.key, newName, expectedHash: props.skill.hash })
+      props.context.notice(t('rename.done', { from: props.skill.name, to: result.skill.name }))
+      props.onRenamed(result.skill.key)
+    } catch (reason) { setError(errorText(reason)) } finally { setBusy(false) }
+  }
+  return <SidebarModal title={t('rename.title', { name: props.skill.name })} busy={busy} onClose={props.onClose} footer={<>
+    <Button variant="ghost" disabled={busy} onClick={props.onClose}>{t('common.cancel')}</Button>
+    <Button variant="primary" disabled={!valid || preview === null || previewing || busy || !props.context.writable} onClick={() => void submit()}>{t('rename.submit')}</Button>
+  </>}>
+    <div className={css.skForm} aria-busy={previewing || undefined}>
+      <p>{t('rename.body')}</p>
+      <Field label={t('rename.newName')} hint={t('create.nameHint')}>{control => <input {...control} value={newName} disabled={busy} onChange={event => setNewName(event.target.value.trim().toLowerCase())} />}</Field>
+      {previewing && <span className={css.skMuted} role="status">{t('common.loading')}</span>}
+      {preview !== null && <div className={css.skForm}>
+        <strong>{t('rename.preview')}</strong>
+        <p>{t('rename.target')}: <code>{preview.toKey}</code></p>
+        <code><SkillPath path={preview.toPath} /></code>
+        <p>{t('rename.versionDir')}: <code>{preview.versionDirectory.from} → {preview.versionDirectory.to}</code></p>
+        <p>{t('rename.affected', preview.affected)}</p>
+        {preview.shadowWarning !== undefined && <p className={css.skWarn}>{preview.shadowWarning}</p>}
+      </div>}
+      {error !== null && <p role="alert" className={css.skFormError}>{error}</p>}
+    </div>
+  </SidebarModal>
+}
+
+function MergeDialog(props: { context: SkillsPageContext; target: SkillDocument; candidates: readonly SkillSummary[]; onClose: () => void; onMerged: () => void }): JSX.Element {
+  const t = useT()
+  const ranked = useMemo(() => [...props.candidates]
+    .map(skill => ({ skill, score: skillOverlapScore(props.target, skill) }))
+    .sort((a, b) => b.score - a.score || a.skill.name.localeCompare(b.skill.name)), [props.candidates, props.target])
+  const [selected, setSelected] = useState<string[]>([])
+  const [preview, setPreview] = useState<SkillMergePreview | null>(null)
+  const [previewing, setPreviewing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const selectedKey = selected.join('\0')
+  useEffect(() => {
+    setError(null)
+    if (selected.length === 0) {
+      setPreview(null)
+      setPreviewing(false)
+      return
+    }
+    let active = true
+    setPreviewing(true)
+    void props.context.client.previewMergeSkills({ targetKey: props.target.key, sourceKeys: selected })
+      .then(value => {
+        if (!active) return
+        setPreview(value)
+        setPreviewing(false)
+      })
+      .catch(reason => {
+        if (!active) return
+        setPreview(null)
+        setError(errorText(reason))
+        setPreviewing(false)
+      })
+    return () => { active = false }
+  }, [props.context.client, props.target.key, selectedKey])
+  const toggle = (key: string, checked: boolean) => {
+    setSelected(current => checked ? [...current, key] : current.filter(item => item !== key))
+  }
+  const submit = async () => {
+    if (preview === null || previewing || selected.length === 0) return
+    setBusy(true)
+    setError(null)
+    const expectedHashes: Record<string, string> = { [props.target.key]: props.target.hash }
+    for (const source of preview.sources) expectedHashes[source.key] = source.hash
+    try {
+      const result = await props.context.client.mergeSkills({ targetKey: props.target.key, sourceKeys: selected, expectedHashes })
+      props.context.notice(t('merge.done', { count: result.trashed.length, target: result.skill.name }))
+      props.onMerged()
+    } catch (reason) { setError(errorText(reason)) } finally { setBusy(false) }
+  }
+  return <SidebarModal title={t('merge.title', { name: props.target.name })} busy={busy} onClose={props.onClose} footer={<>
+    <Button variant="ghost" disabled={busy} onClick={props.onClose}>{t('common.cancel')}</Button>
+    <Button variant="primary" disabled={selected.length === 0 || preview === null || previewing || busy || !props.context.writable} onClick={() => void submit()}>{t('merge.submit')}</Button>
+  </>}>
+    <div className={css.skForm} aria-busy={previewing || undefined}>
+      <p>{t('merge.body')}</p>
+      <strong>{t('merge.candidates')}</strong>
+      <div className={css.skForm}>
+        {ranked.map(({ skill, score }) => <div key={skill.key}>
+          <Checkbox
+            checked={selected.includes(skill.key)}
+            disabled={busy}
+            label={`${skill.name} (${t(`root.${skill.root}`)})`}
+            onChange={checked => toggle(skill.key, checked)}
+          />
+          {score >= 0.35 && <Tag tone="quiet">{t('merge.similar')}</Tag>}
+        </div>)}
+      </div>
+      {previewing && <span className={css.skMuted} role="status">{t('common.loading')}</span>}
+      {preview !== null && <div className={css.skForm}>
+        <strong>{t('merge.preview')}</strong>
+        <p>{t('merge.affected', {
+          versions: preview.affected.versions,
+          suggestions: preview.affected.suggestions,
+          cases: preview.affected.cases,
+          deduplicated: preview.affected.deduplicatedCases,
+          runs: preview.affected.runs,
+        })}</p>
+        <p className={css.skMuted}>{t('merge.trashNote')}</p>
+      </div>}
+      {error !== null && <p role="alert" className={css.skFormError}>{error}</p>}
+    </div>
+  </SidebarModal>
 }
 
 function ImproveDialog(props: { context: SkillsPageContext; name: string; onClose: () => void }): JSX.Element {

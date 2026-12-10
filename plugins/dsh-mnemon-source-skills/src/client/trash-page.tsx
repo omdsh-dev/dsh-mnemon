@@ -63,6 +63,7 @@ export function TrashPage(props: { context: SkillsPageContext; location: SkillsL
           <span className={css.skTrashTags}>
             {entry.root !== undefined && <Tag tone="quiet">{t(`root.${entry.root}`)}</Tag>}
             <Tag tone="quiet">{t(entry.kind === 'file' ? 'trash.file' : 'trash.bundle')}</Tag>
+            {entry.mergedInto !== undefined && <Tag tone="quiet">{t('trash.mergedInto', { name: entry.mergedInto })}</Tag>}
           </span>
         </span>
         <span className={css.skTrashActions}>
