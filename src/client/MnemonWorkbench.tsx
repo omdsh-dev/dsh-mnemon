@@ -598,6 +598,16 @@ function MnemonWorkspace({ connection, settingsScope, sessionId, workspaceId, wo
           <span>{t('status.reviewWatermarkRecovery')}</span>
         </> : status.lifecycle.current.nextReviewAt !== undefined && <span>{t('status.reviewWatermarkNext', { time: new Date(status.lifecycle.current.nextReviewAt).toLocaleString(locale) })}</span>}
       </div>}</Reveal>
+      <Reveal>{!focused && status?.lifecycle?.globalReviewBudget !== undefined && (status.lifecycle.globalReviewBudget.maxConcurrent > 0 || status.lifecycle.globalReviewBudget.globalMaxPerHour > 0 || status.lifecycle.globalReviewBudget.globalMaxPerDay > 0) && <div className={css.alert} role="status" aria-label={t('status.reviewGlobalBudgetTitle')}>
+        <strong>{t('status.reviewGlobalBudgetTitle')}</strong>
+        <span>{[
+          status.lifecycle.globalReviewBudget.maxConcurrent > 0 ? t('status.reviewGlobalConcurrent', { active: status.lifecycle.globalReviewBudget.active, max: status.lifecycle.globalReviewBudget.maxConcurrent }) : undefined,
+          status.lifecycle.globalReviewBudget.globalMaxPerHour > 0 ? t('status.reviewGlobalHourly', { attempts: status.lifecycle.globalReviewBudget.attemptsLastHour, max: status.lifecycle.globalReviewBudget.globalMaxPerHour }) : undefined,
+          status.lifecycle.globalReviewBudget.globalMaxPerDay > 0 ? t('status.reviewGlobalDaily', { attempts: status.lifecycle.globalReviewBudget.attemptsLastDay, max: status.lifecycle.globalReviewBudget.globalMaxPerDay }) : undefined,
+          status.lifecycle.globalReviewBudget.deferred > 0 ? t('status.reviewGlobalDeferred', { count: status.lifecycle.globalReviewBudget.deferred }) : undefined,
+        ].filter((part): part is string => part !== undefined).join(' · ')}</span>
+        {status.lifecycle.globalReviewBudget.nextAvailableAt !== undefined && <span>{t('status.reviewGlobalNext', { time: new Date(status.lifecycle.globalReviewBudget.nextAvailableAt).toLocaleString(locale) })}</span>}
+      </div>}</Reveal>
       <Reveal>{!focused && status?.lifecycle?.current?.lastError !== undefined && <div className={css.alert} role="alert" aria-label={t('status.reviewFailed')}>
         <strong>{t('status.reviewFailed')}</strong>
         <span>{status.lifecycle.current.lastError}</span>

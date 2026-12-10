@@ -199,6 +199,32 @@ describe('MnemonSettingsCard', () => {
     expect(enInput.disabled).toBe(true)
   })
 
+  it('edits cross-session global review budget limits inside Review limits and validates bounds (#738)', async () => {
+    const mutate = vi.fn(async () => {})
+    const scope = liveSettingsScope<Config>(readySnapshot({ idleReview: { maxPerSession: 5 } }), mutate)
+    render(threeTier(scope, undefined, {}, translateEn))
+    fireEvent.click(screen.getByRole('button', { name: 'Review limits' }))
+
+    const concurrent = screen.getByRole('spinbutton', { name: 'Max concurrent reviews across sessions (0 = unlimited)' }) as HTMLInputElement
+    const hourly = screen.getByRole('spinbutton', { name: 'Max reviews per hour across sessions (0 = unlimited)' }) as HTMLInputElement
+    const daily = screen.getByRole('spinbutton', { name: 'Max reviews per day across sessions (0 = unlimited)' }) as HTMLInputElement
+    expect([concurrent.value, hourly.value, daily.value]).toEqual(['0', '0', '0'])
+
+    fireEvent.change(concurrent, { target: { value: '21' } })
+    expect(screen.getByRole('alert').textContent).toBe('Max concurrent reviews across sessions (0 = unlimited) must be between 0 and 20')
+    expect(apply('Apply').disabled).toBe(true)
+
+    fireEvent.change(concurrent, { target: { value: '2' } })
+    fireEvent.change(hourly, { target: { value: '10' } })
+    fireEvent.change(daily, { target: { value: '40' } })
+    fireEvent.click(apply('Apply'))
+    await waitFor(() => expect(mutate).toHaveBeenCalledWith([{
+      op: 'set',
+      path: ['idleReview'],
+      value: { maxPerSession: 5, maxConcurrent: 2, globalMaxPerHour: 10, globalMaxPerDay: 40 },
+    }]))
+  })
+
   it.each([false, true])('persists the review watermark choice only with a writable settings scope (read-only: %s)', async readOnly => {
     const mutate = vi.fn(async () => {})
     const scope = liveSettingsScope<Config>(readySnapshot({ idleReview: { maxPerSession: 3 } }, { writable: !readOnly }), mutate)

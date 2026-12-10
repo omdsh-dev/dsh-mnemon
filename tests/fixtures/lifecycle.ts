@@ -199,8 +199,13 @@ export function fixture(
       }),
     }
   })
+  const extraAgents: HostAgent[] = []
   const ctx = {
-    agents: { get: (id: string) => id === agent.id ? agent : taskAgents.find(candidate => candidate.id === id), roots: () => [agent, ...taskAgents], create: createTaskAgent },
+    agents: {
+      get: (id: string) => id === agent.id ? agent : extraAgents.find(candidate => candidate.id === id) ?? taskAgents.find(candidate => candidate.id === id),
+      roots: () => [agent, ...extraAgents, ...taskAgents],
+      create: createTaskAgent,
+    },
     get: vi.fn((name: string) => name === 'agentDefaultModel' && taskModelRoute
       ? defaultModel
       : name === 'agentPresets'
@@ -312,7 +317,80 @@ export function fixture(
       agentListeners.get('session/event')?.(agent.session, event)
     }
   }
-  return { deactivateContext: () => { contextActive = false }, agent, agentListeners, agentSections, agentContexts, promptAssemblies, events, followup, steer, lifecycle, coordinator, composableTurns, runtimeSource, createTaskAgent, disposedTaskAgents, defaultModel, llm, agentPresets, assemblePrompt, preStep, turnStopping, stop }
+  const addSession = (sessionId: string) => {
+    const sessionListeners = new Map<string, Listener>()
+    const sessionEventsList: HostSessionEvent[] = []
+    let sessionActive = true
+    const sessionAdmit = (listener: Listener): Listener => async (...args) => {
+      const decision = await listener(...args) as HostPreStepDecision
+      if (decision.kind === 'enter') {
+        for (const message of decision.messages) sessionEventsList.push({ type: 'user/message', seq: sessionEventsList.length, data: { ...message } })
+      }
+      return decision
+    }
+    const sessionCtx = {
+      fiber: { assertActive() { if (!sessionActive) throw Object.assign(new Error('cannot create effect on inactive context'), { code: 'INACTIVE_EFFECT' }) } },
+      on: vi.fn((name: string, listener: Listener) => {
+        sessionListeners.set(name, name === 'agent/pre-step' ? sessionAdmit(listener) : listener)
+        return () => sessionListeners.delete(name)
+      }),
+      effect: vi.fn((callback: () => (() => unknown) | void) => {
+        const cleanup = callback()
+        return () => cleanup?.()
+      }),
+      get: vi.fn(() => undefined),
+    } as unknown as HostAgentContext
+    const extraAgent = {
+      id: sessionId,
+      status: 'idle' as const,
+      ...(taskModelRoute ? { options: { provider: 'deepseek', model: 'deepseek-chat' } } : {}),
+      session: { ...sessionLog(sessionEventsList) },
+      ctx: sessionCtx,
+      followup: vi.fn(),
+      steer: vi.fn(),
+      inject: vi.fn(),
+      cancel: vi.fn(),
+    } satisfies HostAgent
+    extraAgents.push(extraAgent)
+    rootListeners.get('agent/created')?.({ agent: extraAgent, source: 'startup' })
+    const sessionPreStep = async (messages: HostUserMessage[], turn: number, step = 1): Promise<HostPreStepDecision> => {
+      const hasOpenTurn = sessionEventsList.some(event => event.type === 'turn/start' && event.data.turn === turn)
+        && !sessionEventsList.some(event => event.type === 'turn/end' && event.data.turn === turn)
+      if (!hasOpenTurn) sessionEventsList.push({ type: 'turn/start', data: { turn } })
+      const assemble = sessionListeners.get('system-prompt/assemble')
+      const assembly = { sections: [], contexts: [], tools: [], variables: {} }
+      await assemble?.(assembly, { agent: extraAgent, signal: new AbortController().signal }, async () => assembly)
+      const listener = sessionListeners.get('agent/pre-step')
+      if (listener === undefined) throw new Error('pre-step listener missing')
+      return await listener({ agent: extraAgent, messages, turn, step, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages })) as HostPreStepDecision
+    }
+    const sessionTurnStopping = async (turn: number) => {
+      const listener = sessionListeners.get('agent/turn-stopping')
+      if (listener === undefined) throw new Error('turn-stopping listener missing')
+      const signal = new AbortController().signal
+      await sessionListeners.get('agent/request')?.({ agent: extraAgent, turn, step: 1, signal }, async () => ({}))
+      await listener({ agent: extraAgent, turn, signal })
+      if (!sessionEventsList.some(event => event.type === 'turn/end' && event.data.turn === turn)) {
+        const event = { type: 'turn/end', data: { turn } }
+        sessionEventsList.push(event)
+        sessionListeners.get('session/event')?.(extraAgent.session, event)
+      }
+    }
+    return {
+      agent: extraAgent,
+      events: sessionEventsList,
+      preStep: sessionPreStep,
+      turnStopping: sessionTurnStopping,
+      completeDurableTurns: async (start = 1, end = 2, filler = 300) => {
+        for (let turn = start; turn <= end; turn += 1) {
+          await sessionPreStep([durableCandidate(filler)], turn)
+          await sessionTurnStopping(turn)
+        }
+      },
+      deactivate: () => { sessionActive = false },
+    }
+  }
+  return { deactivateContext: () => { contextActive = false }, agent, agentListeners, agentSections, agentContexts, promptAssemblies, events, followup, steer, lifecycle, coordinator, composableTurns, runtimeSource, createTaskAgent, disposedTaskAgents, defaultModel, llm, agentPresets, assemblePrompt, preStep, turnStopping, addSession, stop }
 }
 
 export async function completeDurableTurns(

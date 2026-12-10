@@ -22,7 +22,7 @@ import { plainHostConfig } from './live.ts'
 import { migrateLegacyDisplayMode, planLegacySettingsImport } from './migrations.ts'
 import { normalizeDisplayMode } from './normalize.ts'
 import { createStorageRoot, resolveGlobalDataDir } from './paths.ts'
-import { DocumentsSchema, RuntimeMemorySchema } from './schema.ts'
+import { DocumentsSchema, IdleReviewSchema, RuntimeMemorySchema } from './schema.ts'
 import { prepareEmbeddingSettings, publicEmbeddingSettings, type EmbeddingCredentialStore } from './secrets.ts'
 
 export {
@@ -462,6 +462,10 @@ export function createSettingsHandler(settings: HostSettingsService, credentials
           if (typeof op.value !== 'number' || !Number.isInteger(op.value) || op.value < MIN_IDLE_REVIEW_MS || op.value > MAX_IDLE_REVIEW_MS) {
             throw new Error(`idleReviewMs must be an integer within ${MIN_IDLE_REVIEW_MS}..${MAX_IDLE_REVIEW_MS}`)
           }
+        }
+        if (namespace === MNEMON_SETTINGS_NAMESPACE && path.length === 1 && path[0] === 'idleReview') {
+          requirePayloadObject(op.value)
+          IdleReviewSchema(op.value as never)
         }
         if (namespace === MNEMON_SETTINGS_NAMESPACE && path[0] === 'documents') {
           requirePayloadObject(op.value)

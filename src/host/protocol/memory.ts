@@ -246,6 +246,19 @@ export interface WorkspaceMemoryParticipation {
   invalidEntries?: number[]
 }
 
+export type IdleReviewGlobalDeferReason = 'concurrency' | 'hourly-limit' | 'daily-limit'
+
+export interface LifecycleGlobalReviewBudgetSnapshot {
+  active: number
+  maxConcurrent: number
+  attemptsLastHour: number
+  globalMaxPerHour: number
+  attemptsLastDay: number
+  globalMaxPerDay: number
+  deferred: number
+  nextAvailableAt?: string
+}
+
 export interface LifecycleAgentSnapshot {
   sessionId: string
   status: 'idle' | 'running'
@@ -263,6 +276,7 @@ export interface LifecycleAgentSnapshot {
   lastReviewDocumentIds?: string[]
   idleReviewAttempts?: number
   idleReviewBlocked?: 'agent-team' | 'tool-access' | 'write-confirmation'
+  idleReviewDeferred?: { reason: IdleReviewGlobalDeferReason; retryAt?: string }
   idleReviewAccess?: ReviewAccessStatus
   idleReviewWatermark?: { state: 'ready' | 'error'; restoredAttempts: number; maxPerSession: number; error?: string }
   nextReviewAt?: string
@@ -288,6 +302,7 @@ export interface LifecycleSnapshot {
   taskAgentAvailable: boolean
   counters: LifecycleCounters
   subagents: SubagentCounters
+  globalReviewBudget?: LifecycleGlobalReviewBudgetSnapshot
   current?: LifecycleAgentSnapshot
 }
 
