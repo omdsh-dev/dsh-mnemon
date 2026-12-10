@@ -40,6 +40,9 @@ export interface SkillSummary {
   linked?: boolean
   readOnly?: boolean
   invocation: SkillInvocation
+  evolutionDisabled?: boolean
+  scope?: string[]
+  outOfScope?: string[]
   hash: string
   bytes: number
   modifiedAt: string

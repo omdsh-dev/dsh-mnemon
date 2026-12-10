@@ -158,6 +158,7 @@ export function admitReview(context: AdmissionContext, input: ReviewRecordInput)
     const existing = activeSkill(catalog, name)
     const action = existing !== undefined ? 'update' : 'create'
     if (existing?.readOnly) { skipped.push({ skillName: name, action, reason: 'linked_skill' }); continue }
+    if (existing?.evolutionDisabled) { skipped.push({ skillName: name, action, reason: 'evolution_disabled' }); continue }
     if (!allowed(action)) { skipped.push({ skillName: name, action, reason: 'suggestion_type_disabled' }); continue }
     if (raw.action === 'update' && existing === undefined) { skipped.push({ skillName: name, action: raw.action, reason: 'unknown_skill' }); continue }
     const key = `${name}::${action}`
@@ -234,7 +235,9 @@ export function admitReview(context: AdmissionContext, input: ReviewRecordInput)
     const checks = raw.checks.filter(check => check.text.trim() !== '').slice(0, 8).map(check => ({ id: context.id(), text: clip(check.text, 300), must: check.must === true }))
     const cited = steps(raw.steps)
     if (name === undefined || title === '' || prompt === '' || checks.length === 0) { skipped.push({ skillName: raw.skillName, reason: 'invalid_case' }); continue }
-    if (!allowed(activeSkill(catalog, name) === undefined ? 'create' : 'update')) { skipped.push({ skillName: name, reason: 'suggestion_type_disabled' }); continue }
+    const existing = activeSkill(catalog, name)
+    if (existing?.evolutionDisabled) { skipped.push({ skillName: name, reason: 'evolution_disabled' }); continue }
+    if (!allowed(existing === undefined ? 'create' : 'update')) { skipped.push({ skillName: name, reason: 'suggestion_type_disabled' }); continue }
     if (similarCase(evals.cases, name, title, prompt) !== undefined) { skipped.push({ skillName: name, reason: 'similar_case' }); continue }
     if (evals.cases.filter(entry => entry.skillName === name).length >= MAX_CASES_PER_SKILL) { skipped.push({ skillName: name, reason: 'case_limit' }); continue }
     if (!checks.some(check => check.must)) checks[0]!.must = true
@@ -242,7 +245,7 @@ export function admitReview(context: AdmissionContext, input: ReviewRecordInput)
     const entry: EvalCase = {
       id: context.id(), skillName: name, title, prompt, checks,
       origin: { kind: 'review', trajectoryId, steps: cited, ...(suggestion === undefined ? {} : { suggestionId: suggestion.id }) },
-      enabled: true, createdAt: at, updatedAt: at,
+      enabled: existing === undefined, createdAt: at, updatedAt: at,
     }
     evals.cases.unshift(entry)
     caseIds.push(entry.id)
