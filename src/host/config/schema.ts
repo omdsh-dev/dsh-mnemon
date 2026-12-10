@@ -120,13 +120,6 @@ export const InteractionConfig: z<InteractionConfig> = z.object({
 const BUILTIN_SKILL_ROOT_SCHEMA = z.union(['project-dsh', 'project-agents', 'user-dsh', 'user-agents'] as const)
 const SKILL_ROOT_SCHEMA = z.union(['project-dsh', 'project-agents', 'custom', 'user-dsh', 'user-agents'] as const)
 
-function isAbsoluteSkillPath(value: string): boolean {
-  if (value === '' || value.length > 2_000 || value.includes('\0')) return false
-  if (value === '~' || value.startsWith('~/') || value.startsWith('~\\')) return true
-  if (value.startsWith('/')) return true
-  return /^[A-Za-z]:[\\/]/u.test(value) || /^\\\\[^\\]+\\[^\\]+/u.test(value)
-}
-
 export const SkillsConfig: z<Partial<ResolvedSkillsConfig>, ResolvedSkillsConfig> = z.object({
   evolution: z.boolean().default(DEFAULT_SKILLS_CONFIG.evolution),
   allowCreate: z.boolean().default(DEFAULT_SKILLS_CONFIG.allowCreate),
@@ -144,7 +137,21 @@ export const SkillsConfig: z<Partial<ResolvedSkillsConfig>, ResolvedSkillsConfig
     }
     const rawCustomRoot = value.customRoot?.trim()
     const customRoot = rawCustomRoot === undefined || rawCustomRoot === '' ? undefined : rawCustomRoot
-    if (customRoot !== undefined && !isAbsoluteSkillPath(customRoot)) {
+    if (
+      customRoot !== undefined
+      && (
+        customRoot.length > 2_000
+        || customRoot.includes('\0')
+        || !(
+          customRoot === '~'
+          || customRoot.startsWith('~/')
+          || customRoot.startsWith('~\\')
+          || customRoot.startsWith('/')
+          || /^[A-Za-z]:[\\/]/u.test(customRoot)
+          || /^\\\\[^\\]+\\[^\\]+/u.test(customRoot)
+        )
+      )
+    ) {
       throw new Error('skills.skillRoots.customRoot must be an absolute path or start with ~/')
     }
     if ((value.create.includes('custom') || value.default === 'custom') && customRoot === undefined) {
