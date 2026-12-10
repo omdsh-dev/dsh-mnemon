@@ -4,7 +4,7 @@ import { inQuotaDay, quota, retainedBudget, type BudgetEntry } from './auto-adop
 import { triageSuggestion } from './triage.ts'
 import type { AutoAdoptionReservation } from './contracts.ts'
 import { randomUUID } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { withMemoryStorageLock } from 'dsh-mnemon/extension-sdk'
 import {
@@ -85,7 +85,8 @@ export class SkillsService {
   }
 
   private options(workspace: string | undefined): SkillRootOptions {
-    return { ...this.roots, ...(workspace === undefined ? {} : { workspace }) }
+    const customRoot = this.creation?.customRoot ?? this.roots.customRoot
+    return { ...this.roots, ...(customRoot === undefined ? {} : { customRoot }), ...(workspace === undefined ? {} : { workspace }) }
   }
 
   private withCatalog<T>(operation: () => T): T {
@@ -120,7 +121,7 @@ export class SkillsService {
     const cache = this.scopedCatalogCache
     if (cache === undefined) return readCatalog(options)
     const normalizedWorkspace = workspace === undefined || workspace.trim() === '' ? '' : workspace
-    const key = `${normalizedWorkspace}\0${options.dshHome ?? process.env.DSH_HOME ?? ''}\0${options.agentsHome ?? process.env.DSH_AGENTS_HOME ?? ''}\0${options.allowLinkedUpdates === true}`
+    const key = `${normalizedWorkspace}\0${options.dshHome ?? process.env.DSH_HOME ?? ''}\0${options.agentsHome ?? process.env.DSH_AGENTS_HOME ?? ''}\0${options.customRoot ?? ''}\0${options.allowLinkedUpdates === true}`
     const cached = cache.get(key)
     if (cached !== undefined) return cached
     const loaded = readCatalog(options)
@@ -439,6 +440,25 @@ export class SkillsService {
     return current
   }
 
+  private linkCustomSkill(catalog: SkillCatalog, root: SkillRootKind, directory: string, name: string): void {
+    if (root !== 'custom' || this.creation?.customLinks === undefined || this.creation.customLinks.length === 0) return
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+    for (const targetKind of this.creation.customLinks) {
+      const targetRoot = catalog.roots.find(entry => entry.kind === targetKind)
+      if (targetRoot === undefined) continue
+      try {
+        if (existsSync(targetRoot.path) && lstatSync(targetRoot.path).isSymbolicLink()) continue
+        const linkPath = join(targetRoot.path, name)
+        if (entryExists(linkPath) || entryExists(linkPath + '.md')) continue
+        mkdirSync(targetRoot.path, { recursive: true })
+        symlinkSync(directory, linkPath, linkType)
+      } catch {
+        continue
+      }
+    }
+    this.invalidateCatalog()
+  }
+
   createSkill(workspace: string | undefined, input: { name: string; description: string; root?: SkillRootKind; content?: string }): Promise<SkillSummary> {
     return this.write(() => {
       if (!isSkillName(input.name)) throw new Error('a skill name uses lowercase letters, digits and single hyphens (max 64)')
@@ -451,6 +471,7 @@ export class SkillsService {
       const content = input.content?.trim() ? input.content : skillTemplate(input.name, input.description)
       validateSkillContent(content, input.name)
       this.writeSkillFile(join(directory, 'SKILL.md'), content)
+      this.linkCustomSkill(catalog, root, directory, input.name)
       const ledger = this.store.ledger()
       this.recordVersion(ledger, `${root}:${input.name}`, content, 'create', undefined)
       this.store.saveLedger(ledger)
@@ -1078,6 +1099,7 @@ export class SkillsService {
           this.invalidateCatalog()
           versionBundles = { current: changedBundleSnapshot({ version: 1, complete: true, files: {} }, draft.files!) }
         }
+        this.linkCustomSkill(catalog, root, directory, draft.skillName)
         key = `${root}:${draft.skillName}`
       }
       const now = this.clock().toISOString()
@@ -1533,6 +1555,7 @@ export class SkillsService {
         throw new Error(`${name} was edited after it was installed; confirm to replace your changes`)
       }
       const root = existing?.root ?? input.root ?? this.defaultRoot(workspace)
+      if (existing === undefined) requireWritableRoot(rootPath(catalog, root))
       const target = existing === undefined ? join(rootPath(catalog, root), name) : existing.layout === 'bundle' ? dirname(existing.path) : existing.path
       if (existing === undefined && (existsSync(target) || existsSync(target + '.md'))) throw new Error(`${name} already exists in this root`)
       const staged = stageFiles(this.store.stagingDirectory(), files)
@@ -1548,6 +1571,7 @@ export class SkillsService {
         this.invalidateCatalog()
         throw error
       }
+      if (existing === undefined) this.linkCustomSkill(catalog, root, target, name)
       this.invalidateCatalog()
       const key = `${root}:${name}`
       const now = this.clock().toISOString()

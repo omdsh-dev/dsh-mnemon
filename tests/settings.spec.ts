@@ -638,6 +638,9 @@ describe('embedding credentials through the settings bridge', () => {
     const rootsOps = [{ op: 'set', path: ['skillRoots'], value: { create: ['project-agents', 'user-agents'], default: 'project-agents' } }]
     await expect(handler('mutate', { namespace: 'mnemon-skills', expectedRevision: 1, ops: rootsOps })).resolves.toMatchObject({ ok: true })
     expect(mutate).toHaveBeenCalledWith('mnemon-skills', rootsOps, 1)
+    const customRootsOps = [{ op: 'set', path: ['skillRoots'], value: { customRoot: '/opt/skills', customLinks: ['user-dsh'], create: ['custom', 'user-dsh'], default: 'custom' } }]
+    await expect(handler('mutate', { namespace: 'mnemon-skills', expectedRevision: 1, ops: customRootsOps })).resolves.toMatchObject({ ok: true })
+    await expect(handler('mutate', { namespace: 'mnemon-skills', ops: [{ op: 'set', path: ['skillRoots'], value: { create: ['custom'], default: 'custom' } }] })).resolves.toMatchObject({ ok: false, error: { code: 'settings-rejected' } })
     await expect(handler('mutate', { namespace: 'mnemon-skills', ops: [{ op: 'unset', path: ['skillRoots'] }] })).resolves.toMatchObject({ ok: true })
 
     const skillDirOps = [

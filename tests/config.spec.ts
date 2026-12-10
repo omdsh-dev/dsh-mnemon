@@ -21,7 +21,18 @@ describe('Mnemon config and resolution', () => {
     expect(resolveSkillsConfig().skillRoots).toBeUndefined()
     const skillRoots = { create: ['project-agents', 'user-agents'], default: 'project-agents' } as const
     expect(resolveSkillsConfig({ skillRoots: { ...skillRoots, create: [...skillRoots.create] } }).skillRoots).toEqual(skillRoots)
-    for (const value of [{}, { create: [] }, { create: ['user-agents'], default: 'project-agents' }, { create: ['user-dsh', 'user-dsh'], default: 'user-dsh' }, { create: ['unknown'], default: 'unknown' }]) {
+    const customRoots = { customRoot: '~/my-skills', customLinks: ['user-dsh'], create: ['custom', 'user-dsh'], default: 'custom' } as const
+    expect(resolveSkillsConfig({ skillRoots: { ...customRoots, customLinks: [...customRoots.customLinks], create: [...customRoots.create] } }).skillRoots).toEqual(customRoots)
+    for (const value of [
+      {},
+      { create: [] },
+      { create: ['user-agents'], default: 'project-agents' },
+      { create: ['user-dsh', 'user-dsh'], default: 'user-dsh' },
+      { create: ['unknown'], default: 'unknown' },
+      { create: ['custom'], default: 'custom' },
+      { customRoot: 'relative/path', create: ['custom'], default: 'custom' },
+      { customRoot: '/abs/skills', customLinks: ['custom'], create: ['custom'], default: 'custom' },
+    ]) {
       expect(() => resolveSkillsConfig({ skillRoots: value } as never)).toThrow()
     }
   })

@@ -2,11 +2,15 @@ import type { MarketSourceKind } from './source-kind.ts'
 
 export const MAX_SKILL_BYTES = 64 * 1024
 
-export type SkillRootKind = 'project-dsh' | 'project-agents' | 'user-dsh' | 'user-agents'
-export const SKILL_ROOT_KINDS: readonly SkillRootKind[] = ['project-dsh', 'project-agents', 'user-dsh', 'user-agents']
-export const SKILL_ROOT_RANK: Readonly<Record<SkillRootKind, number>> = { 'project-dsh': 100, 'project-agents': 200, 'user-dsh': 400, 'user-agents': 500 }
+export type BuiltinSkillRootKind = 'project-dsh' | 'project-agents' | 'user-dsh' | 'user-agents'
+export type SkillRootKind = 'project-dsh' | 'project-agents' | 'custom' | 'user-dsh' | 'user-agents'
+export const BUILTIN_SKILL_ROOT_KINDS: readonly BuiltinSkillRootKind[] = ['project-dsh', 'project-agents', 'user-dsh', 'user-agents']
+export const SKILL_ROOT_KINDS: readonly SkillRootKind[] = ['project-dsh', 'project-agents', 'custom', 'user-dsh', 'user-agents']
+export const SKILL_ROOT_RANK: Readonly<Record<SkillRootKind, number>> = { 'project-dsh': 100, 'project-agents': 200, custom: 300, 'user-dsh': 400, 'user-agents': 500 }
 
 export interface SkillCreationConfig {
+  customRoot?: string
+  customLinks?: BuiltinSkillRootKind[]
   create: SkillRootKind[]
   default: SkillRootKind
 }
