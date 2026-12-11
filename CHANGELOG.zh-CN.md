@@ -6,6 +6,7 @@
 
 ## v0.5
 
+- [v0.5.66 · DSH 0.3 预览版、技能管理与复盘限额](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.66) · 新增对 DSH 0.3.0-alpha.1 的支持，保留对现有 0.2.x 宿主的兼容。现在可以改名或合并本地技能、指定技能目录，以及限制跨会话的空闲复盘。
 - [v0.5.65 · 回合续行与 PTC 空闲复盘](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.65) · 记忆宿主已卸载时，当前回合可以继续。PTC 空闲复盘误发直接工具调用后，可以改用 `run_code` 重试，并在外层调用成功后记录结果。
 - [v0.5.64 · 设置标签页、档案操作与启动清理](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.64) · DSH Mnemon 设置页按「组合」「存储」「通用」分组，切换标签页时会保留未应用的修改。档案长标题下的「编辑」和「删除」保持同排，启动清理也减少了重复读取会话数据。
 - [v0.5.63 · 保存进度与重启后的 Git 自动备份](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.63) · 「存入记忆」的自动保存会显示耗时，关闭再打开仍可查看结果。DSH 启动就绪后会补跑已到期的 Git 备份，无需凭据的本地仓库也可正常备份。
