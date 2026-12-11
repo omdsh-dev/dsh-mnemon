@@ -752,7 +752,7 @@ describe('selective, channel-safe official release and metadata sync', () => {
     expect(inspect).toHaveBeenCalledTimes(14)
   })
 
-  it('installs the frozen Starter and verifies every mixed-version Registry package', async () => {
+  it.each(['hoisted', 'nested', 'shadowed'])('verifies the frozen Starter with a %s Registry provider', async layout => {
     const packages = fixture()
     const plan = createReleasePlan(packages, { baseVersions: previousVersions(packages, {
       'dsh-mnemon': '0.5.1',
@@ -761,25 +761,31 @@ describe('selective, channel-safe official release and metadata sync', () => {
     const artifacts = plan.releasePackages.map(artifactFor)
     const run = vi.fn(async (args, directory) => {
       expect(args[0]).toBe('install')
-      for (const packageItem of plan.composition) {
-        const packageDirectory = join(directory, 'node_modules', packageItem.manifest.name)
-        await mkdir(packageDirectory, { recursive: true })
-        await writeFile(join(packageDirectory, 'package.json'), JSON.stringify({
-          name: packageItem.manifest.name,
-          version: packageItem.manifest.version,
-        }))
+      const modules = join(directory, 'node_modules')
+      const nestedModules = join(modules, 'dsh-mnemon', 'node_modules')
+      const provider = 'dsh-mnemon-provider-example'
+      const writeManifest = async (parent, name, version) => {
+        const target = join(parent, name)
+        await mkdir(target, { recursive: true })
+        await writeFile(join(target, 'package.json'), JSON.stringify({ name, version }))
       }
+      for (const { manifest: { name, version } } of plan.composition) {
+        await writeManifest(name === provider && layout === 'nested' ? nestedModules : modules, name, version)
+      }
+      if (layout === 'shadowed') await writeManifest(nestedModules, provider, '0.5.0')
       return ''
     })
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     try {
-      await verifyRegistryRelease(plan, artifacts, run, {
+      const verification = verifyRegistryRelease(plan, artifacts, run, {
         scope: 'plugins',
         inspect: async (name, version) => ({
           version,
           integrity: artifacts.find(artifact => artifact.name === name)?.integrity ?? `registry-${name}`,
         }),
       })
+      if (layout === 'shadowed') await expect(verification).rejects.toThrow('installed version differs')
+      else await verification
     } finally {
       log.mockRestore()
     }
