@@ -4,7 +4,7 @@ import { parse } from 'yaml'
 import { MEMORY_PLACEMENT_CAPABILITIES } from 'dsh-mnemon-source-memory-spaces/contracts'
 import { Config as RuntimeConfig } from 'dsh-mnemon-source-runtime'
 import { RUNTIME_MEMORY_LIMIT_MAX_BYTES, RUNTIME_MEMORY_LIMITS } from 'dsh-mnemon-source-runtime/contracts'
-import { Config, resolveConfig, resolveSkillsConfig } from "../src/host/config.ts"
+import { Config, resolveConfig, resolveSkillsConfig, SkillsConfig } from "../src/host/config.ts"
 import { mainStrategyTypeId, withMainStrategy } from '../src/host/main-strategy.ts'
 
 afterEach(() => vi.unstubAllEnvs())
@@ -21,9 +21,25 @@ describe('Mnemon config and resolution', () => {
     expect(resolveSkillsConfig().skillRoots).toBeUndefined()
     const skillRoots = { create: ['project-agents', 'user-agents'], default: 'project-agents' } as const
     expect(resolveSkillsConfig({ skillRoots: { ...skillRoots, create: [...skillRoots.create] } }).skillRoots).toEqual(skillRoots)
-    for (const value of [{}, { create: [] }, { create: ['user-agents'], default: 'project-agents' }, { create: ['user-dsh', 'user-dsh'], default: 'user-dsh' }, { create: ['unknown'], default: 'unknown' }]) {
+    const customRoots = { customRoot: '~/my-skills', customLinks: ['user-dsh'], create: ['custom', 'user-dsh'], default: 'custom' } as const
+    expect(resolveSkillsConfig({ skillRoots: { ...customRoots, customLinks: [...customRoots.customLinks], create: [...customRoots.create] } }).skillRoots).toEqual(customRoots)
+    for (const value of [
+      {},
+      { create: [] },
+      { create: ['user-agents'], default: 'project-agents' },
+      { create: ['user-dsh', 'user-dsh'], default: 'user-dsh' },
+      { create: ['unknown'], default: 'unknown' },
+      { create: ['custom'], default: 'custom' },
+      { customRoot: 'relative/path', create: ['custom'], default: 'custom' },
+      { customRoot: '/abs/skills', customLinks: ['custom'], create: ['custom'], default: 'custom' },
+    ]) {
       expect(() => resolveSkillsConfig({ skillRoots: value } as never)).toThrow()
     }
+    const transform = (SkillsConfig as unknown as { dict: { skillRoots: { callback: (value: unknown) => unknown } } }).dict.skillRoots.callback
+    const detached = new Function(`return (${transform.toString()})`)() as (value: unknown) => unknown
+    expect(detached({ customRoot: '/tmp/shared-skills', customLinks: ['user-dsh'], create: ['custom', 'user-dsh'], default: 'custom' }))
+      .toEqual({ customRoot: '/tmp/shared-skills', customLinks: ['user-dsh'], create: ['custom', 'user-dsh'], default: 'custom' })
+    expect(() => detached({ customRoot: 'relative/path', create: ['custom'], default: 'custom' })).toThrow('customRoot')
   })
   it('defaults automatic adoption off and validates its persistent daily budget settings', () => {
     expect(resolveSkillsConfig()).toMatchObject({ autoAdopt: false, autoAdoptDailyLimit: 2, autoAdoptTimeZone: 'local' })
@@ -80,8 +96,32 @@ describe('Mnemon config and resolution', () => {
     expect(() => resolveConfig({ idleReview: { persistWatermark: 'yes' } } as never)).toThrow()
   })
 
-  it.each([{ maxPerSession: -1 }, { maxPerSession: 201 }, { minIntervalMs: 0 }, { maxContextChars: 1 }, { maxTokens: 0 }, { provider: 'unisolated' }, { agentTeams: 'unrestricted' }, { runtimeMemory: 'documents' }])('rejects invalid idle review policy %j', idleReview => {
+  it.each([
+    { maxPerSession: -1 },
+    { maxPerSession: 201 },
+    { maxConcurrent: -1 },
+    { maxConcurrent: 21 },
+    { maxConcurrent: 1.5 },
+    { globalMaxPerHour: -1 },
+    { globalMaxPerHour: 201 },
+    { globalMaxPerDay: -1 },
+    { globalMaxPerDay: 2001 },
+    { minIntervalMs: 0 },
+    { maxContextChars: 1 },
+    { maxTokens: 0 },
+    { provider: 'unisolated' },
+    { agentTeams: 'unrestricted' },
+    { runtimeMemory: 'documents' },
+  ])('rejects invalid idle review policy %j', idleReview => {
     expect(() => resolveConfig({ idleReview } as never)).toThrow()
+  })
+  it('defaults cross-session idle review budget limits to unlimited (0) and accepts bounded integers (#738)', () => {
+    expect(resolveConfig({}).idleReview).toMatchObject({ maxConcurrent: 0, globalMaxPerHour: 0, globalMaxPerDay: 0 })
+    expect(resolveConfig({ idleReview: { maxConcurrent: 2, globalMaxPerHour: 10, globalMaxPerDay: 40 } }).idleReview).toMatchObject({
+      maxConcurrent: 2,
+      globalMaxPerHour: 10,
+      globalMaxPerDay: 40,
+    })
   })
   it('keeps idle review to Documents only when runtime memory is off', () => {
     expect(resolveConfig({ idleReview: { runtimeMemory: false } }).idleReview).toMatchObject({ enabled: true, silent: true, runtimeMemory: false, provider: 'spawn' })

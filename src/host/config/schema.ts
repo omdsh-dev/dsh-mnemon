@@ -117,6 +117,9 @@ export const InteractionConfig: z<InteractionConfig> = z.object({
   saveAction: z.boolean().default(DEFAULT_INTERACTION_CONFIG.saveAction),
 })
 
+const BUILTIN_SKILL_ROOT_SCHEMA = z.union(['project-dsh', 'project-agents', 'user-dsh', 'user-agents'] as const)
+const SKILL_ROOT_SCHEMA = z.union(['project-dsh', 'project-agents', 'custom', 'user-dsh', 'user-agents'] as const)
+
 export const SkillsConfig: z<Partial<ResolvedSkillsConfig>, ResolvedSkillsConfig> = z.object({
   evolution: z.boolean().default(DEFAULT_SKILLS_CONFIG.evolution),
   allowCreate: z.boolean().default(DEFAULT_SKILLS_CONFIG.allowCreate),
@@ -124,11 +127,47 @@ export const SkillsConfig: z<Partial<ResolvedSkillsConfig>, ResolvedSkillsConfig
   targetScope: z.union(['storage', 'user', 'project'] as const).default(DEFAULT_SKILLS_CONFIG.targetScope),
   allowLinkedUpdates: z.boolean().default(DEFAULT_SKILLS_CONFIG.allowLinkedUpdates),
   skillRoots: z.transform(z.object({
-    create: z.array(z.union(['project-dsh', 'project-agents', 'user-dsh', 'user-agents'] as const)).min(1).max(4),
-    default: z.union(['project-dsh', 'project-agents', 'user-dsh', 'user-agents'] as const),
+    customRoot: z.string(),
+    customLinks: z.array(BUILTIN_SKILL_ROOT_SCHEMA).max(4),
+    create: z.array(SKILL_ROOT_SCHEMA).min(1).max(5),
+    default: SKILL_ROOT_SCHEMA,
   }), value => {
-    if (!value.create || !value.default || new Set(value.create).size !== value.create.length || !value.create.includes(value.default)) throw new Error('skills.skillRoots requires unique create roots including default')
-    return { create: value.create, default: value.default }
+    if (!value.create || !value.default || new Set(value.create).size !== value.create.length || !value.create.includes(value.default)) {
+      throw new Error('skills.skillRoots requires unique create roots including default')
+    }
+    const rawCustomRoot = value.customRoot?.trim()
+    const customRoot = rawCustomRoot === undefined || rawCustomRoot === '' ? undefined : rawCustomRoot
+    if (
+      customRoot !== undefined
+      && (
+        customRoot.length > 2_000
+        || customRoot.includes('\0')
+        || !(
+          customRoot === '~'
+          || customRoot.startsWith('~/')
+          || customRoot.startsWith('~\\')
+          || customRoot.startsWith('/')
+          || /^[A-Za-z]:[\\/]/u.test(customRoot)
+          || /^\\\\[^\\]+\\[^\\]+/u.test(customRoot)
+        )
+      )
+    ) {
+      throw new Error('skills.skillRoots.customRoot must be an absolute path or start with ~/')
+    }
+    if ((value.create.includes('custom') || value.default === 'custom') && customRoot === undefined) {
+      throw new Error('skills.skillRoots requires customRoot when custom is selected')
+    }
+    const customLinks = Array.isArray(value.customLinks) && value.customLinks.length > 0 ? value.customLinks : undefined
+    if (customLinks !== undefined) {
+      if (new Set(customLinks).size !== customLinks.length) throw new Error('skills.skillRoots.customLinks requires unique built-in roots')
+      if (customRoot === undefined) throw new Error('skills.skillRoots.customLinks requires customRoot')
+    }
+    return {
+      ...(customRoot === undefined ? {} : { customRoot }),
+      ...(customLinks === undefined ? {} : { customLinks }),
+      create: value.create,
+      default: value.default,
+    }
   }),
   autoBacktest: z.boolean().default(DEFAULT_SKILLS_CONFIG.autoBacktest),
   autoAdopt: z.boolean().default(DEFAULT_SKILLS_CONFIG.autoAdopt),
@@ -226,6 +265,9 @@ export const IdleReviewSchema = z.object({
   agentTeams: z.union(['pause', 'scoped'] as const).default(DEFAULT_IDLE_REVIEW.agentTeams),
   minIntervalMs: z.number().step(1).min(IDLE_REVIEW_BOUNDS.minIntervalMs.min).max(IDLE_REVIEW_BOUNDS.minIntervalMs.max).default(DEFAULT_IDLE_REVIEW.minIntervalMs),
   maxPerSession: z.number().step(1).min(IDLE_REVIEW_BOUNDS.maxPerSession.min).max(IDLE_REVIEW_BOUNDS.maxPerSession.max).default(DEFAULT_IDLE_REVIEW.maxPerSession),
+  maxConcurrent: z.number().step(1).min(IDLE_REVIEW_BOUNDS.maxConcurrent.min).max(IDLE_REVIEW_BOUNDS.maxConcurrent.max).default(DEFAULT_IDLE_REVIEW.maxConcurrent),
+  globalMaxPerHour: z.number().step(1).min(IDLE_REVIEW_BOUNDS.globalMaxPerHour.min).max(IDLE_REVIEW_BOUNDS.globalMaxPerHour.max).default(DEFAULT_IDLE_REVIEW.globalMaxPerHour),
+  globalMaxPerDay: z.number().step(1).min(IDLE_REVIEW_BOUNDS.globalMaxPerDay.min).max(IDLE_REVIEW_BOUNDS.globalMaxPerDay.max).default(DEFAULT_IDLE_REVIEW.globalMaxPerDay),
   maxContextChars: z.number().step(1).min(IDLE_REVIEW_BOUNDS.maxContextChars.min).max(IDLE_REVIEW_BOUNDS.maxContextChars.max).default(DEFAULT_IDLE_REVIEW.maxContextChars),
   maxTokens: z.number().step(1).min(IDLE_REVIEW_BOUNDS.maxTokens.min).max(IDLE_REVIEW_BOUNDS.maxTokens.max).default(DEFAULT_IDLE_REVIEW.maxTokens),
 })

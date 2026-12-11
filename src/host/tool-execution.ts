@@ -2,7 +2,7 @@ import type { HostAgent, HostAgentContext, HostToolExecutionInput } from './dsh.
 import { memoryTool, memoryTools } from './memory-tools.ts'
 
 type HostTools = NonNullable<HostAgentContext['tools']>
-type Outcome = { isError: boolean; error?: { info?: { code?: string } } }
+type Outcome = { isError: boolean; error?: { code?: string; info?: { code?: string } } }
 
 export function usesRootToolRegistry(tools: HostTools | undefined): boolean {
   return typeof tools?.setRoot === 'function'
@@ -16,13 +16,30 @@ export function isPtcRootRegistry(tools: HostTools | undefined, agent?: HostAgen
   return usesRootToolRegistry(tools) && tools?.get?.('run_code', agent) !== undefined
 }
 
+export function sessionUsesPtcTools(agent: HostAgent | undefined): boolean {
+  const schemas = agent?.session?.requestHeader?.()?.tools
+  if (!Array.isArray(schemas) || schemas.length === 0) return false
+  return schemas.some(tool => tool?.name === 'run_code')
+    && !schemas.some(tool => tool?.name === 'mnemon_subagent_result')
+}
+
+export function agentPresetName(agent: HostAgent | undefined): string | undefined {
+  const presets = agent?.ctx?.get?.('agentPresets') as { composedPreset?(ctx: unknown): string | undefined } | undefined
+  const live = presets?.composedPreset?.(agent?.ctx)
+  if (typeof live === 'string' && live.trim() !== '') return live.trim()
+  const header = agent?.session?.header?.agentPreset
+  return typeof header === 'string' && header.trim() !== '' ? header.trim() : undefined
+}
+
 export function usesPtcToolInvocation(tools: HostTools | undefined, agent?: HostAgent): boolean {
-  return tools?.get?.('run_code', agent) !== undefined
+  return tools?.get?.('run_code', agent) !== undefined || sessionUsesPtcTools(agent)
 }
 
 export function ptcGuidance(tools: HostTools | undefined, agent: HostAgent, allowed: readonly string[]) {
   if (usesPtcToolInvocation(tools, agent)) return { tools: allowed, conditional: false }
-  if (typeof tools?.setExecutor === 'function' && !usesRootToolRegistry(tools)) return { tools: allowed, conditional: true }
+  if (typeof tools?.setExecutor === 'function' && !usesRootToolRegistry(tools)) {
+    return { tools: allowed, conditional: agentPresetName(agent) !== 'ptc' }
+  }
 }
 
 export function ptcBindingVisible(tools: HostTools, agent: HostAgent | undefined, name: string): boolean | undefined {

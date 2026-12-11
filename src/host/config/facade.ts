@@ -14,15 +14,16 @@ import {
   MNEMON_SETTINGS_NAMESPACE,
   MNEMON_SKILLS_SETTINGS_NAMESPACE,
   MNEMON_UI_SETTINGS_NAMESPACE,
+  type JsonValue,
   type ResolvedConfig,
   type SettingsOperation,
 } from '../protocol.ts'
 import { memoryGenerationOptions } from '../runtime.ts'
 import { plainHostConfig } from './live.ts'
 import { migrateLegacyDisplayMode, planLegacySettingsImport } from './migrations.ts'
-import { normalizeDisplayMode } from './normalize.ts'
+import { normalizeDisplayMode, resolveSkillsConfig } from './normalize.ts'
 import { createStorageRoot, resolveGlobalDataDir } from './paths.ts'
-import { DocumentsSchema, RuntimeMemorySchema } from './schema.ts'
+import { DocumentsSchema, IdleReviewSchema, RuntimeMemorySchema } from './schema.ts'
 import { prepareEmbeddingSettings, publicEmbeddingSettings, type EmbeddingCredentialStore } from './secrets.ts'
 
 export {
@@ -463,6 +464,10 @@ export function createSettingsHandler(settings: HostSettingsService, credentials
             throw new Error(`idleReviewMs must be an integer within ${MIN_IDLE_REVIEW_MS}..${MAX_IDLE_REVIEW_MS}`)
           }
         }
+        if (namespace === MNEMON_SETTINGS_NAMESPACE && path.length === 1 && path[0] === 'idleReview') {
+          requirePayloadObject(op.value)
+          IdleReviewSchema(op.value as never)
+        }
         if (namespace === MNEMON_SETTINGS_NAMESPACE && path[0] === 'documents') {
           requirePayloadObject(op.value)
           DocumentsSchema(op.value as never)
@@ -471,6 +476,11 @@ export function createSettingsHandler(settings: HostSettingsService, credentials
           if (path.length === 2 && (op.value === undefined || op.value === null)) throw new Error(`runtimeMemory.${path[1]} requires a value`)
           const update = path.length === 1 ? requirePayloadObject(op.value) : { [path[1]!]: op.value }
           RuntimeMemorySchema(update as never)
+        }
+        if (namespace === MNEMON_SKILLS_SETTINGS_NAMESPACE && path[0] === 'skillRoots') {
+          requirePayloadObject(op.value)
+          const validated = resolveSkillsConfig({ skillRoots: op.value as never }).skillRoots
+          return { op: 'set' as const, path, value: validated as unknown as JsonValue }
         }
         if (namespace === MNEMON_SKILLS_SETTINGS_NAMESPACE && (path[0] === 'dshHome' || path[0] === 'agentsHome')) {
           if (typeof op.value !== 'string') throw new Error(`skills.${path[0]} must be a string`)

@@ -1224,6 +1224,148 @@ describe('Mnemon DSH lifecycle integration', () => {
     } finally { value.stop() }
   })
 
+  it('caps concurrent idle reviews across sessions and resumes deferred sessions when a slot opens (#738)', async () => {
+    vi.useFakeTimers()
+    const directory = mkdtempSync(join(directories, 'global-concurrency-'))
+    const config = resolveConfig({
+      idleReviewMs: 5_000,
+      idleReview: { provider: 'spawn', persistWatermark: true, minIntervalMs: 5_000, maxPerSession: 5, maxConcurrent: 1 },
+    })
+    const value = fixture(config, { directory })
+    const second = value.addSession('session-2')
+    const resolvers = new Map<string, () => void>()
+    vi.mocked(value.coordinator.review).mockImplementation(async agent => {
+      await new Promise<void>(resolve => { resolvers.set(agent.id, resolve) })
+      return { delegated: true, runId: `run-${agent.id}`, provider: 'spawn', summary: 'ok', action: 'skipped', memoryBodyIds: [] }
+    })
+    try {
+      await completeDurableTurns(value, 1, 2)
+      await second.completeDurableTurns(1, 2)
+      await vi.advanceTimersByTimeAsync(5_000)
+
+      expect(value.coordinator.review).toHaveBeenCalledTimes(1)
+      expect(resolvers.has('session-1')).toBe(true)
+      expect(value.lifecycle.snapshot('session-2').globalReviewBudget).toMatchObject({
+        active: 1,
+        maxConcurrent: 1,
+        attemptsLastHour: 1,
+        attemptsLastDay: 1,
+        deferred: 1,
+      })
+      expect(value.lifecycle.snapshot('session-2').current).toMatchObject({
+        idleReviewAttempts: 0,
+        idleReviewPending: true,
+        idleReviewDeferred: { reason: 'concurrency' },
+      })
+      expect(fs.existsSync(watermarkFile(directory, 'session-2'))).toBe(false)
+
+      resolvers.get('session-1')!()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(value.coordinator.review).toHaveBeenCalledTimes(2)
+      expect(resolvers.has('session-2')).toBe(true)
+      expect(value.lifecycle.snapshot('session-2').current?.idleReviewDeferred).toBeUndefined()
+      expect(value.lifecycle.snapshot('session-2').globalReviewBudget).toMatchObject({ active: 1, deferred: 0, attemptsLastHour: 2 })
+
+      resolvers.get('session-2')!()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(value.lifecycle.snapshot('session-2').globalReviewBudget).toMatchObject({ active: 0, deferred: 0, attemptsLastHour: 2 })
+      expect(value.lifecycle.snapshot('session-2').current?.idleReviewAttempts).toBe(1)
+    } finally { value.stop() }
+  })
+
+  it('drops a concurrency-deferred idle review when the session starts a new user turn (#738)', async () => {
+    vi.useFakeTimers()
+    const config = resolveConfig({
+      idleReviewMs: 5_000,
+      idleReview: { provider: 'spawn', minIntervalMs: 5_000, maxPerSession: 5, maxConcurrent: 1 },
+    })
+    const value = fixture(config)
+    const second = value.addSession('session-2')
+    let finishFirst!: () => void
+    vi.mocked(value.coordinator.review).mockImplementation(async agent => {
+      if (agent.id === 'session-1') await new Promise<void>(resolve => { finishFirst = resolve })
+      return { delegated: true, runId: `run-${agent.id}`, provider: 'spawn', summary: 'ok', action: 'skipped', memoryBodyIds: [] }
+    })
+    try {
+      await completeDurableTurns(value, 1, 2)
+      await second.completeDurableTurns(1, 2)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(value.lifecycle.snapshot('session-2').current?.idleReviewDeferred).toEqual({ reason: 'concurrency' })
+
+      await second.preStep([userMessage('Back to work')], 3)
+      expect(value.lifecycle.snapshot('session-2').current?.idleReviewDeferred).toBeUndefined()
+      expect(value.lifecycle.snapshot('session-2').globalReviewBudget?.deferred).toBe(0)
+
+      finishFirst()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(value.coordinator.review).toHaveBeenCalledTimes(1)
+    } finally { value.stop() }
+  })
+
+  it('enforces rolling hourly and daily global idle review caps across sessions without burning deferred session watermarks (#738)', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-08-13T00:00:00.000Z'))
+    const directory = mkdtempSync(join(directories, 'global-rate-'))
+    const config = resolveConfig({
+      idleReviewMs: 5_000,
+      idleReview: { provider: 'spawn', persistWatermark: true, minIntervalMs: 5_000, maxPerSession: 5, globalMaxPerHour: 2, globalMaxPerDay: 3 },
+    })
+    const value = fixture(config, { directory })
+    const second = value.addSession('session-2')
+    const third = value.addSession('session-3')
+    const fourth = value.addSession('session-4')
+    try {
+      await completeDurableTurns(value, 1, 2)
+      await second.completeDurableTurns(1, 2)
+      await third.completeDurableTurns(1, 2)
+      await vi.advanceTimersByTimeAsync(5_000)
+
+      expect(value.coordinator.review).toHaveBeenCalledTimes(2)
+      expect(value.lifecycle.snapshot('session-3').current).toMatchObject({
+        idleReviewAttempts: 0,
+        idleReviewPending: true,
+        idleReviewDeferred: { reason: 'hourly-limit', retryAt: '2026-08-13T01:00:05.000Z' },
+      })
+      expect(value.lifecycle.snapshot('session-3').globalReviewBudget).toMatchObject({
+        active: 0,
+        attemptsLastHour: 2,
+        globalMaxPerHour: 2,
+        attemptsLastDay: 2,
+        globalMaxPerDay: 3,
+        deferred: 1,
+        nextAvailableAt: '2026-08-13T01:00:05.000Z',
+      })
+      expect(fs.existsSync(watermarkFile(directory, 'session-3'))).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(3_599_000)
+      expect(value.coordinator.review).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(value.coordinator.review).toHaveBeenCalledTimes(3)
+      expect(value.lifecycle.snapshot('session-3').current?.idleReviewAttempts).toBe(1)
+
+      // 4th session now hits the rolling 24h daily cap (3/3) even though hourly usage is only 1/2.
+      await fourth.completeDurableTurns(1, 2)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(value.coordinator.review).toHaveBeenCalledTimes(3)
+      expect(value.lifecycle.snapshot('session-4').current).toMatchObject({
+        idleReviewAttempts: 0,
+        idleReviewDeferred: { reason: 'daily-limit', retryAt: '2026-08-14T00:00:05.000Z' },
+      })
+      expect(value.lifecycle.snapshot('session-4').globalReviewBudget).toMatchObject({
+        attemptsLastHour: 1,
+        attemptsLastDay: 3,
+        globalMaxPerDay: 3,
+        deferred: 1,
+        nextAvailableAt: '2026-08-14T00:00:05.000Z',
+      })
+
+      await vi.advanceTimersByTimeAsync(23 * 3_600_000 - 5_000)
+      expect(value.coordinator.review).toHaveBeenCalledTimes(4)
+      expect(value.lifecycle.snapshot('session-4').current?.idleReviewAttempts).toBe(1)
+    } finally { value.stop() }
+  })
+
   it('pauses review before creating a child while Team tools are installed and resumes after removal', async () => {
     vi.useFakeTimers()
     const value = fixture(resolveConfig({ idleReviewMs: 5_000 }))

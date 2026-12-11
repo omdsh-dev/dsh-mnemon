@@ -420,7 +420,7 @@ export class SkillEvolution {
       return await abortable(signal, async () => {
         const pack = await source.read<EvidencePack>('evidence-pack', { suggestionId: input.suggestionId }, signal)
         signal.throwIfAborted()
-        if (pack.skill?.readOnly) throw new AutomaticSkillStop('changed')
+        if (pack.skill?.readOnly || pack.skill?.evolutionDisabled) throw new AutomaticSkillStop('changed')
         if (pack.action !== input.action || (pack.action === 'update' && pack.suggestion?.skillFileHash !== pack.skill?.hash)) throw new AutomaticSkillStop('changed')
         const targetRoot = pack.action === 'update' ? pack.skill!.root : newSkillRoot(this.host.settings(), source, await source.read<SkillCatalog>('catalog', null, signal), input.previous?.targetRoot ?? pack.suggestion?.targetRoot)
         const guidance = [...(input.previous?.guidance ?? []), ...(input.guidance === '' ? [] : [input.guidance])].slice(-8)
@@ -636,7 +636,7 @@ export class SkillEvolution {
     const catalog = await source.read<SkillCatalog>('catalog', null, signal)
     const skill = catalog.skills.find(candidate => candidate.name === input.skillName && candidate.shadowedBy === undefined)
     const document = skill === undefined ? undefined : await source.read<SkillDocument>('skill', { key: skill.key }, signal)
-    const answer = await this.host.runTask(workspace, signal, task => this.host.skillTask(task, 'Mnemon skill eval cases', skillCasesPrompt(input.skillName, steps, existing, document?.content), SKILL_CASES_SCHEMA as unknown as Record<string, unknown>, this.persona(SKILL_CASES_PERSONA), signal))
+    const answer = await this.host.runTask(workspace, signal, task => this.host.skillTask(task, 'Mnemon skill eval cases', skillCasesPrompt(input.skillName, steps, existing, document?.content, document), SKILL_CASES_SCHEMA as unknown as Record<string, unknown>, this.persona(SKILL_CASES_PERSONA), signal))
     const cases = parseCases(answer.structured)
     if (cases.length === 0) return { added: [], skipped: 0 }
     return source.mutate('cases-add', { skillName: input.skillName, trajectoryId: input.trajectoryId, ...(input.steps === undefined ? {} : { steps: input.steps }), cases }, signal)

@@ -9,6 +9,7 @@ import { readSkillResourceFiles } from './bundle-files.ts'
 export interface SkillRootOptions {
   dshHome?: string
   agentsHome?: string
+  customRoot?: string
   workspace?: string
   allowLinkedUpdates?: boolean
 }
@@ -17,7 +18,7 @@ const MAX_FILE_BYTES = 1024 * 1024
 const MAX_RESOURCES = 40
 
 function expandHome(path: string): string {
-  return path === '~' ? homedir() : path.startsWith('~/') ? join(homedir(), path.slice(2)) : path
+  return path === '~' ? homedir() : path.startsWith('~/') || path.startsWith('~\\') ? join(homedir(), path.slice(2)) : path
 }
 
 function configuredHome(explicit: string | undefined, variable: string, fallback: string): string {
@@ -40,11 +41,13 @@ export function skillRoots(options: SkillRootOptions): { projectRoot?: string; r
   const agentsHome = configuredHome(options.agentsHome, 'DSH_AGENTS_HOME', join(homedir(), '.agents'))
   const workspace = options.workspace === undefined || options.workspace.trim() === '' ? undefined : options.workspace
   const project = workspace === undefined ? undefined : projectRoot(workspace)
+  const custom = options.customRoot === undefined || options.customRoot.trim() === '' ? undefined : resolve(expandHome(options.customRoot.trim()))
   const roots: Array<{ kind: SkillRootKind; path: string }> = [
     ...(project === undefined ? [] : [
       { kind: 'project-dsh' as const, path: join(project, '.dsh', 'skills') },
       { kind: 'project-agents' as const, path: join(project, '.agents', 'skills') },
     ]),
+    ...(custom === undefined ? [] : [{ kind: 'custom' as const, path: custom }]),
     { kind: 'user-dsh', path: join(dshHome, 'skills') },
     { kind: 'user-agents', path: join(agentsHome, 'skills') },
   ]
@@ -67,7 +70,8 @@ export function requireWritableRoot(path: string): void {
   }
 }
 
-export function requireWritableSkill(skill: Pick<SkillSummary, 'rootPath' | 'path'>, allowLinkedUpdates = false): string {
+export function requireWritableSkill(skill: Pick<SkillSummary, 'root' | 'rootPath' | 'path'>, allowLinkedUpdates = false): string {
+  if (skill.root === 'custom') requireWritableRoot(skill.rootPath)
   if (!linkedSkill(skill.rootPath, skill.path)) return skill.path
   if (!allowLinkedUpdates) throw new Error('Linked skills are read-only; edit the original skill in its source repository or use a local copy.')
   return realpathSync(skill.path)
@@ -96,6 +100,12 @@ function resources(directory: string): string[] {
   }
   visit(directory, 0)
   return found
+}
+
+function canonicalSkillPath(path: string): string {
+  let real: string
+  try { real = realpathSync(path) } catch { real = resolve(path) }
+  return process.platform === 'win32' ? real.toLowerCase() : real
 }
 
 export function readCatalog(options: SkillRootOptions): SkillCatalog {
@@ -147,8 +157,11 @@ export function readCatalog(options: SkillRootOptions): SkillCatalog {
         rootPath: root.path,
         path,
         layout,
-        ...(readOnly ? { linked: true, ...(options.allowLinkedUpdates === true ? {} : { readOnly: true }) } : {}),
+        ...(readOnly ? { linked: true, ...(options.allowLinkedUpdates === true && !(root.kind === 'custom' && listed.readOnly) ? {} : { readOnly: true }) } : {}),
         invocation: parsed.skill.invocation,
+        ...(parsed.skill.evolutionDisabled === true ? { evolutionDisabled: true } : {}),
+        ...(parsed.skill.scope === undefined ? {} : { scope: parsed.skill.scope }),
+        ...(parsed.skill.outOfScope === undefined ? {} : { outOfScope: parsed.skill.outOfScope }),
         hash: sha256(raw),
         bytes: raw.byteLength,
         modifiedAt,
@@ -156,17 +169,23 @@ export function readCatalog(options: SkillRootOptions): SkillCatalog {
       })
     }
   }
+  const customFiles = new Set(skills
+    .filter(skill => skill.root === 'custom' && !skill.linked)
+    .map(skill => canonicalSkillPath(skill.path)))
+  const uniqueSkills = customFiles.size === 0 ? skills : skills.filter(skill =>
+    !skill.linked || !customFiles.has(canonicalSkillPath(skill.path)),
+  )
   const winners = new Map<string, SkillSummary>()
-  for (const skill of skills) {
+  for (const skill of uniqueSkills) {
     const current = winners.get(skill.name)
     if (current === undefined || SKILL_ROOT_RANK[skill.root] < SKILL_ROOT_RANK[current.root]) winners.set(skill.name, skill)
   }
-  for (const skill of skills) {
+  for (const skill of uniqueSkills) {
     const winner = winners.get(skill.name)!
     if (winner !== skill) skill.shadowedBy = winner.key
   }
-  skills.sort((a, b) => a.name.localeCompare(b.name) || SKILL_ROOT_KINDS.indexOf(a.root) - SKILL_ROOT_KINDS.indexOf(b.root))
-  return { ...(project === undefined ? {} : { projectRoot: project }), roots: listedRoots, skills, problems }
+  uniqueSkills.sort((a, b) => a.name.localeCompare(b.name) || SKILL_ROOT_KINDS.indexOf(a.root) - SKILL_ROOT_KINDS.indexOf(b.root))
+  return { ...(project === undefined ? {} : { projectRoot: project }), roots: listedRoots, skills: uniqueSkills, problems }
 }
 
 export function catalogFingerprint(options: SkillRootOptions): string {

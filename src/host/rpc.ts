@@ -14,6 +14,7 @@ import type { MemoryCapability, MemoryJsonValue, MemoryOperationScope, MemorySou
 import type { CreateMemorySpaceRequest, Insight, MemorySpaceCatalog, PreparedMemoryPlacement, RememberRequest } from 'dsh-mnemon-source-memory-spaces/contracts'
 import type { RuntimeMemoryMutation } from 'dsh-mnemon-source-runtime/contracts'
 import type { DocumentMutation } from 'dsh-mnemon-source-documents/contracts'
+import { SKILL_ROOT_KINDS } from 'dsh-mnemon-source-skills/contracts'
 import { MNEMON_ACTIVATION_CHANNEL, MNEMON_PACK_CHANNEL, MNEMON_READ_CHANNEL, MNEMON_REVIEW_CHANNEL, MNEMON_SYNC_CHANNEL, MNEMON_WRITE_CHANNEL, type MemoryCompositionStatus, type MnemonPackComponent, type SkillsStatusSummary } from './protocol.ts'
 import { MNEMON_PACK_COMPONENTS } from './protocol.ts'
 import { applyReconcileOperations, selectReconcileOperations, sourceApplier, type MnemonReconcileSessions } from './reconcile.ts'
@@ -233,7 +234,7 @@ async function skillAssistance(runtime: ScopedRuntime, lifecycle: MnemonLifecycl
   switch (operation) {
     case 'skill-draft': {
       const root = optionalString(input.targetRoot, 'targetRoot')
-      if (root !== undefined && !['project-dsh', 'project-agents', 'user-dsh', 'user-agents'].includes(root)) throw new Error('unknown skill root: ' + root)
+      if (root !== undefined && !(SKILL_ROOT_KINDS as readonly string[]).includes(root)) throw new Error('unknown skill root: ' + root)
       const suggestionId = optionalString(input.suggestionId, 'suggestionId')
       const draftId = optionalString(input.draftId, 'draftId')
       const skill = optionalString(input.skill, 'skill')

@@ -142,7 +142,10 @@ export interface HostSession {
   header?: { origin?: 'subagent'; parentSession?: string; delegationDepth?: number; cwd?: string; agentPreset?: string }
   snapshotEvents(fromSeq?: number, toSeqExclusive?: number): readonly HostSessionEvent[]
   eventAt(seq: number): HostSessionEvent | undefined
-  requestHeader?(): { config?: { provider?: string; model?: string; reasoningEffort?: string } } | undefined
+  requestHeader?(): {
+    config?: { provider?: string; model?: string; reasoningEffort?: string }
+    tools?: ReadonlyArray<{ name?: string }>
+  } | undefined
   surface: { readonly nodes: readonly number[] }
   append?(type: string, data: unknown, options?: { surfaceOp?: 'append' | HostSessionEvent['surfaceOp']; sourceEventSeqs?: readonly number[] }): unknown
 }

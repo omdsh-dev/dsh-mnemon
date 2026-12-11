@@ -208,14 +208,14 @@ describe('review admission', () => {
     const trajectory = store.trajectory(result.trajectoryId!)
     expect(trajectory.annotations).toEqual([{ step: 4, signal: 'correction', note: 'Grouping by component was missing', suggestionIds: [suggestion!.id] }])
     expect(trajectory).toMatchObject({ outcome: 'suggested', signals: ['correction'], suggestionIds: [suggestion!.id] })
-    expect(store.cases('release-notes')[0]).toMatchObject({ title: 'Group by component', origin: { kind: 'review', trajectoryId: result.trajectoryId, steps: [1, 4], suggestionId: suggestion!.id } })
+    expect(store.cases('release-notes')[0]).toMatchObject({ title: 'Group by component', enabled: false, origin: { kind: 'review', trajectoryId: result.trajectoryId, steps: [1, 4], suggestionId: suggestion!.id } })
 
     now = new Date(now.getTime() + 60_000)
     const again = await store.recordReview(workspace, review({ suggestions: [{ ...review().suggestions[0]!, confidence: 0.7, summary: 'Lower' }] }))
     expect(again).toMatchObject({ inserted: 0, updated: 0, casesAdded: 0 })
     expect(again.skipped.map(entry => entry.reason)).toEqual(['duplicate_lower_confidence', 'similar_case'])
     expect(store.suggestions()[0]!.evidence).toHaveLength(2)
-    expect(store.overview(workspace).counts).toMatchObject({ skills: 1, pending: 1, trajectories: 2, cases: 1 })
+    expect(store.overview(workspace).counts).toMatchObject({ skills: 1, pending: 1, trajectories: 2, cases: 0 })
   })
 
   it('drops weak, uncited and recently dismissed proposals and keeps the session within its limit', async () => {
@@ -466,6 +466,8 @@ describe('evolution drafts and backtests', () => {
     write(join(home, 'skills', 'release-notes', 'SKILL.md'), skill('release-notes'))
     const store = service()
     await store.recordReview(workspace, review())
+    const proposed = store.cases('release-notes')[0]!
+    await store.saveCase({ ...proposed, enabled: true })
     const second = await store.saveCase({ skillName: 'release-notes', title: 'Breaking first', prompt: 'Notes with a breaking change', checks: [{ text: 'Breaking change first', must: false }] })
     expect(second.checks[0]!.must).toBe(true)
     const cases = store.cases('release-notes')
@@ -806,7 +808,8 @@ describe('Source-owned automatic adoption', () => {
     const suggestion = store.suggestions()[0]!
     const reservation = reserve ? await store.reserveAutomatic(workspace, suggestion.id, 2, 'UTC') : undefined
     const draft = await store.recordDraft(workspace, { suggestionId: suggestion.id, skillName: 'release-notes', content: original + '\n2. Group by component.\n', notes: '', changes: [], guidance: [] })
-    const cases = store.cases('release-notes')
+    const confirmed = await store.saveCase({ ...store.cases('release-notes')[0]!, enabled: true })
+    const cases = [confirmed]
     const casesHash = sha256(skillCaseSignature(cases))
     const model = { provider: 'test', model: 'test-model', reasoningEffort: 'high' }
     const run = async (target: RunTarget) => {
@@ -1325,6 +1328,95 @@ describe('configured creation roots (#658)', () => {
   })
 })
 
+describe('custom skill root (#753)', () => {
+  it('scans customRoot at priority between project and user, writes create and draft-adopt there, and deduplicates symlinked copies by realpath', async () => {
+    const customDir = join(root, 'skills-ssot')
+    mkdirSync(customDir, { recursive: true })
+    const skills = new SkillsService(data, {
+      dshHome: home,
+      agentsHome: agents,
+      skillRoots: { customRoot: customDir, create: ['custom', 'user-dsh'], default: 'custom' },
+    } as never, () => now)
+
+    const created = await skills.createSkill(workspace, { name: 'shared-guide', description: 'Shared SSOT workflow.' })
+    expect(created.root).toBe('custom')
+    expect(created.key).toBe('custom:shared-guide')
+    expect(created.path).toBe(join(customDir, 'shared-guide', 'SKILL.md'))
+
+    // Symlink the same physical directory into user-dsh: catalog must deduplicate by realpath and keep custom.
+    mkdirSync(join(home, 'skills'), { recursive: true })
+    symlinkSync(join(customDir, 'shared-guide'), join(home, 'skills', 'shared-guide'), process.platform === 'win32' ? 'junction' : 'dir')
+    const deduped = skills.catalog(workspace)
+    expect(deduped.skills.filter(entry => entry.name === 'shared-guide')).toHaveLength(1)
+    expect(deduped.skills.find(entry => entry.name === 'shared-guide')).toMatchObject({ key: 'custom:shared-guide', root: 'custom' })
+
+    // Project root (rank 100) still shadows custom root (rank 300) when distinct physical files exist.
+    write(join(root, 'project', '.dsh', 'skills', 'shared-guide', 'SKILL.md'), skill('shared-guide', 'Project override'))
+    const shadowed = skills.catalog(workspace).skills.filter(entry => entry.name === 'shared-guide')
+    expect(shadowed.find(entry => entry.root === 'project-dsh')?.shadowedBy).toBeUndefined()
+    expect(shadowed.find(entry => entry.root === 'custom')?.shadowedBy).toBe('project-dsh:shared-guide')
+
+    // Draft creation and adoption default to custom.
+    const draft = await skills.recordDraft(workspace, { skillName: 'evolved-custom', content: skill('evolved-custom'), notes: '', changes: [], guidance: [] })
+    expect(draft.targetRoot).toBe('custom')
+    const adopted = await skills.adoptDraft(workspace, draft.id)
+    expect(adopted.skill.root).toBe('custom')
+    expect(adopted.skill.path).toBe(join(customDir, 'evolved-custom', 'SKILL.md'))
+  })
+
+  it('retains both built-in skill keys when custom roots are disabled', () => {
+    const physical = join(home, 'skills', 'local-guide')
+    write(join(physical, 'SKILL.md'), skill('local-guide'))
+    const projectSkills = join(root, 'project', '.dsh', 'skills')
+    mkdirSync(projectSkills, { recursive: true })
+    symlinkSync(physical, join(projectSkills, 'local-guide'), process.platform === 'win32' ? 'junction' : 'dir')
+    const entries = service().catalog(workspace).skills
+    expect(entries.map(entry => entry.key)).toEqual(['project-dsh:local-guide', 'user-dsh:local-guide'])
+    expect(entries[1]?.shadowedBy).toBe('project-dsh:local-guide')
+  })
+
+  it('keeps symlinked customRoot read-only and creates non-destructive customLinks on new custom skills', async () => {
+    const physical = join(root, 'real-ssot')
+    const linkedCustom = join(root, 'linked-ssot')
+    mkdirSync(physical, { recursive: true })
+    symlinkSync(physical, linkedCustom, process.platform === 'win32' ? 'junction' : 'dir')
+    const linkedService = new SkillsService(data, {
+      dshHome: home,
+      agentsHome: agents,
+      skillRoots: { customRoot: linkedCustom, create: ['custom'], default: 'custom' },
+    } as never, () => now)
+    expect(linkedService.catalog(workspace).roots.find(entry => entry.kind === 'custom')?.readOnly).toBe(true)
+    await expect(linkedService.createSkill(workspace, { name: 'blocked', description: 'Nope' })).rejects.toThrow(/read-only/)
+
+    const synced = new SkillsService(data, {
+      dshHome: home,
+      agentsHome: agents,
+      skillRoots: { customRoot: physical, customLinks: ['project-dsh', 'user-dsh', 'user-agents'], create: ['custom'], default: 'custom' },
+    } as never, () => now)
+    // Pre-create a conflicting skill in user-agents so customLinks must not overwrite it.
+    write(join(agents, 'skills', 'linked-flow', 'SKILL.md'), skill('linked-flow', 'Keep existing'))
+    const created = await synced.createSkill(workspace, { name: 'linked-flow', description: 'Primary custom copy' })
+    expect(created.root).toBe('custom')
+    expect(lstatSync(join(root, 'project', '.dsh', 'skills', 'linked-flow')).isSymbolicLink()).toBe(true)
+    expect(lstatSync(join(home, 'skills', 'linked-flow')).isSymbolicLink()).toBe(true)
+    const updated = await synced.saveSkill(workspace, { key: created.key, expectedHash: created.hash, content: skill('linked-flow', 'Updated custom copy') })
+    expect(updated.key).toBe('custom:linked-flow')
+    expect(readFileSync(join(physical, 'linked-flow', 'SKILL.md'), 'utf8')).toContain('Updated custom copy')
+    expect(lstatSync(join(agents, 'skills', 'linked-flow')).isSymbolicLink()).toBe(false)
+    expect(readFileSync(join(agents, 'skills', 'linked-flow', 'SKILL.md'), 'utf8')).toContain('Keep existing')
+  })
+
+  it.each([
+    { create: ['custom'], default: 'custom' },
+    { customRoot: 'relative/skills', create: ['custom'], default: 'custom' },
+    { customLinks: ['user-dsh'], create: ['user-dsh'], default: 'user-dsh' },
+    { customRoot: '/tmp/skills', customLinks: ['custom'], create: ['custom'], default: 'custom' },
+    { customRoot: '/tmp/skills', customLinks: ['user-dsh', 'user-dsh'], create: ['custom'], default: 'custom' },
+  ])('rejects invalid custom skillRoots configuration: %j', skillRoots => {
+    expect(() => new SkillsService(data, { skillRoots } as never)).toThrow(/skillRoots/)
+  })
+})
+
 describe('bundle supporting files (#654)', () => {
   it('inspects, drafts, tests, adopts, and rolls back supporting files alongside SKILL.md', async () => {
     const skills = service()
@@ -1434,6 +1526,66 @@ describe('bundle supporting files (#654)', () => {
     expect(readFileSync(join(home, 'skills', 'deploy-flow', 'references', 'checklist.md'), 'utf8')).toBe('# Deploy Checklist\n')
     expect(skillDraftSignature({ content: 'a' })).toBe('a')
     expect(entry.skillName).toBe('deploy-flow')
+  })
+})
+
+describe('skill scope boundaries, evolution opt-out, and unconfirmed review evals (#803)', () => {
+  it('parses disable-evolution, scope, and out-of-scope frontmatter fields safely', () => {
+    write(join(home, 'skills', 'writing-discipline', 'SKILL.md'), [
+      '---',
+      'name: writing-discipline',
+      'description: Keep reports concise and direct.',
+      'disable-evolution: true',
+      'scope:',
+      '  - Writing style and clarity',
+      '  - Number reporting rules',
+      'out-of-scope: Software UI layouts, ports, and file paths',
+      '---',
+      '',
+      '# Writing discipline',
+      '',
+    ].join('\n'))
+    write(join(home, 'skills', 'bad-evolution', 'SKILL.md'), '---\nname: bad-evolution\ndescription: Broken.\ndisable-evolution: maybe\n---\n\nBody.\n')
+    const catalog = service().catalog(workspace)
+    const discipline = catalog.skills.find(entry => entry.name === 'writing-discipline')
+    expect(discipline).toMatchObject({
+      evolutionDisabled: true,
+      scope: ['Writing style and clarity', 'Number reporting rules'],
+      outOfScope: ['Software UI layouts, ports, and file paths'],
+    })
+    expect(catalog.problems).toContainEqual(expect.objectContaining({ reason: expect.stringContaining('disable-evolution') }))
+  })
+
+  it('skips update suggestions and eval cases for skills with disable-evolution: true', async () => {
+    write(join(home, 'skills', 'release-notes', 'SKILL.md'), '---\nname: release-notes\ndescription: Frozen workflow.\ndisable-evolution: true\n---\n\n1. Read CHANGELOG.md\n')
+    const store = service()
+    const result = await store.recordReview(workspace, review())
+    expect(result).toMatchObject({ inserted: 0, updated: 0, casesAdded: 0, suggestionIds: [] })
+    expect(result.skipped).toEqual([
+      { skillName: 'release-notes', action: 'update', reason: 'evolution_disabled' },
+      { skillName: 'release-notes', reason: 'evolution_disabled' },
+    ])
+    expect(store.suggestions()).toEqual([])
+    expect(store.cases('release-notes')).toEqual([])
+  })
+
+  it('saves review-generated eval cases disabled for existing skills and enabled for new skills', async () => {
+    write(join(home, 'skills', 'release-notes', 'SKILL.md'), skill('release-notes'))
+    const store = service()
+    const base = review()
+    const result = await store.recordReview(workspace, review({
+      suggestions: [
+        base.suggestions[0]!,
+        { ...base.suggestions[0]!, skillName: 'fresh-playbook', action: 'create' },
+      ],
+      cases: [
+        base.cases[0]!,
+        { ...base.cases[0]!, skillName: 'fresh-playbook', title: 'Fresh workflow check' },
+      ],
+    }))
+    expect(result).toMatchObject({ inserted: 2, casesAdded: 2 })
+    expect(store.cases('release-notes')[0]).toMatchObject({ title: 'Group by component', enabled: false })
+    expect(store.cases('fresh-playbook')[0]).toMatchObject({ title: 'Fresh workflow check', enabled: true })
   })
 })
 

@@ -82,6 +82,9 @@ mnemon:
     agentTeams: pause # pause | scoped
     minIntervalMs: 300000
     maxPerSession: 20
+    maxConcurrent: 0 # 0 = unlimited across sessions
+    globalMaxPerHour: 0 # 0 = unlimited per rolling hour
+    globalMaxPerDay: 0 # 0 = unlimited per rolling 24h
     maxContextChars: 24000
     maxTokens: 16384
   tabEnabled: true
@@ -143,6 +146,9 @@ mnemon:
 | `idleReview.agentTeams` | `pause` | `pause` / `scoped` | Pause while Team tools are installed or explicitly allow guarded review; verified with each supported DSH and its official Teams |
 | `idleReview.minIntervalMs` | `300000` | 5000–86400000 ms | Minimum interval between attempts |
 | `idleReview.maxPerSession` | `20` | 0–200 | Attempt cap per loaded parent Agent, or persisted parent session when opted in; includes failures/cancellations |
+| `idleReview.maxConcurrent` | `0` | 0–20 | Maximum concurrent automatic idle reviews across all sessions on the Host (`0` = unlimited) |
+| `idleReview.globalMaxPerHour` | `0` | 0–200 | Maximum automatic idle review attempts across all sessions on the Host in a rolling 60-minute window (`0` = unlimited) |
+| `idleReview.globalMaxPerDay` | `0` | 0–2000 | Maximum automatic idle review attempts across all sessions on the Host in a rolling 24-hour window (`0` = unlimited) |
 | `idleReview.maxContextChars` | `24000` | 1000–1000000 | Spawn checkpoint character limit |
 | `idleReview.maxTokens` | `16384` | 128–131072 | Per-response model output limit |
 | `displayMode` | `sidebar` | `sidebar` / `builtin`; legacy `buildin` accepted | Where the Memory System opens: standalone Sidebar or a conversation tab using the same workspace UI; legacy spelling is migrated to `builtin` |
@@ -458,7 +464,7 @@ Skills keeps its settings under `skills` in the `mnemon` entry, edited on its ow
 | `skills.allowUpdate` | `true` | boolean | **Suggest skill improvements**: allow reviews to improve existing skills |
 | `skills.allowLinkedUpdates` | `false` | boolean | **Allow linked skill updates**: update original files behind existing symlinks/junctions; all sharing Agents see changes. Creation/install/removal rules stay unchanged. Enable only for trusted targets. |
 | `skills.targetScope` | `user` | `storage` / `user` / `project` | **New skill destination**: `user` → `user-dsh`; `project` → `project-dsh`; `storage` follows `storageScope` (`global` / `custom` → user, `workspace` / `workspaces` → project). Apply or Discard on the settings page |
-| `skills.skillRoots` | unset | `{ create: SkillRootKind[], default: SkillRootKind }` | Optional **New skill directories**: creation choices and default for manual create, new evolution drafts and market installs; Apply or Discard together. |
+| `skills.skillRoots` | unset | `{ customRoot?: string, customLinks?: BuiltinSkillRootKind[], create: SkillRootKind[], default: SkillRootKind }` | Optional **New skill directories**: creation choices, optional custom local skill directory, optional non-destructive links, and default for manual create, new evolution drafts and market installs; Apply or Discard together. |
 | `skills.autoBacktest` | `true` | boolean | **Backtest drafts**: compare each new draft with the current version on its test cases |
 | `skills.autoAdopt` | `false` | boolean | Automatically draft and adopt new idle-review suggestions only after complete, non-regressing text backtests; at most two rewrites. Requires evolution and automatic backtests. |
 | `skills.draftMaxTokens` | `32768` | integer, 128–131072 | **Draft output token limit**: budget for the first complete draft, including reasoning |
@@ -481,16 +487,18 @@ Keep both values within the selected provider/model's output limit. If generatio
 
 When `skills.skillRoots` is unset, `skills.targetScope` defaults to `user` to preserve existing installations: upgrading or changing storage scope does not move new skill writes to another root. Choose `storage` explicitly to follow storage scope. New suggestions record their resolved destination; drafts and redrafts keep that destination, and adoption uses the draft unless you explicitly choose another root. Suggestions from older versions without a destination use the current setting when drafted; existing drafts retain their recorded root. Improvements always write back to the original file identified by `baseKey` and its recorded origin, including the owning project, regardless of this setting, the selected storage scope or a destination override.
 
-Configure `skills.skillRoots` in the Skills settings page to offer any of `project-dsh`, `project-agents`, `user-dsh`, `user-agents`. `create` must contain 1–4 unique roots and `default` must be included. For example:
+Configure `skills.skillRoots` in the Skills settings page to offer any of `project-dsh`, `project-agents`, `custom`, `user-dsh`, `user-agents`. `create` must contain 1–5 unique roots and `default` must be included. Selecting `custom` requires `customRoot` to be an absolute path (or `~/...`) pointing to a real local directory; optional `customLinks` can list built-in roots (for example `[user-dsh]`) where newly created `custom` skills are linked non-destructively without overwriting existing entries. For example:
 
 ```yaml
 skills:
   skillRoots:
-    create: [project-agents, user-agents]
-    default: project-agents
+    customRoot: ~/my-skills
+    customLinks: [user-dsh]
+    create: [custom, user-dsh]
+    default: custom
 ```
 
-This opt-in overrides `targetScope` for new evolution suggestions, and also applies to manual creation and new market installs. Without a workspace, a project default falls back to the matching user root (`project-agents` → `user-agents`, `project-dsh` → `user-dsh`), which is offered even if only project roots were configured. Explicit destinations, existing drafts and installed skills retain their targets and existing path, ownership and hash checks; these preferences are not an authorization boundary. Discovery still scans all four roots in the same precedence order. Disabling the option restores legacy behavior without moving files. A standalone Skills Source accepts the same `skillRoots` object in its configuration.
+This opt-in overrides `targetScope` for new evolution suggestions, and also applies to manual creation and new market installs. Without a workspace, a project default falls back to the matching user root (`project-agents` → `user-agents`, `project-dsh` → `user-dsh`), which is offered even if only project roots were configured. Explicit destinations, existing drafts and installed skills retain their targets and existing path, ownership and hash checks; these preferences are not an authorization boundary. When `customRoot` is configured, discovery scans it between project and user roots (priority `300`), keeps symlinked `customRoot` targets read-only, and keeps the physical custom skill as the editable entry when a built-in root links to the same file. Disabling the option restores legacy behavior without moving files. A standalone Skills Source accepts the same `skillRoots` object in its configuration.
 
 Project roots come from the Skills Source catalog for the selected workspace, following DSH discovery (nearest `.git` ancestor, or the workspace itself); the model task's working directory is not used. A missing workspace/project or an unwritable destination produces a visible review/draft error. Mnemon does not silently fall back to user skills. Adoption checks the final selected project again: a project removed after drafting is not recreated, and you can explicitly select a user root instead. Later filesystem failures are also reported. No skills are migrated, discovery precedence is unchanged, and adoption is manual by default; the opt-in automatic-adoption flow uses the same Source checks.
 
@@ -523,6 +531,8 @@ Review requires local child publication, `agents.isOwnedBy`, and `agent.ctx.tool
 **What review writes.** Each piece of knowledge goes to one layer. Project records, such as a design, implementation details, paths, ports, scope agreements or a handoff, go to at most one Document. Working memory (MEMORY.md) takes only a compact rule the user stated, such as a convention, a correction, an environment fact or a tool quirk, that no Document or existing entry already covers; USER.md takes identity and preferences. The guard holds each pass to one layer: after a Document, working-memory changes are refused, and after a working-memory change, a Document is refused; USER.md changes stay independent. `idleReview.runtimeMemory: false` withholds `mnemon_runtime_memory` from review, so it only creates Documents. Review never writes Memory Spaces: working memory reaches them through capacity archiving and Documents through cold archiving, while **Save to memory** and `mnemon_remember` write them directly.
 
 `idleReviewMs` remains the continuous-idle debounce (5 seconds to 24 hours, editable under **Review limits** as well as YAML). `minIntervalMs` limits the interval between attempts, including failed and cancelled attempts; `maxPerSession` caps them, with zero pausing review. By default, a new parent Agent (including Host restart or reopening) receives a fresh in-memory budget.
+
+To bound background activity across parallel sessions on the same Host, configure `idleReview.maxConcurrent` (0–20), `idleReview.globalMaxPerHour` (0–200), or `idleReview.globalMaxPerDay` (0–2000) under **Review limits** or YAML (`0` keeps each dimension unlimited). When a session hits a Host-wide concurrency or rolling-window cap, its review is deferred without consuming per-session quota or persisted watermark attempts; deferred sessions resume automatically once a concurrency slot opens or the oldest blocking attempt ages out, and cancel cleanly if the user starts a new turn. Current Host-wide usage, deferred count, and the next available global slot are reported in `lifecycle.globalReviewBudget` and shown in the workbench when any global cap is configured.
 
 With **Run idle reviews silently** enabled, automatic spawn reviews stay out of the conversation’s subagent list. Turn it off to run new reviews as visible children of the conversation. The startup cleanup of old ungrouped review records also respects this setting.
 

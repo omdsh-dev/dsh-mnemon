@@ -55,6 +55,10 @@ export function mainStrategyTypeId(config: Pick<SharedResolvedConfig, 'memoryTop
 
 export function resolveSkillsConfig(config: Partial<ResolvedSkillsConfig> | undefined = {}): ResolvedSkillsConfig {
   const resolved = SkillsConfig(config ?? {})
+  const customRoot = resolved.skillRoots?.customRoot
+  if (customRoot && !customRoot.startsWith('~') && !isAbsolute(customRoot)) {
+    throw new Error('skills.skillRoots.customRoot must be an absolute path on the Host')
+  }
   if (resolved.skillRoots === undefined) delete resolved.skillRoots
   if (resolved.dshHome === undefined) delete resolved.dshHome
   if (resolved.agentsHome === undefined) delete resolved.agentsHome

@@ -10,7 +10,7 @@ export const CONTINUATION_TEXT = 'Continue from the tool results above.'
 const NO_USER_QUERY = /no user query found in messages/iu
 const MALFORMED_RESULT = /^Tool call "mnemon_subagent_result": /u
 const TRAILING_JSON_CHARACTER = /\bunexpected non-whitespace character after json\b/iu
-const DIRECT_RUN_CODE_HINT = /\bonly `?run_code`? is callable directly\b|\btools you can call directly:\s*run_code\b|\bcall it (?:inside|through|via)\s+run_code\b/iu
+const DIRECT_RUN_CODE_HINT = /\bonly `?run_code`? is callable directly\b|\btools you can call directly:\s*run_code\b|\bcall it (?:inside|through|via)\s+run_code\b|\bfrom inside a `?run_code`? program\b/iu
 const MAX_PTC_DIRECT_CALL_HINTS = 2
 export const RESULT_RETRY_TEXT = 'The model adapter rejected the mnemon_subagent_result arguments before executing the call. Submit only the result again, using the same requestId and the required result schema. Use complete valid JSON: after the last value in result, write one closing brace for result and one more for the outer arguments object (when result ends with an array, end with ]}}, never ]} or ]}}}). Do not repeat completed writes or other work. Do not return a plain-text answer.'
 export const RESULT_RETRY_TRAILING_TEXT = 'The model adapter rejected the mnemon_subagent_result arguments because of an extra trailing character after valid JSON (such as an extra closing brace). Submit only the result again, using the same requestId and the required result schema. Do not add an extra closing brace: after the last value in result, write one closing brace for result and one more for the outer arguments object (when result ends with an array, end with ]}}, never ]}}}). Do not repeat completed writes or other work. Do not return a plain-text answer.'
@@ -67,9 +67,11 @@ function isPtcUnknownTool(agent: HostAgent, result: HostToolResultObservation, n
 }
 
 function ptcDirectCallRetryText(names: readonly string[], resultToolName: string): string {
-  const calls = names.map(name => `await tools.${name}(...)`).join(', ')
+  const calls = names.map(name => name === resultToolName
+    ? `await tools.${name}({ requestId, result })`
+    : `await tools.${name}(...)`).join(', ')
   const completion = names.includes(resultToolName)
-    ? ''
+    ? ' Submit only the result using the same requestId and required result schema; do not repeat completed writes or other work.'
     : ` Finish by calling await tools.${resultToolName}({ requestId, result }) inside run_code.`
   return `Direct calls to ${names.join(', ')} are rejected in PTC mode because only run_code can be called directly. Invoke each allowed Mnemon tool inside run_code instead (for example: ${calls}).${completion} Do not call Mnemon tools directly at the top level and do not finish with a plain-text answer.`
 }

@@ -97,6 +97,23 @@ describe('Mnemon settings bridge', () => {
     expect(mutate).toHaveBeenCalledTimes(2)
   })
 
+  it('validates cross-session idleReview budget limits through settings mutations (#738)', async () => {
+    const mutate = vi.fn(async () => {})
+    const settings = {
+      writable: true,
+      register: vi.fn(),
+      mutate,
+      describe: () => [{ ns: 'mnemon', value: {}, revision: 1, applies: 'live' as const }],
+    } as unknown as HostSettingsService
+    const handler = createSettingsHandler(settings)
+
+    await expect(handler('mutate', { ops: [{ op: 'set', path: ['idleReview'], value: { maxConcurrent: 2, globalMaxPerHour: 12, globalMaxPerDay: 50 } }], expectedRevision: 1 })).resolves.toMatchObject({ ok: true })
+    await expect(handler('mutate', { ops: [{ op: 'set', path: ['idleReview'], value: { maxConcurrent: 21 } }] })).resolves.toMatchObject({ ok: false, error: { code: 'settings-rejected' } })
+    await expect(handler('mutate', { ops: [{ op: 'set', path: ['idleReview'], value: { globalMaxPerHour: -1 } }] })).resolves.toMatchObject({ ok: false, error: { code: 'settings-rejected' } })
+    await expect(handler('mutate', { ops: [{ op: 'set', path: ['idleReview'], value: { globalMaxPerDay: 2001 } }] })).resolves.toMatchObject({ ok: false, error: { code: 'settings-rejected' } })
+    expect(mutate).toHaveBeenCalledTimes(1)
+  })
+
   it('rejects unsupported settings fields', async () => {
     const settings = {
       writable: true,
@@ -638,6 +655,9 @@ describe('embedding credentials through the settings bridge', () => {
     const rootsOps = [{ op: 'set', path: ['skillRoots'], value: { create: ['project-agents', 'user-agents'], default: 'project-agents' } }]
     await expect(handler('mutate', { namespace: 'mnemon-skills', expectedRevision: 1, ops: rootsOps })).resolves.toMatchObject({ ok: true })
     expect(mutate).toHaveBeenCalledWith('mnemon-skills', rootsOps, 1)
+    const customRootsOps = [{ op: 'set', path: ['skillRoots'], value: { customRoot: '/opt/skills', customLinks: ['user-dsh'], create: ['custom', 'user-dsh'], default: 'custom' } }]
+    await expect(handler('mutate', { namespace: 'mnemon-skills', expectedRevision: 1, ops: customRootsOps })).resolves.toMatchObject({ ok: true })
+    await expect(handler('mutate', { namespace: 'mnemon-skills', ops: [{ op: 'set', path: ['skillRoots'], value: { create: ['custom'], default: 'custom' } }] })).resolves.toMatchObject({ ok: false, error: { code: 'settings-rejected' } })
     await expect(handler('mutate', { namespace: 'mnemon-skills', ops: [{ op: 'unset', path: ['skillRoots'] }] })).resolves.toMatchObject({ ok: true })
 
     const skillDirOps = [

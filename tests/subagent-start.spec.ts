@@ -808,4 +808,44 @@ describe('continuation turns for delegated children', () => {
     await active.dispose()
     expect(child.stops.map(stop => stop.mock.calls.length)).toEqual([1, 1, 1])
   })
+
+  it('guides direct mnemon_subagent_result rejections back through run_code with result-only instructions (#818)', async () => {
+    const h = host()
+    const parent = agent('parent').value
+    const child = agent('ptc-result-child')
+    Object.assign(child.value.ctx, {
+      tools: {
+        setExecutor: () => () => {},
+        executable: (name: string) => ({ name }),
+      },
+    })
+    const active = await startWithContinuationTurns(h.value, parent, async () => {
+      h.created(child.value, parent)
+      return run('ptc-result-child', child.value)
+    }, { ptcTools: ['mnemon_document_search', 'mnemon_subagent_result'] })
+
+    const toolsResult = child.handlers.get('tools/result')?.handler as ((execution: ToolExecution, result: unknown) => void) | undefined
+    expect(toolsResult).toBeDefined()
+
+    toolsResult!({ name: 'mnemon_subagent_result', agent: child.value, signal: live }, {
+      isError: true,
+      error: {
+        message: 'unknown tool "mnemon_subagent_result": only `run_code` is callable directly — call `mnemon_subagent_result` from inside a `run_code` program instead',
+        info: { code: 'UNKNOWN_TOOL' },
+      },
+    })
+
+    const guided = await child.preStep()({ messages: [], step: 2, signal: live }, async () => ({ kind: 'enter', messages: [] }))
+    expect(guided.kind).toBe('enter')
+    if (guided.kind === 'enter') {
+      expect(guided.messages).toHaveLength(1)
+      const block = guided.messages[0]!.content[0]!
+      expect(block.type).toBe('text')
+      const text = block.type === 'text' ? block.text : ''
+      expect(text).toContain('await tools.mnemon_subagent_result({ requestId, result })')
+      expect(text).toContain('do not repeat completed writes')
+    }
+
+    await active.dispose()
+  })
 })
