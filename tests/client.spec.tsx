@@ -14,6 +14,7 @@ import { TEST_PROVIDERS as MEMORY_PROVIDER_CATALOG } from './fixtures/providers.
 import { memoryPageStyles } from '../src/client/page-kit.tsx'
 import { installClientFrameStyles } from './helpers/client-frame-styles.ts'
 import { liveSettingsScope, settingsScope as staticSettingsScope } from './helpers/settings-scope.ts'
+import { hoverTooltip, unhoverTooltip } from './helpers/tooltip-hover.ts'
 import { dispatchMnemonAnchor } from '../src/client/anchor.ts'
 
 globalThis.ResizeObserver ??= class {
@@ -1297,9 +1298,9 @@ describe('MnemonWorkbench', () => {
     expect(await screen.findByText('feat/branch-ui 分支上决定用 v2 渲染管线')).toBeTruthy()
     const branchBadge = screen.getByText('feat/branch-ui')
     expect(branchBadge.getAttribute('title')).toBeNull()
-    fireEvent.mouseEnter(branchBadge)
+    hoverTooltip(branchBadge)
     expect(screen.getByRole('tooltip').textContent).toBe('分支限定')
-    fireEvent.mouseLeave(branchBadge)
+    unhoverTooltip(branchBadge)
     fireEvent.click(await screen.findByRole('button', { name: '新建' }))
     const runtimeDialog = screen.getByRole('dialog', { name: '添加运行时记忆' })
     expect(within(runtimeDialog).getByRole('textbox', { name: '适用分支' })).toBeTruthy()
@@ -1320,9 +1321,9 @@ describe('MnemonWorkbench', () => {
     const deleteButton = screen.getByRole('button', { name: '删除项目记忆空间' })
     expect(deleteButton.hasAttribute('disabled')).toBe(true)
     expect(deleteButton.getAttribute('title')).toBeNull()
-    fireEvent.mouseEnter(deleteButton.parentElement!)
+    hoverTooltip(deleteButton.parentElement!)
     expect(screen.getByRole('tooltip').textContent).toContain('至少一个原生 Store')
-    fireEvent.mouseLeave(deleteButton.parentElement!)
+    unhoverTooltip(deleteButton.parentElement!)
   })
 
   it('keeps the Memory Space directory interactive while the live graph is still pending', async () => {
@@ -2152,9 +2153,9 @@ describe('MnemonWorkbench', () => {
     expect(screen.getByText('项目选择 SQLite，以满足单文件部署。')).toBeTruthy()
     const citation = screen.getByText('1. 项目选择 SQLite，因为需要单文件部署。')
     expect(citation.getAttribute('title')).toBeNull()
-    fireEvent.mouseEnter(citation)
+    hoverTooltip(citation)
     expect(screen.getByRole('tooltip').textContent).toBe('project/memory-12345678')
-    fireEvent.mouseLeave(citation)
+    unhoverTooltip(citation)
     expect(screen.getByText('原始召回内容')).toBeTruthy()
     expect(screen.getByText('项目选择 SQLite，因为需要单文件部署。')).toBeTruthy()
     expect(call).toHaveBeenCalledWith(expect.anything(), 'agent-search', expect.objectContaining({ query: 'SQLite' }))

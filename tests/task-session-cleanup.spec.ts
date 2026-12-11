@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { HostSession, HostSessionEvent } from '../src/host/dsh.ts'
+import type { HostAgent, HostSession, HostSessionEvent } from '../src/host/dsh.ts'
+import { isLegacyMemoryTask } from '../src/host/task-continuation.ts'
 import { archiveOrphanedIdleReviews, archiveTaskSession } from '../src/host/task-session-cleanup.ts'
 
 function fixture(messages: Array<{ id: string; source: { kind: string } }> = []) {
@@ -349,4 +350,114 @@ it('aborts startup cleanup promptly when signal aborts during observeSession', a
   await archiveOrphanedIdleReviews({ get: name => name === 'sessionQuery' ? query : registry }, controller.signal)
   expect(observeSession).toHaveBeenCalledTimes(1)
   expect(archiveSession).not.toHaveBeenCalled()
+})
+
+it('archives interrupted DSH 0.3.0 agent-message delegated runs while preserving human follow-ups', async () => {
+  const uid = (n: number) => `41234567-89ab-4abc-8123-${String(n).padStart(12, '0')}`
+  const taskId = `mnemon-task-v1-${uid(1)}`
+  const interruptedRunId = `mnemon-run-v1-${uid(2)}`
+  const followedUpRunId = `mnemon-run-v1-${uid(3)}`
+  const { registry, archiveSession } = fixture()
+  const relayPrompt = (senderSessionId: string, body: string): HostSessionEvent => ({
+    type: 'user/message',
+    data: {
+      source: { kind: 'agent-message', form: 'relay', senderSessionId },
+      content: [
+        { type: 'text', text: `Agent ${senderSessionId} sent a message: ` },
+        { type: 'text', text: `[dsh-mnemon:delegated write]\n${body}` },
+      ],
+    },
+  })
+  const logs = new Map<string, { header: { id: string; origin?: string; parentSession?: string; delegationDepth?: number }; events: HostSessionEvent[] }>([
+    [taskId, {
+      header: { id: taskId },
+      events: [{ type: 'subagent/catalog', data: { childId: interruptedRunId } }],
+    }],
+    [interruptedRunId, {
+      header: { id: interruptedRunId, origin: 'subagent', parentSession: taskId, delegationDepth: 1 },
+      events: [
+        relayPrompt(taskId, 'Interrupted DSH 0.3.0 delegated write.'),
+        { type: 'turn/start', data: { turn: 1 } },
+        { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'parent' } } } },
+      ],
+    }],
+    [followedUpRunId, {
+      header: { id: followedUpRunId, origin: 'subagent', parentSession: 'plain', delegationDepth: 1 },
+      events: [
+        relayPrompt('plain', 'Delegated write followed up by human.'),
+        { type: 'turn/start', data: { turn: 1 } },
+        { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'parent' } } } },
+        { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'Continue with this note.' }] } },
+      ],
+    }],
+  ])
+  const query = {
+    listSessions: async () => [...logs.values()].map(entry => ({ header: entry.header, persisted: true, live: false })),
+    observeSession: async (id: string) => ({
+      source: 'prepared' as const,
+      header: logs.get(id)!.header,
+      inheritedEventCount: 0,
+      events: logs.get(id)!.events,
+      [Symbol.dispose]() {},
+    }),
+  }
+  await archiveOrphanedIdleReviews({ get: name => name === 'sessionQuery' ? query : registry }, new AbortController().signal)
+  expect(archiveSession.mock.calls.map(([id]) => id)).toEqual([interruptedRunId, taskId])
+})
+
+it('recognizes both DSH 0.2.x user prompts and DSH 0.3.0 agent-message relays in isLegacyMemoryTask', () => {
+  const buildAgent = (promptEvent: HostSessionEvent): HostAgent => {
+    const events: HostSessionEvent[] = [
+      { type: 'subagent/descriptor', seq: 0, data: { label: 'Mnemon Save to memory' } },
+      { ...promptEvent, seq: 1 },
+      {
+        type: 'system/message',
+        seq: 2,
+        data: {
+          message: {
+            content: [{ type: 'text', text: 'Completion protocol: call `mnemon_subagent_result` exactly once with requestId `req-1`.' }],
+          },
+        },
+      },
+    ]
+    const session: HostSession = {
+      header: { origin: 'subagent' },
+      inheritedEventCount: 0,
+      seq: events.length,
+      snapshotEvents: (from, to) => events.slice(from, to),
+      eventAt: seq => events[seq],
+      surface: { nodes: [] },
+    }
+    return {
+      id: 'child-1',
+      session,
+    } as unknown as HostAgent
+  }
+
+  expect(isLegacyMemoryTask(buildAgent({
+    type: 'user/message',
+    data: { source: { kind: 'user' }, content: [{ type: 'text', text: '[dsh-mnemon:delegated write]\nRemember SQLite.' }] },
+  }))).toBe(true)
+
+  expect(isLegacyMemoryTask(buildAgent({
+    type: 'user/message',
+    data: {
+      source: { kind: 'agent-message', form: 'relay', senderSessionId: 'parent-1' },
+      content: [
+        { type: 'text', text: 'Agent parent-1 sent a message: ' },
+        { type: 'text', text: '[dsh-mnemon:delegated write]\nRemember SQLite.' },
+      ],
+    },
+  }))).toBe(true)
+
+  expect(isLegacyMemoryTask(buildAgent({
+    type: 'user/message',
+    data: {
+      source: { kind: 'agent-message', form: 'relay', senderSessionId: 'parent-1' },
+      content: [
+        { type: 'text', text: 'Agent parent-1 sent a message: ' },
+        { type: 'text', text: 'Not a Mnemon delegated task.' },
+      ],
+    },
+  }))).toBe(false)
 })

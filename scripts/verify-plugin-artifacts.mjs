@@ -17,8 +17,11 @@ const concurrency = Math.min(Number(configuredConcurrency), names.length)
 const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 const upgradeBase = '0.5.29'
 const selectedUpgradeBase = process.env.MNEMON_PLUGIN_UPGRADE_BASE ?? upgradeBase
-assert.match(selectedUpgradeBase, /^\d+\.\d+\.\d+$/, 'MNEMON_PLUGIN_UPGRADE_BASE must be a pinned release version')
-assert.notEqual(selectedUpgradeBase, manifest.version, 'The upgrade base must be an earlier release than the packed version')
+const runUpgradeCheck = selectedUpgradeBase !== 'none'
+if (runUpgradeCheck) {
+  assert.match(selectedUpgradeBase, /^\d+\.\d+\.\d+$/, 'MNEMON_PLUGIN_UPGRADE_BASE must be a pinned release version or none')
+  assert.notEqual(selectedUpgradeBase, manifest.version, 'The upgrade base must be an earlier release than the packed version')
+}
 const temporary = await mkdtemp(join(tmpdir(), 'mnemon-plugin-artifacts-'))
 assert(!inside(root, temporary), 'The consumer must be outside the development workspace')
 const artifacts = new Map()
@@ -188,7 +191,7 @@ try {
     { label: 'real DSH Starter upgrade', priority: 10, action: () => run(process.execPath, [
       join(root, 'scripts/verify-headless-profile.mjs'),
       '--package', 'file:' + artifacts.get(manifest.name), '--registry', registryUrl,
-      '--upgrade-from', `dsh-mnemon@${selectedUpgradeBase}`, '--upgrade-registry', 'https://registry.npmjs.org',
+      ...(runUpgradeCheck ? ['--upgrade-from', `dsh-mnemon@${selectedUpgradeBase}`, '--upgrade-registry', 'https://registry.npmjs.org'] : []),
     ], root, 'real DSH: install only the packed Starter and activate its plugins') },
     { label: 'real DSH Strategy composition', priority: 10, action: () => run(process.execPath, [
       join(root, 'scripts/verify-headless-profile.mjs'),

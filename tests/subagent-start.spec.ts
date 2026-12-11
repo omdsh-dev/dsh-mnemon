@@ -216,6 +216,8 @@ describe('subagent startup and composition', () => {
       const activations = { startActivation: vi.fn() } as unknown as HostSubagentsService
       expect(childComposition({} as HostSubagentsService, dsh020Provider())).toBe('request')
       expect(childComposition(activations, localProvider())).toBe('publication')
+      expect(childComposition(activations, { capabilities: DSH_021_CAPABILITIES, continuable: true })).toBe('publication')
+      expect(childComposition(activations, { capabilities: DSH_021_CAPABILITIES, continuable: false })).toBeUndefined()
       expect(childComposition(activations, { capabilities: DSH_021_CAPABILITIES })).toBeUndefined()
       expect(childComposition({} as HostSubagentsService, localProvider())).toBeUndefined()
       expect(childComposition(activations, { capabilities: { outputSchema: false, depthLimit: false, toolFilter: false, persona: false } })).toBeUndefined()
@@ -542,10 +544,10 @@ describe('continuation turns for delegated children', () => {
     return { h, parent, child, run: value }
   }
 
-  it('retries malformed completion arguments once per child, including its first step (issue 636)', async () => {
+  it.each(['MALFORMED_RESPONSE', 'INVALID_TOOL_ARGUMENTS'] as const)('retries malformed completion arguments (%s) once per child, including its first step (issue 636)', async code => {
     const { child } = await started()
     const next = vi.fn(async () => undefined)
-    const failure = { code: 'MALFORMED_RESPONSE', message: 'Tool call "mnemon_subagent_result": Expected comma or closing brace at position 647' }
+    const failure = { code, message: 'Tool call "mnemon_subagent_result": Expected comma or closing brace at position 647' }
     expect(await child.requestError()({ turn: 1, step: 1, failure, signal: live }, next)).toEqual({ kind: 'retry' })
     expect(child.append).toHaveBeenCalledExactlyOnceWith('user/message', expect.objectContaining({
       source: { kind: 'dsh-mnemon', form: 'instructions' },

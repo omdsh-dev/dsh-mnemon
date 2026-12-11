@@ -29,12 +29,20 @@ export interface OrphanArchivalOptions {
   includeIdleReviews?: () => boolean
 }
 
-type UserMessageRecord = { id?: string; content?: Array<{ type?: string; text?: string }> }
+type UserMessageRecord = { id?: string; source?: { kind?: string }; content?: Array<{ type?: string; text?: string }> }
+
+const AGENT_RELAY_PREFIX = /^Agent .+ sent a message: $/u
 
 function userMessage(event: HostSessionEvent): UserMessageRecord | undefined {
   if (event.type !== 'user/message') return undefined
-  const message = (event.data.message ?? event.data) as { id?: string; source?: { kind?: string }; content?: Array<{ type?: string; text?: string }> }
+  const message = (event.data.message ?? event.data) as UserMessageRecord
   return message.source?.kind === 'user' ? message : undefined
+}
+
+function runPromptMessage(event: HostSessionEvent): UserMessageRecord | undefined {
+  if (event.type !== 'user/message') return undefined
+  const message = (event.data.message ?? event.data) as UserMessageRecord
+  return message.source?.kind === 'user' || message.source?.kind === 'agent-message' ? message : undefined
 }
 
 function liveAgentLookup(host: TaskSessionArchiveHost | undefined): { get?(id: string): unknown } | undefined {
@@ -149,7 +157,12 @@ function turnState(events: readonly HostSessionEvent[]): { starts: number; ends:
 function delegatedOperationOf(message: UserMessageRecord | undefined): string | undefined {
   const first = message?.content?.[0]
   if (first?.type !== 'text' || typeof first.text !== 'string') return undefined
-  return delegatedPrompt.exec(first.text)?.[1]
+  const direct = delegatedPrompt.exec(first.text)?.[1]
+  if (direct !== undefined) return direct
+  if (message?.source?.kind !== 'agent-message' || !AGENT_RELAY_PREFIX.test(first.text)) return undefined
+  const relayed = message.content?.[1]
+  if (relayed?.type !== 'text' || typeof relayed.text !== 'string') return undefined
+  return delegatedPrompt.exec(relayed.text)?.[1]
 }
 
 function catalogChildIds(events: readonly HostSessionEvent[]): string[] {
@@ -197,7 +210,7 @@ function inspectRunLog(log: SessionLog, expectedId: string): { operation?: strin
   if (!Number.isSafeInteger(log.inheritedEventCount) || log.inheritedEventCount < 0 || log.inheritedEventCount > log.events.length) return undefined
   const ownEvents = log.events.slice(log.inheritedEventCount)
   if (hasCustomUserTitle(ownEvents, isMnemonTitle)) return undefined
-  const messages = ownEvents.flatMap(event => userMessage(event) ?? [])
+  const messages = ownEvents.flatMap(event => runPromptMessage(event) ?? [])
   const turns = turnState(ownEvents)
   const blankStub = messages.length === 0 && turns.starts === 0 && turns.ends === 0 && !hasAssistantMessage(ownEvents)
   const operation = messages.length === 1 ? delegatedOperationOf(messages[0]) : undefined
@@ -244,7 +257,7 @@ export async function archiveOrphanedIdleReviews(
         const owned = await inspectPersisted(header.id, log => {
           if (!includeIdleReviews() || log.session.id !== header.id || !isReviewCandidate(log.session) || log.inheritedEventCount !== 0 || userOwned(header.id)) return false
           if (hasCustomUserTitle(log.events, title => title === IDLE_REVIEW_TITLE)) return false
-          const messages = log.events.flatMap(event => userMessage(event) ?? [])
+          const messages = log.events.flatMap(event => (isIdleReviewOwner(header.id) ? userMessage(event) : runPromptMessage(event)) ?? [])
           const turns = turnState(log.events)
           const blankStub = messages.length === 0 && turns.starts === 0 && turns.ends === 0 && !hasAssistantMessage(log.events)
           return isIdleReviewOwner(header.id)

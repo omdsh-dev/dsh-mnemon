@@ -24,6 +24,10 @@ globalThis.fetch = async input => {
 process.env.DSH_COMPAT_AUDIT_KEY = 'synthetic-no-network-key'
 try {
   await ctx.plugin(LlmRuntime)
+  if (Array.isArray(ApiKey.inject) && ApiKey.inject.includes('deepseekAuth')) {
+    const DeepSeekAuth = await import(host.resolve('@deepseek-ai/dsh-deepseek-auth'))
+    await ctx.plugin(DeepSeekAuth.default ?? DeepSeekAuth)
+  }
   await ctx.plugin(ApiKey, { apiKeyEnv: 'DSH_COMPAT_AUDIT_KEY' })
   const llm = ctx.get('llm')
   assert(llm.listProviders().some(provider => provider.id === 'deepseek-official'))

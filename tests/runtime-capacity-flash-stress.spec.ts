@@ -3,9 +3,8 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
-import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LlmRuntime, { LlmAdapter, createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { JsonlSessionPersistence } from './helpers/dsh-plugins.ts'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionQueryEngine from '@deepseek-ai/dsh-session-query'
@@ -23,7 +22,7 @@ import { startSubagent } from '../src/host/subagent-start.ts'
 import { registerTools } from '../src/host/tools.ts'
 import { createWriteHandler } from '../src/host/rpc.ts'
 import { compositionFixture } from './fixtures/composition.ts'
-import { loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
+import { loadAgentLoop, loadSessionStore, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
 
 // Explicit opt-in only. No discovery of credentials, personal memory or a live DSH profile.
 const enabled = process.env.MNEMON_RUN_FLASH_STRESS === '1'
@@ -203,14 +202,14 @@ async function harness(scenario: string, multipleDestinations: boolean) {
   const directory = await spaces.read<MemorySpaceCatalog>('body-directory')
   expect(directory.items.filter(body => body.active && body.provider.capabilities.remember)).toHaveLength(multipleDestinations ? 4 : 1)
   await ctx.plugin(LlmRuntime)
-  await ctx.plugin(SessionStore)
+  await loadSessionStore(ctx)
   await ctx.plugin(JsonlSessionPersistence, { root: join(f.root, 'sessions'), compression: 'none' })
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SessionReads)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await loadAgentLoop(ctx)
   await loadWorkingDirectory(ctx)
   await ctx.plugin(SubagentRuntime)
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })

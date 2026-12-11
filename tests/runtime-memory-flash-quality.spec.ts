@@ -5,9 +5,8 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
-import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { JsonlSessionPersistence } from './helpers/dsh-plugins.ts'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
@@ -24,6 +23,7 @@ import { MnemonSubagentCoordinator } from '../src/host/subagent.ts'
 import { registerTools } from '../src/host/tools.ts'
 import { compositionFixture } from './fixtures/composition.ts'
 import { liveFlash, MODEL, PROVIDER, SessionReads, sanitized, type FlashAudit } from './fixtures/flash-quality/live.ts'
+import { loadAgentLoop, loadSessionStore } from './helpers/installed-dsh.ts'
 import { acceptance, currentFacts, domains, forbidden, labels, task, type Domain, type Fact } from './fixtures/flash-quality/workload.ts'
 
 const enabled = process.env.MNEMON_RUN_FLASH_QUALITY === '1'
@@ -134,14 +134,14 @@ async function runScenario(multipleSpaces: boolean) {
     })
     const directory = await spaces.read<MemorySpaceCatalog>('body-directory')
     await ctx.plugin(LlmRuntime)
-    await ctx.plugin(SessionStore)
+    await loadSessionStore(ctx)
     await ctx.plugin(JsonlSessionPersistence, { root: join(f.root, 'sessions'), compression: 'none' })
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SessionReads)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(AgentRegistry)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await loadAgentLoop(ctx)
     await ctx.plugin(SubagentRuntime)
     await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
     await ctx.plugin(wire.fork, { providerName: 'fork' })

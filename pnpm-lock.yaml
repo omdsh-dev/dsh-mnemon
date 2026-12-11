@@ -292,7 +292,7 @@ importers:
   plugins/dsh-mnemon-provider-byterover:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
     devDependencies:
       '@types/node':
@@ -314,7 +314,7 @@ importers:
   plugins/dsh-mnemon-provider-hindsight:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
     devDependencies:
       '@types/node':
@@ -336,7 +336,7 @@ importers:
   plugins/dsh-mnemon-provider-holographic:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
     devDependencies:
       '@types/node':
@@ -358,7 +358,7 @@ importers:
   plugins/dsh-mnemon-provider-honcho:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
     devDependencies:
       '@types/node':
@@ -380,7 +380,7 @@ importers:
   plugins/dsh-mnemon-provider-mem0:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
     devDependencies:
       '@types/node':
@@ -402,7 +402,7 @@ importers:
   plugins/dsh-mnemon-provider-mnemon-native:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
     devDependencies:
       '@types/node':
@@ -424,7 +424,7 @@ importers:
   plugins/dsh-mnemon-provider-openviking:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
     devDependencies:
       '@types/node':
@@ -446,7 +446,7 @@ importers:
   plugins/dsh-mnemon-provider-retaindb:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
     devDependencies:
       '@types/node':
@@ -468,7 +468,7 @@ importers:
   plugins/dsh-mnemon-provider-supermemory:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
     devDependencies:
       '@types/node':
@@ -490,7 +490,7 @@ importers:
   plugins/dsh-mnemon-source-documents:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
       '@deepseek-ai/schemastery':
         specifier: ^3.18.4
@@ -608,7 +608,7 @@ importers:
   plugins/dsh-mnemon-source-memory-spaces:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
       '@deepseek-ai/schemastery':
         specifier: ^3.18.4
@@ -726,7 +726,7 @@ importers:
   plugins/dsh-mnemon-source-runtime:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
       '@deepseek-ai/schemastery':
         specifier: ^3.18.4
@@ -844,7 +844,7 @@ importers:
   plugins/dsh-mnemon-source-skills:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
       yaml:
         specifier: ^2.9.0
@@ -962,7 +962,7 @@ importers:
   plugins/dsh-mnemon-strategy-auto-capture:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
     devDependencies:
       '@types/node':
@@ -987,7 +987,7 @@ importers:
   plugins/dsh-mnemon-strategy-default-three-tier:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
     devDependencies:
       '@types/node':
@@ -1009,7 +1009,7 @@ importers:
   plugins/dsh-mnemon-strategy-general:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
     devDependencies:
       '@types/node':
@@ -1031,7 +1031,7 @@ importers:
   plugins/dsh-mnemon-strategy-light-context:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
     devDependencies:
       '@types/node':
@@ -1056,7 +1056,7 @@ importers:
   plugins/dsh-mnemon-strategy-scoped:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.1
+        specifier: ^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0
         version: 4.0.5(@deepseek-ai/cordis-plugin-include@1.0.10)(@deepseek-ai/cordis-plugin-loader@1.0.6)
     devDependencies:
       '@types/node':

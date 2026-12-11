@@ -17,8 +17,10 @@ import { MemoryGraph } from '../plugins/dsh-mnemon-source-memory-spaces/src/clie
 import { MemoryGraph3D } from '../plugins/dsh-mnemon-source-memory-spaces/src/client/memory-graph-3d.tsx'
 import { MoreMenu } from '../plugins/dsh-mnemon-source-skills/src/client/shared.tsx'
 import { settingsScope } from './helpers/settings-scope.ts'
+import { hoverTooltip as hover, installHoverMatchMedia, unhoverTooltip as unhover } from './helpers/tooltip-hover.ts'
 
 const resizeObservers = new Set<{ target: Element; notify: () => void }>()
+installHoverMatchMedia()
 
 globalThis.ResizeObserver = class {
   private readonly entries: Array<{ target: Element; notify: () => void }> = []
@@ -109,17 +111,17 @@ describe('DSH Tooltip adoption across Mnemon Web UI', () => {
     expect(text.getAttribute('title')).toBeNull()
     setOverflow(text, { scrollWidth: 80, clientWidth: 80 })
     triggerResize(text)
-    fireEvent.mouseEnter(text)
+    hover(text)
     expect(screen.queryByRole('tooltip')).toBeNull()
-    fireEvent.mouseLeave(text)
+    unhover(text)
 
     setOverflow(text, { scrollWidth: 240, clientWidth: 80 })
     triggerResize(text)
-    fireEvent.mouseEnter(text)
+    hover(text)
     const bubble = screen.getByRole('tooltip')
     expect(bubble.textContent).toBe('Full truncated value')
     expect(bubble.getAttribute('data-portal')).toBe('true')
-    fireEvent.mouseLeave(text)
+    unhover(text)
     expect(screen.queryByRole('tooltip')).toBeNull()
 
     rerender(
@@ -140,9 +142,9 @@ describe('DSH Tooltip adoption across Mnemon Web UI', () => {
       </MnemonTooltip>,
     )
     const suppressed = screen.getByRole('button', { name: 'Suppressed hint' })
-    fireEvent.mouseEnter(suppressed)
+    hover(suppressed)
     expect(screen.queryByRole('tooltip')).toBeNull()
-    fireEvent.mouseLeave(suppressed)
+    unhover(suppressed)
 
     rerender(
       <MnemonTooltip label="   ">
@@ -150,7 +152,7 @@ describe('DSH Tooltip adoption across Mnemon Web UI', () => {
       </MnemonTooltip>,
     )
     const blank = screen.getByRole('button', { name: 'Blank hint' })
-    fireEvent.mouseEnter(blank)
+    hover(blank)
     expect(screen.queryByRole('tooltip')).toBeNull()
   })
 
@@ -166,9 +168,9 @@ describe('DSH Tooltip adoption across Mnemon Web UI', () => {
     const button = screen.getByRole('button', { name: 'Full name' })
     const text = screen.getByTestId('text')
     setOverflow(text, { scrollWidth: 240, clientWidth: 80 })
-    fireEvent.mouseEnter(button)
+    hover(button)
     expect(screen.getByRole('tooltip').textContent).toBe('Full name')
-    fireEvent.mouseLeave(button)
+    unhover(button)
 
     setOverflow(text, { scrollWidth: 80, clientWidth: 80 })
     fireEvent.keyDown(window, { key: 'Tab' })
@@ -199,9 +201,9 @@ describe('DSH Tooltip adoption across Mnemon Web UI', () => {
     expect(refresh.getAttribute('title')).toBeNull()
     expect(configure.getAttribute('title')).toBeNull()
 
-    fireEvent.mouseEnter(refresh)
+    hover(refresh)
     expect(screen.getByRole('tooltip').textContent).toBe(translateEn('common.refresh'))
-    fireEvent.mouseLeave(refresh)
+    unhover(refresh)
 
     fireEvent.keyDown(window, { key: 'Tab' })
     fireEvent.focus(configure)
@@ -217,11 +219,11 @@ describe('DSH Tooltip adoption across Mnemon Web UI', () => {
     )
     const close = screen.getByRole('button', { name: 'Close' })
     expect(close.getAttribute('title')).toBeNull()
-    fireEvent.mouseEnter(close)
+    hover(close)
     const tooltip = screen.getByRole('tooltip')
     expect(tooltip.textContent).toBe('Close')
     expect(tooltip.getAttribute('data-portal')).toBe('true')
-    fireEvent.mouseLeave(close)
+    unhover(close)
   })
 
   it('uses DSH Tooltip on CompositionBoard gear, chips, and page spinners', () => {
@@ -245,21 +247,21 @@ describe('DSH Tooltip adoption across Mnemon Web UI', () => {
 
     const linkButton = screen.getByRole('button', { name: 'Memory Spaces' })
     expect(linkButton.getAttribute('title')).toBeNull()
-    fireEvent.mouseEnter(linkButton)
+    hover(linkButton)
     expect(screen.getByRole('tooltip').textContent).toBe('Required by capture')
-    fireEvent.mouseLeave(linkButton)
+    unhover(linkButton)
 
     const staticChip = screen.getByText('Runtime')
     expect(staticChip.getAttribute('title')).toBeNull()
-    fireEvent.mouseEnter(staticChip)
+    hover(staticChip)
     expect(screen.getByRole('tooltip').textContent).toBe('Optional layer')
-    fireEvent.mouseLeave(staticChip)
+    unhover(staticChip)
 
     const spinner = screen.getByRole('status', { name: 'Rechecking status' })
     expect(spinner.getAttribute('title')).toBeNull()
-    fireEvent.mouseEnter(spinner)
+    hover(spinner)
     expect(screen.getByRole('tooltip').textContent).toBe('Rechecking status')
-    fireEvent.mouseLeave(spinner)
+    unhover(spinner)
   })
 
   it('uses clipped DSH Tooltip on MnemonTurnTail items and DSH Tooltip on SkillTurnTail controls', async () => {
@@ -315,27 +317,27 @@ describe('DSH Tooltip adoption across Mnemon Web UI', () => {
 
     setOverflow(itemText, { scrollWidth: 100, clientWidth: 100 })
     triggerResize(itemText)
-    fireEvent.mouseEnter(itemButton)
+    hover(itemButton)
     expect(screen.queryByRole('tooltip')).toBeNull()
-    fireEvent.mouseLeave(itemButton)
+    unhover(itemButton)
 
     setOverflow(itemText, { scrollWidth: 320, clientWidth: 100 })
     triggerResize(itemText)
-    fireEvent.mouseEnter(itemButton)
+    hover(itemButton)
     expect(screen.getByRole('tooltip').textContent).toBe('Long recalled memory sentence clipped in narrow turn bar')
-    fireEvent.mouseLeave(itemButton)
+    unhover(itemButton)
 
     const skillButton = await screen.findByRole('button', { name: 'release-check' })
     expect(skillButton.getAttribute('title')).toBeNull()
-    fireEvent.mouseEnter(skillButton)
+    hover(skillButton)
     expect(screen.getByRole('tooltip').textContent).toBe(translateEn('skillTail.openSkill', { name: 'release-check' }))
-    fireEvent.mouseLeave(skillButton)
+    unhover(skillButton)
 
     const failed = screen.getByText(translateEn('skillTail.failed'))
     expect(failed.getAttribute('title')).toBeNull()
-    fireEvent.mouseEnter(failed)
+    hover(failed)
     expect(screen.getByRole('tooltip').textContent).toBe('Subagent timed out')
-    fireEvent.mouseLeave(failed)
+    unhover(failed)
   })
 
   it('uses DSH Tooltip on ProviderField secret toggle, graph controls, and Skills MoreMenu', () => {
@@ -363,9 +365,9 @@ describe('DSH Tooltip adoption across Mnemon Web UI', () => {
 
     const secretButton = screen.getByRole('button', { name: /显示凭证|Show credential/u })
     expect(secretButton.getAttribute('title')).toBeNull()
-    fireEvent.mouseEnter(secretButton)
+    hover(secretButton)
     expect(screen.getByRole('tooltip').textContent).toBe(secretButton.getAttribute('aria-label'))
-    fireEvent.mouseLeave(secretButton)
+    unhover(secretButton)
 
     const zoomIn = screen.getByRole('button', { name: /放大|Zoom in/u })
     expect(zoomIn.getAttribute('title')).toBeNull()
@@ -376,9 +378,46 @@ describe('DSH Tooltip adoption across Mnemon Web UI', () => {
 
     const moreButton = screen.getByRole('button', { name: 'More actions' })
     expect(moreButton.getAttribute('title')).toBeNull()
-    fireEvent.mouseEnter(moreButton)
+    hover(moreButton)
     expect(screen.getByRole('tooltip').textContent).toBe('More actions')
     fireEvent.click(moreButton)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
+  it('forwards child refs and pointer events cleanly on clipped anchors across React 18 and 19', () => {
+    const onPointerEnter = vi.fn()
+    const onPointerLeave = vi.fn()
+    const onPointerDown = vi.fn()
+    const captured: Array<HTMLElement | null> = []
+    render(
+      <MnemonTooltip label="Clipped pointer label" onlyWhenClipped>
+        <button
+          type="button"
+          ref={el => { captured.push(el) }}
+          onPointerEnter={onPointerEnter}
+          onPointerLeave={onPointerLeave}
+          onPointerDown={onPointerDown}
+        >
+          Clipped pointer label
+        </button>
+      </MnemonTooltip>,
+    )
+    const button = screen.getByRole('button', { name: 'Clipped pointer label' })
+    expect(captured).toContain(button)
+    setOverflow(button, { scrollWidth: 80, clientWidth: 80 })
+    hover(button)
+    expect(onPointerEnter).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    unhover(button)
+    expect(onPointerLeave).toHaveBeenCalledTimes(1)
+
+    setOverflow(button, { scrollWidth: 240, clientWidth: 80 })
+    hover(button)
+    expect(onPointerEnter).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('tooltip').textContent).toBe('Clipped pointer label')
+    fireEvent.pointerDown(button)
+    expect(onPointerDown).toHaveBeenCalledTimes(1)
+    unhover(button)
     expect(screen.queryByRole('tooltip')).toBeNull()
   })
 })

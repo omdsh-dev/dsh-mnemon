@@ -8,7 +8,7 @@ import * as scoped from 'dsh-mnemon-strategy-scoped'
 import * as light from 'dsh-mnemon-strategy-light-context'
 import * as capture from 'dsh-mnemon-strategy-auto-capture'
 import type { HostAgent, HostContextShape } from '../src/host/dsh.ts'
-import { isDsh021, executeTool, loadTools, loadWorkingDirectory } from './helpers/installed-dsh.ts'
+import { isDsh021, executeTool, loadAgentLoop, loadSessionStore, loadTools, loadWorkingDirectory } from './helpers/installed-dsh.ts'
 import { MnemonLifecycle } from '../src/host/lifecycle.ts'
 import { MnemonSubagentCoordinator } from '../src/host/subagent.ts'
 import { registerTools } from '../src/host/tools.ts'
@@ -83,7 +83,8 @@ it('runs guarded Team review against the published DSH cohort (issue 275)', asyn
         await f.mount(scoped, { instanceId: 'scoped' })
         await f.mount(light, { instanceId: 'light' })
         await f.mount(capture, { instanceId: 'capture' })
-        for (const plugin of [llm.default, session.default]) await ctx.plugin(plugin)
+        await ctx.plugin(llm.default)
+        await loadSessionStore(ctx, require)
         // DSH 0.2.1 exports the plugin itself rather than a default class.
         await ctx.plugin(persistence.default ?? persistence, { root: join(f.root, 'sessions'), compression: 'none' })
         await ctx.plugin(projection.default)
@@ -96,7 +97,7 @@ it('runs guarded Team review against the published DSH cohort (issue 275)', asyn
         // DSH 0.2.0 presents Code Mode beside the native tools; DSH 0.2.1 keeps the root native and each child in Code Mode.
         const selectPtc = await loadTools(ctx, mode === 'ptc' && !dsh021 ? 'both' : 'native', require)
         await ctx.plugin(agent.default)
-        await ctx.plugin(loop.default, { agents: [] })
+        await loadAgentLoop(ctx, require)
         await loadWorkingDirectory(ctx, require)
         await ctx.plugin(subagent.default)
         await ctx.plugin(fork, { providerName: 'fork' })
@@ -120,7 +121,7 @@ it('runs guarded Team review against the published DSH cohort (issue 275)', asyn
           const requestId = system.match(/requestId `([^`]+)`/u)?.[1]
           expect(terminal).toBeTruthy()
           const call = (name: string, args: Record<string, unknown>): Reply => mode === 'native' ? { name, args } : {
-            name: 'run_code', args: { description: 'Exercise bounded Team review.', code: `return await tools[${JSON.stringify(name)}](${JSON.stringify(args)})` },
+            name: 'run_code', args: { description: 'Exercise bounded Team review.', code: `await tools[${JSON.stringify(name)}](${JSON.stringify(args)})` },
           }
           const step = childCalls++
           if (step === 0) return call(forbiddenTeamTool, currentTeam ? { subject: 'Forbidden review task', description: 'Must never run.' } : { name: 'forbidden-review-teammate', description: 'Must never run.', prompt: 'Must never run.' })

@@ -1,8 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
+import { loadSystemPrompt, loadTools } from './helpers/installed-dsh.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DocumentMutationResult, DocumentSnapshot, DocumentView } from 'dsh-mnemon-source-documents/contracts'
 import * as general from 'dsh-mnemon-strategy-general'
@@ -30,10 +29,24 @@ describe('global Source tool lifecycle (issue 522)', () => {
     })
   }
 
+  const toolNames = (tools: Context['tools']) => {
+    const dynamic = tools as unknown as {
+      getAll?: () => Array<{ name: string }>
+      schemas?: () => Array<{ name: string }>
+      registered?: () => Array<{ name: string }>
+    }
+    const list = typeof dynamic.getAll === 'function'
+      ? dynamic.getAll()
+      : typeof dynamic.schemas === 'function'
+        ? dynamic.schemas()
+        : dynamic.registered!()
+    return list.map(tool => tool.name)
+  }
+
   async function fixture(types = ['runtime', 'documents', 'memory-spaces'], initialReady?: Promise<unknown>) {
     const ctx = new Context()
-    await ctx.plugin(SystemPrompt)
-    await ctx.plugin(ToolRuntime)
+    await loadSystemPrompt(ctx)
+    await loadTools(ctx)
     const runtime = new MemoryRuntime()
     const mount = (type: string, id = type) => runtime.service.installContributions({ sources: [source(type)] }, { instanceId: id })
     const releases = Object.fromEntries(types.map(type => [type, mount(type)]))
@@ -42,7 +55,7 @@ describe('global Source tool lifecycle (issue 522)', () => {
     // The fourth argument supplies global definitions, independent of any selected View.
     const stop = registerTools(host, {} as never, coordinator, runtime, initialReady)
     cleanups.push(async () => { if (typeof stop === 'function') stop(); coordinator.dispose(); await runtime.dispose(); await ctx.fiber.dispose() })
-    return { ctx, runtime, mount, releases, stop, names: () => ctx.tools.schemas().map(tool => tool.name) }
+    return { ctx, runtime, mount, releases, stop, names: () => toolNames(ctx.tools) }
   }
 
   it.each([
@@ -121,13 +134,13 @@ describe('global Source tool lifecycle (issue 522)', () => {
     await f.runtime.batch(async () => {
       f.releases['memory-spaces']!()
       const ctx = new Context()
-      await ctx.plugin(SystemPrompt)
-      await ctx.plugin(ToolRuntime)
+      await loadSystemPrompt(ctx)
+      await loadTools(ctx)
       cleanups.push(() => ctx.fiber.dispose())
       stop = registerTools(ctx as unknown as HostContextShape, {} as never, {} as never, f.runtime)
-      expect(ctx.tools.schemas()).toHaveLength(16)
+      expect(toolNames(ctx.tools)).toHaveLength(16)
       f.releases['memory-spaces'] = f.mount('memory-spaces')
-      expect(ctx.tools.schemas()).toHaveLength(16)
+      expect(toolNames(ctx.tools)).toHaveLength(16)
     })
     stop?.()
   })

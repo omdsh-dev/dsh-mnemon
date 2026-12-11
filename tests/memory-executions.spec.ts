@@ -171,7 +171,10 @@ describe('Cordis context lifetime compatibility', () => {
 describe('Mnemon lifecycle with the real DSH SystemPrompt', () => {
   function setup() {
     const agentContext = new Context()
-    const prompt = new SystemPrompt(agentContext, {})
+    const promptConfig = typeof (SystemPrompt as unknown as { Config?: (value: object) => object }).Config === 'function'
+      ? (SystemPrompt as unknown as { Config: (value: object) => object }).Config({})
+      : {}
+    const prompt = new SystemPrompt(agentContext, promptConfig as never)
     const events: HostSessionEvent[] = [{ type: 'turn/start', data: { turn: 1 } }]
     const agent = {
       id: 'real-prompt-session',
@@ -344,6 +347,34 @@ describe('large session hot paths (issue 632)', () => {
       },
     } as never, { output: [], stopReason: 'error' })).toBe(
       'MALFORMED_RESPONSE: Tool call "mnemon_subagent_result": Unexpected non-whitespace character after JSON at position 24198 (line 1 column 24199)',
+    )
+    expect(subagentFailureDetail({
+      localAgent: {
+        session: longSession([{
+          type: 'turn/end',
+          data: {
+            turn: 1,
+            reason: {
+              error: {
+                code: 'INVALID_TOOL_ARGUMENTS',
+                message: 'Tool call "mnemon_subagent_result": Unexpected non-whitespace character after JSON at position 24198 (line 1 column 24199)\n\nReceived arguments:\n{"requestId":"req-1","result":{"content":"private skill body"}}',
+              },
+            },
+          },
+        }]),
+      },
+    } as never, { output: [], stopReason: 'error', diagnostic: 'Subagent failure (code: INVALID_TOOL_ARGUMENTS)' })).toBe(
+      'INVALID_TOOL_ARGUMENTS: Tool call "mnemon_subagent_result": Unexpected non-whitespace character after JSON at position 24198 (line 1 column 24199)',
+    )
+    expect(subagentFailureDetail({
+      localAgent: {
+        session: longSession([{
+          type: 'turn/end',
+          data: { turn: 1, reason: { error: { code: 'RATE_LIMITED', message: '' } } },
+        }]),
+      },
+    } as never, { output: [], stopReason: 'error', diagnostic: 'Subagent failure (code: RATE_LIMITED; HTTP status: 429)' })).toBe(
+      'Subagent failure (code: RATE_LIMITED; HTTP status: 429)',
     )
     expect(toolFailureDetail({
       isError: true,

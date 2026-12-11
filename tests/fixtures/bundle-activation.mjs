@@ -36,7 +36,7 @@ const selected = isolated ? (otherBundle ? ['fixture-other'] : []) : ['dsh-mnemo
 if (process.argv.includes('--light-first')) selected.reverse()
 const modules = isolated ? join(temporary, 'profiles/.generations/starter/node_modules') : join(profileDir, 'node_modules')
 const profile = { name: 'fixture', dir: profileDir, patchPath, installAnchor, cwd: temporary, home: temporary,
-  startedBundles: selected, overlays: [], telemetryDisabledEnv: '1' }
+  startedBundles: selected, overlays: [], overlayPaths: [], telemetryDisabledEnv: '1' }
 const state = { active: new Map(), configs: new Map() }
 let ctx
 async function verify() {
@@ -53,7 +53,7 @@ async function verify() {
 export const name = ${JSON.stringify(name)}
 export const inject = ${JSON.stringify(name === 'dsh-mnemon' || name.startsWith('dsh-mnemon-provider-') ? [] : ['mnemonMemory'])}
 export async function apply(ctx, config) {
-  const state = ctx.root.bundleFixture
+  const state = (ctx[Symbol.for('cordis.root')] ?? ctx.root).bundleFixture
   ctx.effect(() => {
     state.active.set(name, (state.active.get(name) ?? 0) + 1)
     return () => { const count = state.active.get(name) - 1; if (count) state.active.set(name, count); else state.active.delete(name) }

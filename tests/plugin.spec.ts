@@ -170,9 +170,10 @@ describe('dsh-mnemon plugin composition', () => {
     } })
     for (const name of ['tools', 'commands', 'settings', 'agents', 'subagents'] as const) root.provide(name, stub.ctx[name])
     root.provide('webRuntime', {})
+    root.provide('connection.authentication', { isAuthenticated: () => true })
     // Official Web profile scopes Connection to webRuntime; Mnemon must be
     // installable after this fiber has already started, without restarting it.
-    await root.plugin({ inject: ['webRuntime'], apply: ctx => { new HostConnectionService(ctx, [], { isAuthenticated: () => true } as never) } })
+    await root.plugin({ inject: ['webRuntime', 'connection.authentication'], apply: ctx => { new HostConnectionService(ctx, [], { isAuthenticated: () => true } as never) } })
     const host = await root.plugin({ inject, apply: ctx => apply(ctx, { dataDir: dataDir() }) })
     const connectionFiber = [...root.registry.values()].flatMap(runtime => [...runtime.fibers])
       .find(fiber => fiber.parent === host.ctx && Object.hasOwn(fiber.inject, 'connection'))
@@ -350,11 +351,12 @@ describe('dsh-mnemon plugin composition', () => {
 
     expect(baseline).toMatch(/^\d+\.\d+\.\d+(?:-(?:alpha|rc)\.\d+)?$/)
     expect(new Set(directDshDependencies.map(([, version]) => version))).toEqual(new Set([baseline]))
+    const legacyDsh020Peers = '>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0'
     expect(manifest.engines.node).toBe('>=20')
-    // DSH 0.2.1 checks engines.dsh, DSH 0.2.0 the DSH peers: both name the same hosts, prereleases included.
+    expect(manifest.engines.dsh).toBe(`${legacyDsh020Peers} || >=0.3.0-alpha.1 <0.4.0-0`)
     expect(evaluatePluginCompatibility(manifest as never, {}, baseline)).toBeUndefined()
     for (const name of ['@deepseek-ai/dsh-app-boot', '@deepseek-ai/dsh-typert-protocol']) {
-      expect(manifest.peerDependencies[name]).toBe(manifest.engines.dsh)
+      expect(manifest.peerDependencies[name]).toBe(legacyDsh020Peers)
     }
     // DSH's frontend provides its client UI packages to plugin clients at run time; DSH 0.2.1 installs no copy a peer could name.
     expect(manifest.peerDependencies['@deepseek-ai/dsh-client-ui-primitives']).toBeUndefined()

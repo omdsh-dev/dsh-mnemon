@@ -21,7 +21,8 @@ export function childComposition(subagents: Pick<HostSubagentsService, 'startAct
   const capabilities = provider?.capabilities
   if (capabilities === undefined) return undefined
   if (capabilities.toolFilter === true && capabilities.persona === true) return 'request'
-  const local = typeof subagents.startActivation === 'function' && typeof provider?.prepareContinuable === 'function'
+  const local = typeof subagents.startActivation === 'function'
+    && (typeof provider?.prepareContinuable === 'function' || provider?.continuable === true)
   return local && !Object.hasOwn(capabilities, 'toolFilter') && !Object.hasOwn(capabilities, 'persona') ? 'publication' : undefined
 }
 

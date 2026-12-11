@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
 import { MemoryCompositionRunner, type MemoryTestTurn } from 'dsh-mnemon/testing'
@@ -88,30 +89,41 @@ describe('external consumer of packed artifacts', () => {
   it('imports every declared Node entry from installed packages, not repository sources', async () => {
     const names: string[] = JSON.parse(readFileSync(new URL('../artifacts.json', import.meta.url), 'utf8'))
     const require = createRequire(import.meta.url)
+    const starterRequire = createRequire(require.resolve('dsh-mnemon/package.json'))
+    const resolvePackage = (specifier: string) => {
+      try { return require.resolve(specifier) }
+      catch { return starterRequire.resolve(specifier) }
+    }
     expect(names).toHaveLength(19)
     for (const name of names) {
-      const manifest = JSON.parse(readFileSync(require.resolve(name + '/package.json'), 'utf8'))
+      const manifestPath = resolvePackage(name + '/package.json')
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
       for (const subpath of Object.keys(manifest.exports)) {
         if (subpath === './client' || subpath === './package.json') continue
         const specifier = name + (subpath === '.' ? '' : subpath.slice(1))
         if (subpath === './locale/*.json') {
-          const directory = join(dirname(require.resolve(name + '/package.json')), 'locale')
+          const directory = join(dirname(manifestPath), 'locale')
           const files = readdirSync(directory).filter(file => file.endsWith('.json')).sort()
           expect(files).toEqual(['de.json', 'en.json', 'es.json', 'fr.json', 'ja.json', 'pt.json', 'ru.json', 'zh.json'])
           for (const file of files) {
-            const resolved = require.resolve(name + '/locale/' + file)
+            const resolved = resolvePackage(name + '/locale/' + file)
             expect(resolved).toBe(join(directory, file))
             expect(JSON.parse(readFileSync(resolved, 'utf8'))).toEqual(expect.any(Object))
           }
           continue
         }
         if (subpath.startsWith('./presentation/')) {
-          const asset = readFileSync(require.resolve(specifier), 'utf8')
+          const asset = readFileSync(resolvePackage(specifier), 'utf8')
           if (subpath.endsWith('.json')) expect(Object.keys(JSON.parse(asset)).sort()).toEqual(['de', 'en', 'es', 'fr', 'ja', 'pt', 'ru', 'zh'])
           else expect(asset.trim()).not.toBe('')
           continue
         }
-        expect(Object.keys(await import(specifier)).length, specifier).toBeGreaterThan(0)
+        const entry = resolvePackage(specifier)
+        if (entry.endsWith('.json')) {
+          expect(Object.keys(JSON.parse(readFileSync(entry, 'utf8'))).length, specifier).toBeGreaterThan(0)
+          continue
+        }
+        expect(Object.keys(await import(pathToFileURL(entry).href)).length, specifier).toBeGreaterThan(0)
       }
     }
   })

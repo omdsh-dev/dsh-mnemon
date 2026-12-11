@@ -57,7 +57,7 @@ try {
       if (tools.length > 0 && prior < 2) {
         const name = tools.includes('run_code') ? 'run_code' : prior === 0 ? 'mnemon_status' : 'mnemon_document_search'
         const args = name === 'run_code' ? { description: 'Synthetic read', code: prior === 0
-          ? 'return await tools.mnemon_status({})' : 'return await tools.mnemon_document_search({query:"synthetic"})' } : prior === 0 ? {} : { query: 'synthetic' }
+          ? 'await tools.mnemon_status({})' : 'await tools.mnemon_document_search({query:"synthetic"})' } : prior === 0 ? {} : { query: 'synthetic' }
         const id = `synthetic-${options.sessionId}-${prior}`
         yield { type: 'block-start', index: 0, blockType: 'tool-call' }
         yield { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: JSON.stringify(args) }

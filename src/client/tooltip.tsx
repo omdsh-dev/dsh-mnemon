@@ -4,6 +4,7 @@ import {
   type FocusEvent,
   type JSX,
   type MouseEvent,
+  type PointerEvent,
   type ReactElement,
   type Ref,
 } from 'react'
@@ -14,6 +15,9 @@ export interface TooltipAnchorProps {
   ref?: Ref<HTMLElement> | undefined
   onMouseEnter?: ((event: MouseEvent<HTMLElement>) => void) | undefined
   onMouseLeave?: ((event: MouseEvent<HTMLElement>) => void) | undefined
+  onPointerEnter?: ((event: PointerEvent<HTMLElement>) => void) | undefined
+  onPointerLeave?: ((event: PointerEvent<HTMLElement>) => void) | undefined
+  onPointerDown?: ((event: PointerEvent<HTMLElement>) => void) | undefined
   onClick?: ((event: MouseEvent<HTMLElement>) => void) | undefined
   onFocus?: ((event: FocusEvent<HTMLElement>) => void) | undefined
   onBlur?: ((event: FocusEvent<HTMLElement>) => void) | undefined
@@ -35,6 +39,14 @@ export interface MnemonTooltipProps {
 
 type ElementWithRef = ReactElement<TooltipAnchorProps> & { ref?: Ref<HTMLElement> | null }
 
+function readElementRef(child: ElementWithRef): Ref<HTMLElement> | null | undefined {
+  if (child.props.ref !== undefined) return child.props.ref
+  const descriptor = Object.getOwnPropertyDescriptor(child, 'ref')
+  return descriptor !== undefined && 'value' in descriptor
+    ? (descriptor.value as Ref<HTMLElement> | null | undefined)
+    : undefined
+}
+
 function isElementClipped(anchor: HTMLElement, selector: string | undefined): boolean {
   const target = selector === undefined ? anchor : anchor.querySelector<HTMLElement>(selector) ?? anchor
   return target.scrollWidth > target.clientWidth + 1 || target.scrollHeight > target.clientHeight + 1
@@ -46,7 +58,7 @@ interface ClippingAnchorProps extends TooltipAnchorProps {
 }
 
 const ClippingAnchor = forwardRef<HTMLElement, ClippingAnchorProps>(function ClippingAnchor(
-  { child, clippedSelector, onMouseEnter, onFocus, ...anchor }, ref,
+  { child, clippedSelector, onMouseEnter, onPointerEnter, onFocus, ...anchor }, ref,
 ) {
   return cloneElement(child, {
     ...anchor,
@@ -54,6 +66,10 @@ const ClippingAnchor = forwardRef<HTMLElement, ClippingAnchorProps>(function Cli
     onMouseEnter: event => {
       child.props.onMouseEnter?.(event)
       if (isElementClipped(event.currentTarget, clippedSelector)) onMouseEnter?.(event)
+    },
+    onPointerEnter: event => {
+      child.props.onPointerEnter?.(event)
+      if (isElementClipped(event.currentTarget, clippedSelector)) onPointerEnter?.(event)
     },
     onFocus: event => {
       child.props.onFocus?.(event)
@@ -70,9 +86,11 @@ export function MnemonTooltip(props: MnemonTooltipProps): JSX.Element {
     <ClippingAnchor
       child={child}
       clippedSelector={props.clippedSelector}
-      ref={child.ref}
+      ref={readElementRef(child)}
       aria-describedby={child.props['aria-describedby']}
       onMouseLeave={child.props.onMouseLeave}
+      onPointerLeave={child.props.onPointerLeave}
+      onPointerDown={child.props.onPointerDown}
       onClick={child.props.onClick}
       onBlur={child.props.onBlur}
     />

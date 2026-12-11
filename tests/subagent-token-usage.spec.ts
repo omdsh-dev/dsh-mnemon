@@ -2,7 +2,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
 import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
 import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId, SessionLogOffset, type Session } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionLogOffset, type Session } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry, {
   type ProjectionCheckpoint,
   type ProjectionDefinition,
@@ -10,6 +10,7 @@ import SessionProjectionRegistry, {
 import { snapshotSubagentDescriptor } from '@deepseek-ai/dsh-subagent'
 import type { ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { loadSessionStore } from './helpers/installed-dsh.ts'
 import type { MnemonSessionListState } from '../src/client/dsh-context.ts'
 import {
   createScopedUseSessions,
@@ -115,14 +116,36 @@ describe('Mnemon subagent token usage host registry', () => {
     for (const ctx of contexts.splice(0).reverse()) await ctx.fiber.dispose()
   })
 
-  function harness() {
+  async function harness() {
     const ctx = new Context()
     contexts.push(ctx)
-    const sessions = new SessionStore(ctx)
-    const registry = new SessionProjectionRegistry(ctx)
-    registry.register(definition)
-    const session = sessions.create(SessionId('projection-fixture'))
-    return { ctx, registry, session }
+    await loadSessionStore(ctx, undefined, { persisted: false })
+    await ctx.plugin(SessionProjectionRegistry)
+    const registry = ctx.get('sessionProjections') as unknown as SessionProjectionRegistry & {
+      getProjections?(subject: unknown): { asOfSeq: number; values: Record<string, unknown> }
+      restore?: SessionProjectionRegistry['restore']
+    }
+    await Promise.resolve(registry.register(definition))
+    const sessions = ctx.get('sessions') as unknown as {
+      create?(id: unknown): Session
+      prepare?(data: unknown, options: { mode: 'create' }): Session
+      enter?(session: Session): void
+      announce?(session: Session): void
+    }
+    let session: Session
+    if (typeof sessions.create === 'function') {
+      session = sessions.create(SessionId('projection-fixture'))
+    } else {
+      const sessionData = ctx.get('sessionData') as unknown as { create(id: unknown): Promise<unknown> }
+      const data = await sessionData.create(SessionId('projection-fixture'))
+      session = sessions.prepare!(data, { mode: 'create' })
+      sessions.enter!(session)
+      sessions.announce!(session)
+    }
+    const readSnapshot = (target: Session) => typeof registry.getProjections === 'function'
+      ? { asOfSeq: registry.getProjections(target).asOfSeq, values: { [key]: registry.getProjections(target).values[key] } }
+      : registry.snapshot(target)
+    return { ctx, registry, session, readSnapshot, modern: typeof registry.restore !== 'function' }
   }
 
   function descriptor(session: Session) {
@@ -148,17 +171,19 @@ describe('Mnemon subagent token usage host registry', () => {
     cacheWriteTokens: 8,
   }
 
-  it('serves empty and ordinary session history without child usage', () => {
-    const { registry, session } = harness()
-    expect(registry.snapshot(session)).toEqual({ asOfSeq: -1, values: { [key]: null } })
+  it('serves empty and ordinary session history without child usage', async () => {
+    const { registry, session, readSnapshot, modern } = await harness()
+    expect(readSnapshot(session)).toEqual({ asOfSeq: -1, values: { [key]: null } })
 
     usage(session, 0, 1_000, 100)
-    expect(registry.snapshot(session)).toEqual({ asOfSeq: 0, values: { [key]: null } })
-    expect(registry.restore({}, session.snapshotEvents(), SessionLogOffset(0), session.header, session.inheritedEventCount).snapshot).toEqual(registry.snapshot(session))
+    expect(readSnapshot(session)).toEqual({ asOfSeq: 0, values: { [key]: null } })
+    if (!modern) {
+      expect(registry.restore!({}, session.snapshotEvents(), SessionLogOffset(0), session.header, session.inheritedEventCount).snapshot).toEqual(readSnapshot(session))
+    }
   })
 
-  it('serves attached and detached child history without counting inherited usage', () => {
-    const { registry, session } = harness()
+  it('serves attached and detached child history without counting inherited usage', async () => {
+    const { registry, session, readSnapshot, modern } = await harness()
     usage(session, 0, 1_000, 100)
     descriptor(session)
     usage(session, 0, 100, 10)
@@ -168,14 +193,32 @@ describe('Mnemon subagent token usage host registry', () => {
     usage(session, 1, 7, 1)
 
     const expected = { asOfSeq: session.seq - 1, values: { [key]: expectedUsage } }
-    expect(registry.snapshot(session)).toEqual(expected)
-    expect(registry.restore({}, session.snapshotEvents(), SessionLogOffset(0), session.header, session.inheritedEventCount).snapshot).toEqual(expected)
+    expect(readSnapshot(session)).toEqual(expected)
+    if (!modern) {
+      expect(registry.restore!({}, session.snapshotEvents(), SessionLogOffset(0), session.header, session.inheritedEventCount).snapshot).toEqual(expected)
+    }
   })
 
-  it('restores JSON checkpoints and replaces a same-step sample after restart', () => {
-    const { registry, session } = harness()
+  it('restores JSON checkpoints and replaces a same-step sample after restart', async () => {
+    const { registry, session, readSnapshot, modern } = await harness()
     descriptor(session)
     usage(session, 0, 10, 2)
+    if (modern) {
+      const view = (session as unknown as { readonlyView(): { getState(name: string): { value: MnemonSubagentTokenUsageState; meta: { stateVersion: number } } | undefined } }).readonlyView()
+      expect(view.getState(key)?.meta.stateVersion).toBe(1)
+      expect(view.getState(key)?.value).toMatchObject({
+        descriptorSeen: true,
+        totals: { uncachedInputTokens: 10, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 },
+        last: { turn: 1, step: 0 },
+      })
+      usage(session, 0, 12, 5)
+      usage(session, 1, 7, 1)
+      expect(readSnapshot(session)).toEqual({ asOfSeq: session.seq - 1, values: { [key]: expectedUsage } })
+      expect(view.getState(key)?.value).toMatchObject({
+        descriptorSeen: true, totals: expectedUsage, last: { turn: 1, step: 1 },
+      })
+      return
+    }
     const checkpoint = JSON.parse(JSON.stringify(registry.checkpoint(session)))
     expect(registry.viewCheckpoint(checkpoint)).toEqual({ [key]: {
       uncachedInputTokens: 10, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4,
@@ -183,9 +226,9 @@ describe('Mnemon subagent token usage host registry', () => {
 
     usage(session, 0, 12, 5)
     usage(session, 1, 7, 1)
-    const restarted = harness().registry
+    const restarted = (await harness()).registry
     const floor = restarted.restoreFloor(checkpoint)!
-    const restored = restarted.restore(checkpoint, session.snapshotEvents().slice(floor), floor, session.header, session.inheritedEventCount)
+    const restored = restarted.restore!(checkpoint, session.snapshotEvents().slice(floor), floor, session.header, session.inheritedEventCount)
 
     expect(restored.snapshot).toEqual({ asOfSeq: session.seq - 1, values: { [key]: expectedUsage } })
     expect(restored.checkpoint).toEqual(registry.checkpoint(session))
@@ -196,34 +239,45 @@ describe('Mnemon subagent token usage host registry', () => {
     expect(registry.viewCheckpoint(checkpoint)[key]?.uncachedInputTokens).toBe(10)
   })
 
-  it('emits validated child-local changes without duplicate streaming samples', () => {
-    const { registry, session } = harness()
+  it('emits validated child-local changes without duplicate streaming samples', async () => {
+    const { registry, session, modern } = await harness()
     const changed = vi.fn()
     registry.onChanged(changed)
     usage(session, 0, 1_000, 100)
-    expect(changed).not.toHaveBeenCalled()
+    const calls = () => changed.mock.calls
+      .filter(([, changedKey]) => changedKey === key)
+      .map(([, changedKey, value, seq]) => ({ key: changedKey, value, seq }))
+    if (modern) {
+      expect(calls()).toEqual([{ key, value: null, seq: 0 }])
+    } else {
+      expect(calls()).toEqual([])
+    }
 
     const start = descriptor(session)
     const sample = usage(session, 0, 10, 2)
     usage(session, 0, 10, 2)
-    expect(changed.mock.calls.map(([, changedKey, value, seq]) => ({ key: changedKey, value, seq }))).toEqual([
+    expect(calls().slice(modern ? 1 : 0)).toEqual([
       { key, value: { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, seq: start.seq },
       { key, value: { uncachedInputTokens: 10, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 }, seq: sample.seq },
     ])
   })
 
-  it('refolds the complete log when a checkpoint version is obsolete', () => {
-    const { registry, session } = harness()
+  it('refolds the complete log when a checkpoint version is obsolete', async () => {
+    const { registry, session, readSnapshot, modern } = await harness()
     descriptor(session)
     usage(session, 0, 12, 5)
     usage(session, 1, 7, 1)
+    if (modern) {
+      expect(readSnapshot(session).values).toEqual({ [key]: expectedUsage })
+      return
+    }
     const checkpoint: ProjectionCheckpoint = {
       [key]: { ver: 0, seq: (session.seq - 1) as ProjectionCheckpoint[string]['seq'], val: null },
     }
 
     expect(registry.restoreFloor(checkpoint)).toBe(0)
     expect(registry.viewCheckpoint(checkpoint)).toEqual({})
-    expect(registry.restore(checkpoint, session.snapshotEvents(), SessionLogOffset(0), session.header, session.inheritedEventCount).snapshot.values).toEqual({ [key]: expectedUsage })
+    expect(registry.restore!(checkpoint, session.snapshotEvents(), SessionLogOffset(0), session.header, session.inheritedEventCount).snapshot.values).toEqual({ [key]: expectedUsage })
   })
 })
 

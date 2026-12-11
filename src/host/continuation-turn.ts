@@ -92,7 +92,7 @@ function continueAfterRefusal(agent: HostAgent, options?: ContinuationTurnOption
       const session = agent.session
       if (payload.signal.aborted || typeof session.append !== 'function') return next()
       const failureMessage = payload.failure?.message ?? ''
-      if (payload.failure?.code === 'MALFORMED_RESPONSE' && MALFORMED_RESULT.test(failureMessage)) {
+      if ((payload.failure?.code === 'MALFORMED_RESPONSE' || payload.failure?.code === 'INVALID_TOOL_ARGUMENTS') && MALFORMED_RESULT.test(failureMessage)) {
         if (retriedResult) return next()
         retriedResult = true
         session.append('user/message', createPluginMessage(resultRetryText(failureMessage), 'instructions'), { surfaceOp: 'append' })
