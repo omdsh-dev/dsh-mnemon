@@ -80,8 +80,32 @@ describe('Mnemon config and resolution', () => {
     expect(() => resolveConfig({ idleReview: { persistWatermark: 'yes' } } as never)).toThrow()
   })
 
-  it.each([{ maxPerSession: -1 }, { maxPerSession: 201 }, { minIntervalMs: 0 }, { maxContextChars: 1 }, { maxTokens: 0 }, { provider: 'unisolated' }, { agentTeams: 'unrestricted' }, { runtimeMemory: 'documents' }])('rejects invalid idle review policy %j', idleReview => {
+  it.each([
+    { maxPerSession: -1 },
+    { maxPerSession: 201 },
+    { maxConcurrent: -1 },
+    { maxConcurrent: 21 },
+    { maxConcurrent: 1.5 },
+    { globalMaxPerHour: -1 },
+    { globalMaxPerHour: 201 },
+    { globalMaxPerDay: -1 },
+    { globalMaxPerDay: 2001 },
+    { minIntervalMs: 0 },
+    { maxContextChars: 1 },
+    { maxTokens: 0 },
+    { provider: 'unisolated' },
+    { agentTeams: 'unrestricted' },
+    { runtimeMemory: 'documents' },
+  ])('rejects invalid idle review policy %j', idleReview => {
     expect(() => resolveConfig({ idleReview } as never)).toThrow()
+  })
+  it('defaults cross-session idle review budget limits to unlimited (0) and accepts bounded integers (#738)', () => {
+    expect(resolveConfig({}).idleReview).toMatchObject({ maxConcurrent: 0, globalMaxPerHour: 0, globalMaxPerDay: 0 })
+    expect(resolveConfig({ idleReview: { maxConcurrent: 2, globalMaxPerHour: 10, globalMaxPerDay: 40 } }).idleReview).toMatchObject({
+      maxConcurrent: 2,
+      globalMaxPerHour: 10,
+      globalMaxPerDay: 40,
+    })
   })
   it('keeps idle review to Documents only when runtime memory is off', () => {
     expect(resolveConfig({ idleReview: { runtimeMemory: false } }).idleReview).toMatchObject({ enabled: true, silent: true, runtimeMemory: false, provider: 'spawn' })

@@ -82,6 +82,9 @@ mnemon:
     agentTeams: pause # pause | scoped
     minIntervalMs: 300000
     maxPerSession: 20
+    maxConcurrent: 0 # 0 = unlimited across sessions
+    globalMaxPerHour: 0 # 0 = unlimited per rolling hour
+    globalMaxPerDay: 0 # 0 = unlimited per rolling 24h
     maxContextChars: 24000
     maxTokens: 16384
   tabEnabled: true
@@ -143,6 +146,9 @@ mnemon:
 | `idleReview.agentTeams` | `pause` | `pause` / `scoped` | Pause while Team tools are installed or explicitly allow guarded review; verified with each supported DSH and its official Teams |
 | `idleReview.minIntervalMs` | `300000` | 5000–86400000 ms | Minimum interval between attempts |
 | `idleReview.maxPerSession` | `20` | 0–200 | Attempt cap per loaded parent Agent, or persisted parent session when opted in; includes failures/cancellations |
+| `idleReview.maxConcurrent` | `0` | 0–20 | Maximum concurrent automatic idle reviews across all sessions on the Host (`0` = unlimited) |
+| `idleReview.globalMaxPerHour` | `0` | 0–200 | Maximum automatic idle review attempts across all sessions on the Host in a rolling 60-minute window (`0` = unlimited) |
+| `idleReview.globalMaxPerDay` | `0` | 0–2000 | Maximum automatic idle review attempts across all sessions on the Host in a rolling 24-hour window (`0` = unlimited) |
 | `idleReview.maxContextChars` | `24000` | 1000–1000000 | Spawn checkpoint character limit |
 | `idleReview.maxTokens` | `16384` | 128–131072 | Per-response model output limit |
 | `displayMode` | `sidebar` | `sidebar` / `builtin`; legacy `buildin` accepted | Where the Memory System opens: standalone Sidebar or a conversation tab using the same workspace UI; legacy spelling is migrated to `builtin` |
@@ -523,6 +529,8 @@ Review requires local child publication, `agents.isOwnedBy`, and `agent.ctx.tool
 **What review writes.** Each piece of knowledge goes to one layer. Project records, such as a design, implementation details, paths, ports, scope agreements or a handoff, go to at most one Document. Working memory (MEMORY.md) takes only a compact rule the user stated, such as a convention, a correction, an environment fact or a tool quirk, that no Document or existing entry already covers; USER.md takes identity and preferences. The guard holds each pass to one layer: after a Document, working-memory changes are refused, and after a working-memory change, a Document is refused; USER.md changes stay independent. `idleReview.runtimeMemory: false` withholds `mnemon_runtime_memory` from review, so it only creates Documents. Review never writes Memory Spaces: working memory reaches them through capacity archiving and Documents through cold archiving, while **Save to memory** and `mnemon_remember` write them directly.
 
 `idleReviewMs` remains the continuous-idle debounce (5 seconds to 24 hours, editable under **Review limits** as well as YAML). `minIntervalMs` limits the interval between attempts, including failed and cancelled attempts; `maxPerSession` caps them, with zero pausing review. By default, a new parent Agent (including Host restart or reopening) receives a fresh in-memory budget.
+
+To bound background activity across parallel sessions on the same Host, configure `idleReview.maxConcurrent` (0–20), `idleReview.globalMaxPerHour` (0–200), or `idleReview.globalMaxPerDay` (0–2000) under **Review limits** or YAML (`0` keeps each dimension unlimited). When a session hits a Host-wide concurrency or rolling-window cap, its review is deferred without consuming per-session quota or persisted watermark attempts; deferred sessions resume automatically once a concurrency slot opens or the oldest blocking attempt ages out, and cancel cleanly if the user starts a new turn. Current Host-wide usage, deferred count, and the next available global slot are reported in `lifecycle.globalReviewBudget` and shown in the workbench when any global cap is configured.
 
 With **Run idle reviews silently** enabled, automatic spawn reviews stay out of the conversation’s subagent list. Turn it off to run new reviews as visible children of the conversation. The startup cleanup of old ungrouped review records also respects this setting.
 

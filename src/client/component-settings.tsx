@@ -274,15 +274,18 @@ export function DocumentsSettings(props: ShippedSettingsServices & { page: Memor
 }
 
 type ReviewChoice = Pick<ResolvedIdleReviewConfig, 'enabled' | 'silent' | 'runtimeMemory' | 'persistWatermark' | 'provider' | 'fallback' | 'agentTeams'>
-type ReviewLimits = Pick<ResolvedIdleReviewConfig, 'minIntervalMs' | 'maxPerSession' | 'maxContextChars' | 'maxTokens'>
+type ReviewLimits = Pick<ResolvedIdleReviewConfig, 'minIntervalMs' | 'maxPerSession' | 'maxConcurrent' | 'globalMaxPerHour' | 'globalMaxPerDay' | 'maxContextChars' | 'maxTokens'>
 type ReviewLimitKey = 'idleReviewMs' | keyof ReviewLimits
 type ReviewLimitValues = ReviewLimits & { idleReviewMs: number }
 
-const REVIEW_LIMIT_KEYS: ReadonlyArray<keyof ReviewLimits> = ['minIntervalMs', 'maxPerSession', 'maxContextChars', 'maxTokens']
+const REVIEW_LIMIT_KEYS: ReadonlyArray<keyof ReviewLimits> = ['minIntervalMs', 'maxPerSession', 'maxConcurrent', 'globalMaxPerHour', 'globalMaxPerDay', 'maxContextChars', 'maxTokens']
 const LIMITS: ReadonlyArray<{ key: ReviewLimitKey; min: number; max: number; scale: number; unit: string }> = [
   { key: 'idleReviewMs', min: MIN_IDLE_REVIEW_MS, max: MAX_IDLE_REVIEW_MS, scale: 1_000, unit: 's' },
   { key: 'minIntervalMs', min: 5_000, max: 86_400_000, scale: 1_000, unit: 's' },
   { key: 'maxPerSession', min: 0, max: 200, scale: 1, unit: 'x' },
+  { key: 'maxConcurrent', min: 0, max: 20, scale: 1, unit: 'x' },
+  { key: 'globalMaxPerHour', min: 0, max: 200, scale: 1, unit: '/h' },
+  { key: 'globalMaxPerDay', min: 0, max: 2_000, scale: 1, unit: '/d' },
   { key: 'maxContextChars', min: 1_000, max: 1_000_000, scale: 1, unit: 'ch' },
   { key: 'maxTokens', min: 128, max: 131_072, scale: 1, unit: 'tok' },
 ]
@@ -301,6 +304,9 @@ const limitsOf = (review: ResolvedIdleReviewConfig, idleReviewMs: number): Recor
     idleReviewMs,
     minIntervalMs: review.minIntervalMs,
     maxPerSession: review.maxPerSession,
+    maxConcurrent: review.maxConcurrent,
+    globalMaxPerHour: review.globalMaxPerHour,
+    globalMaxPerDay: review.globalMaxPerDay,
     maxContextChars: review.maxContextChars,
     maxTokens: review.maxTokens,
   }
@@ -369,7 +375,12 @@ function IdleReviewRows(props: {
   const { choice, limits, t } = props
   const baseId = useId()
   const invalid = LIMITS.find(limit => limitValue(limit, limits.draft[limit.key]) === undefined)
-  const limitsBadge = `${limits.draft.idleReviewMs}s · ${limits.draft.minIntervalMs}s · ${limits.draft.maxPerSession}x`
+  const globalBadgeParts = [
+    Number(limits.draft.maxConcurrent) > 0 ? `${limits.draft.maxConcurrent}c` : undefined,
+    Number(limits.draft.globalMaxPerHour) > 0 ? `${limits.draft.globalMaxPerHour}/h` : undefined,
+    Number(limits.draft.globalMaxPerDay) > 0 ? `${limits.draft.globalMaxPerDay}/d` : undefined,
+  ].filter((part): part is string => part !== undefined)
+  const limitsBadge = [`${limits.draft.idleReviewMs}s`, `${limits.draft.minIntervalMs}s`, `${limits.draft.maxPerSession}x`, ...globalBadgeParts].join(' · ')
   return <>
     <ToggleRow id="mnemon-idle-review" label={t('config.reviewTitle')} ariaLabel={t('config.reviewEnabled')} hint={t('config.reviewDescription')} checked={choice.enabled} disabled={props.disabled} onChange={enabled => props.onChoice({ enabled })} />
     {choice.enabled && <div className={css.evolutionGroup}>

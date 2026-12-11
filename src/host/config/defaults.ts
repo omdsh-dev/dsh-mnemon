@@ -45,6 +45,9 @@ export const MAX_RECALL_LIMIT = 50
 export const IDLE_REVIEW_BOUNDS = Object.freeze({
   minIntervalMs: { min: 5_000, max: 86_400_000 },
   maxPerSession: { min: 0, max: 200 },
+  maxConcurrent: { min: 0, max: 20 },
+  globalMaxPerHour: { min: 0, max: 200 },
+  globalMaxPerDay: { min: 0, max: 2_000 },
   maxContextChars: { min: 1_000, max: 1_000_000 },
   maxTokens: { min: 128, max: 131_072 },
 })

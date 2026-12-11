@@ -45,7 +45,7 @@ describe('MnemonWorkbench', () => {
   const settingsScope = staticSettingsScope<Config>(settingsSnapshot)
   const readOnlySettingsScope = staticSettingsScope<Config>({ status: 'unavailable', writable: false, mode: 'host' })
 
-  function createConnection(options: { rediscoveryRunning?: boolean; reviewWatermark?: 'ready' | 'error'; reviewPartial?: boolean; reviewTeam?: boolean; reviewToolAccess?: boolean; reviewError?: string; isLoopback?: boolean; withInactiveBody?: boolean; withSecondActiveBody?: boolean; metadataFailureBodyId?: string; withPlacement?: boolean; withProviderSources?: boolean; listCount?: number; searchCount?: number; entityCount?: number; entityInsightCount?: number; documentCount?: number; documentTitle?: string; runtimeCount?: number; runtimeBranch?: boolean; longContent?: boolean; workspaceMismatch?: boolean; nativeUnhealthy?: boolean; graphPending?: boolean; statusPending?: boolean; summaryWithoutVersion?: boolean; restartPending?: VersionRestartStatus; directoryPending?: boolean; reconnectPending?: boolean; relatedDeferred?: boolean; versionsDeferred?: boolean; layerSwitches?: Record<'runtime' | 'documents' | 'memory-spaces', boolean>; componentsOff?: string[]; composition?: { workflows?: { idleReview: boolean; runtimeCapacity: boolean }; serving: boolean; state: 'ready' | 'incomplete' | 'rejected'; diagnostics: Array<{ code: string; message: string }> } } = {}) {
+  function createConnection(options: { rediscoveryRunning?: boolean; reviewWatermark?: 'ready' | 'error'; reviewGlobalBudget?: { active: number; maxConcurrent: number; attemptsLastHour: number; globalMaxPerHour: number; attemptsLastDay: number; globalMaxPerDay: number; deferred: number; nextAvailableAt?: string }; reviewPartial?: boolean; reviewTeam?: boolean; reviewToolAccess?: boolean; reviewError?: string; isLoopback?: boolean; withInactiveBody?: boolean; withSecondActiveBody?: boolean; metadataFailureBodyId?: string; withPlacement?: boolean; withProviderSources?: boolean; listCount?: number; searchCount?: number; entityCount?: number; entityInsightCount?: number; documentCount?: number; documentTitle?: string; runtimeCount?: number; runtimeBranch?: boolean; longContent?: boolean; workspaceMismatch?: boolean; nativeUnhealthy?: boolean; graphPending?: boolean; statusPending?: boolean; summaryWithoutVersion?: boolean; restartPending?: VersionRestartStatus; directoryPending?: boolean; reconnectPending?: boolean; relatedDeferred?: boolean; versionsDeferred?: boolean; layerSwitches?: Record<'runtime' | 'documents' | 'memory-spaces', boolean>; componentsOff?: string[]; composition?: { workflows?: { idleReview: boolean; runtimeCapacity: boolean }; serving: boolean; state: 'ready' | 'incomplete' | 'rejected'; diagnostics: Array<{ code: string; message: string }> } } = {}) {
     const body = {
       id: 'project',
       provider: MEMORY_PROVIDER_CATALOG.find(item => item.id === 'mnemon-native')!, providerId: 'mnemon-native', providerEnabled: true, providerSettings: {}, configuredSecrets: [],
@@ -127,6 +127,7 @@ describe('MnemonWorkbench', () => {
         taskAgentAvailable: true,
         counters: { primes: 1, recallCues: 2, writebackCues: 2, supervisedRequests: 1, failures: 0 },
         subagents: { recalls: 2, answers: 1, reviews: 1, writes: 1, failures: 0 },
+        ...(options.reviewGlobalBudget === undefined ? {} : { globalReviewBudget: options.reviewGlobalBudget }),
         current: {
           sessionId: 'session-1',
           status: 'idle',
@@ -960,6 +961,43 @@ describe('MnemonWorkbench', () => {
     expect(contents.contains(screen.getByText(zh['status.reviewWatermarkPaused']))).toBe(false)
     expect(contents.contains(screen.getByRole('status', { name: 'dsh-mnemon 0.1.3 已安装' }))).toBe(false)
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('displays cross-session global review budget usage on the status workbench only when configured (#738)', async () => {
+    const { connection: configured } = createConnection({
+      reviewGlobalBudget: {
+        active: 1,
+        maxConcurrent: 2,
+        attemptsLastHour: 3,
+        globalMaxPerHour: 6,
+        attemptsLastDay: 9,
+        globalMaxPerDay: 24,
+        deferred: 1,
+        nextAvailableAt: '2026-08-13T04:00:00.000Z',
+      },
+    })
+    const view = render(<MnemonWorkbench connection={configured} settingsScope={settingsScope} sessionId="session-1" />)
+    const banner = await screen.findByRole('status', { name: '跨会话空闲审查预算' })
+    expect(banner.textContent).toContain('1 / 2')
+    expect(banner.textContent).toContain('3 / 6')
+    expect(banner.textContent).toContain('9 / 24')
+    expect(banner.textContent).toContain('1')
+    view.unmount()
+
+    const { connection: unlimited } = createConnection({
+      reviewGlobalBudget: {
+        active: 0,
+        maxConcurrent: 0,
+        attemptsLastHour: 0,
+        globalMaxPerHour: 0,
+        attemptsLastDay: 0,
+        globalMaxPerDay: 0,
+        deferred: 0,
+      },
+    })
+    render(<MnemonWorkbench connection={unlimited} settingsScope={settingsScope} sessionId="session-1" />)
+    await waitFor(() => expect(screen.getByText('已连接')).toBeTruthy())
+    expect(screen.queryByRole('status', { name: '跨会话空闲审查预算' })).toBeNull()
   })
 
   it('enables memory management controls from a writable authenticated Host snapshot', async () => {

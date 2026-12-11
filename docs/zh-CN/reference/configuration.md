@@ -82,6 +82,9 @@ mnemon:
     agentTeams: pause # pause | scoped
     minIntervalMs: 300000
     maxPerSession: 20
+    maxConcurrent: 0 # 0 表示跨会话不限制并发数
+    globalMaxPerHour: 0 # 0 表示每滚动小时不限制总次数
+    globalMaxPerDay: 0 # 0 表示每滚动 24 小时不限制总次数
     maxContextChars: 24000
     maxTokens: 16384
   tabEnabled: true
@@ -143,6 +146,9 @@ mnemon:
 | `idleReview.agentTeams` | `pause` | `pause` / `scoped` | 安装 Team 工具时暂停，或显式启用受 guard 保护的审查；已在每个受支持的 DSH 及其官方 Teams 上验证 |
 | `idleReview.minIntervalMs` | `300000` | 5000–86400000 ms | 两次尝试的最短间隔 |
 | `idleReview.maxPerSession` | `20` | 0–200 | 当前加载父 Agent 的尝试上限；显式启用持久化后按父会话保留；包括失败/取消 |
+| `idleReview.maxConcurrent` | `0` | 0–20 | 同一 Host 上跨会话同时运行的自动空闲审查上限（`0` 表示不限制） |
+| `idleReview.globalMaxPerHour` | `0` | 0–200 | 同一 Host 上跨会话每滚动 60 分钟的自动空闲审查总尝试上限（`0` 表示不限制） |
+| `idleReview.globalMaxPerDay` | `0` | 0–2000 | 同一 Host 上跨会话每滚动 24 小时的自动空闲审查总尝试上限（`0` 表示不限制） |
 | `idleReview.maxContextChars` | `24000` | 1000–1000000 | spawn 检查点字符上限 |
 | `idleReview.maxTokens` | `16384` | 128–131072 | 每次模型响应输出上限 |
 | `displayMode` | `sidebar` | `sidebar` / `builtin`；兼容旧值 `buildin` | 记忆系统入口：独立 Sidebar 或会话内标签页，共用同一工作台；旧拼写自动迁移为 `builtin` |
@@ -523,6 +529,8 @@ mnemon:
 **审查写入什么。**每条知识只进一层。项目记录（设计、实现细节、路径、端口、范围约定、交接说明等）最多写成一份项目档案。工作记忆（MEMORY.md）只收用户明确说过的简短规则，例如约定、纠正、环境事实或工具特性，且项目档案和已有条目都未涵盖；USER.md 收身份与偏好。guard 让每轮审查只写一层：建了项目档案后，修改工作记忆会被拒绝；修改工作记忆后，新建项目档案会被拒绝；USER.md 的修改不受影响。`idleReview.runtimeMemory: false` 会从审查中收回 `mnemon_runtime_memory`，审查只创建项目档案。审查从不写入记忆空间：工作记忆在容量整理时归档进去，项目档案在冷归档时建立索引；**存入记忆**与 `mnemon_remember` 则直接写入。
 
 `idleReviewMs` 仍是连续空闲防抖时间（5 秒至 24 小时，可在分层策略页面的**审查参数**或 YAML 中配置）。`minIntervalMs` 限制尝试间隔，失败与取消也计入；`maxPerSession` 限制尝试次数，零表示暂停。默认情况下，新的父 Agent（包括重启 Host 或重新打开会话）获得新的内存内预算。
+
+如需在多会话并行时控制同一 Host 的后台审查总量，可在分层策略页面的**审查参数**或 YAML 中设置 `idleReview.maxConcurrent`（0–20）、`idleReview.globalMaxPerHour`（0–200）或 `idleReview.globalMaxPerDay`（0–2000），`0` 表示对应维度不限制。当会话触发全局并发或滚动窗口上限时，审查会自动延后且不消耗该会话的尝试次数或持久化水位；一旦并发名额释放或最早的占用记录滑出时间窗口，仍处于空闲状态的会话会自动继续审查，若用户开始新轮次则自动取消延后。配置了任一全局上限后，`lifecycle.globalReviewBudget` 与工作台状态区会展示当前并发、滚动小时/24 小时用量、等待中的会话数及下次可用时间。
 
 开启**静默运行空闲审查**后，自动 Spawn 审查会话会隐藏。关闭后，新审查仍会执行，会话会显示在当前对话的子 Agent 列表中。启动时清理未分组的旧审查记录也遵循此设置。
 

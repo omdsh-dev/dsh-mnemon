@@ -226,6 +226,9 @@ export const IdleReviewSchema = z.object({
   agentTeams: z.union(['pause', 'scoped'] as const).default(DEFAULT_IDLE_REVIEW.agentTeams),
   minIntervalMs: z.number().step(1).min(IDLE_REVIEW_BOUNDS.minIntervalMs.min).max(IDLE_REVIEW_BOUNDS.minIntervalMs.max).default(DEFAULT_IDLE_REVIEW.minIntervalMs),
   maxPerSession: z.number().step(1).min(IDLE_REVIEW_BOUNDS.maxPerSession.min).max(IDLE_REVIEW_BOUNDS.maxPerSession.max).default(DEFAULT_IDLE_REVIEW.maxPerSession),
+  maxConcurrent: z.number().step(1).min(IDLE_REVIEW_BOUNDS.maxConcurrent.min).max(IDLE_REVIEW_BOUNDS.maxConcurrent.max).default(DEFAULT_IDLE_REVIEW.maxConcurrent),
+  globalMaxPerHour: z.number().step(1).min(IDLE_REVIEW_BOUNDS.globalMaxPerHour.min).max(IDLE_REVIEW_BOUNDS.globalMaxPerHour.max).default(DEFAULT_IDLE_REVIEW.globalMaxPerHour),
+  globalMaxPerDay: z.number().step(1).min(IDLE_REVIEW_BOUNDS.globalMaxPerDay.min).max(IDLE_REVIEW_BOUNDS.globalMaxPerDay.max).default(DEFAULT_IDLE_REVIEW.globalMaxPerDay),
   maxContextChars: z.number().step(1).min(IDLE_REVIEW_BOUNDS.maxContextChars.min).max(IDLE_REVIEW_BOUNDS.maxContextChars.max).default(DEFAULT_IDLE_REVIEW.maxContextChars),
   maxTokens: z.number().step(1).min(IDLE_REVIEW_BOUNDS.maxTokens.min).max(IDLE_REVIEW_BOUNDS.maxTokens.max).default(DEFAULT_IDLE_REVIEW.maxTokens),
 })

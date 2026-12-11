@@ -103,6 +103,9 @@ export const DEFAULT_IDLE_REVIEW = {
   agentTeams: 'pause',
   minIntervalMs: 300_000,
   maxPerSession: 20,
+  maxConcurrent: 0,
+  globalMaxPerHour: 0,
+  globalMaxPerDay: 0,
   maxContextChars: 24_000,
   maxTokens: 16_384,
 } satisfies ResolvedIdleReviewConfig
@@ -117,6 +120,9 @@ export interface ResolvedIdleReviewConfig {
   agentTeams: 'pause' | 'scoped'
   minIntervalMs: number
   maxPerSession: number
+  maxConcurrent: number
+  globalMaxPerHour: number
+  globalMaxPerDay: number
   maxContextChars: number
   maxTokens: number
 }

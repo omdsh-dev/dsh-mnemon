@@ -33,7 +33,7 @@ import { mainStrategyTypeId } from './main-strategy.ts'
 import { MEMORY_TOOLS } from './protocol.ts'
 import { WORKSPACE_MEMORY_EXCLUDED } from './workspace-exclusion.ts'
 import { AgentMemoryTurn, openAgentStep, openAgentTurn, type DelegatedMemoryView } from './agent-memory-turn.ts'
-import type { AssistantMessageText, LifecycleAgentSnapshot, LifecycleCounters, LifecyclePhase, LifecycleSnapshot, ReviewActivityScore, SkillActivitySnapshot, SupervisedWritebackResult, TaskAgentModelCatalog } from "./protocol.ts"
+import type { AssistantMessageText, IdleReviewGlobalDeferReason, LifecycleAgentSnapshot, LifecycleCounters, LifecyclePhase, LifecycleSnapshot, ReviewActivityScore, SkillActivitySnapshot, SupervisedWritebackResult, TaskAgentModelCatalog } from "./protocol.ts"
 import type { PreparedMemoryPlacement } from 'dsh-mnemon-source-memory-spaces/contracts'
 import type { MemoryWake } from "../core/contracts/index.ts"
 import { agentScope, type MnemonAgentRuntimeSource } from './runtime.ts'
@@ -44,6 +44,7 @@ import { memorySnapshotState, retainsSnapshotEntries } from './memory-snapshot-s
 import { bindSnapshotAuthority, takeSnapshotCompactionStep, takeSummaryAuthority, type SnapshotAuthority } from './snapshot-compaction.ts'
 import type { SkillEvolution } from './skill-evolution.ts'
 import { IdleReviewWatermarkStore } from './idle-review-watermark.ts'
+import { IdleReviewBudget } from './idle-review-budget.ts'
 import { activationOwned, contextIsActive, isInactiveContextError, isCreatingChild, isRootAgent, isTaskRecord, rootAgents, titleTask, withReservedChild } from './agent-compat.ts'
 import { childComposition, startSubagent } from './subagent-start.ts'
 import { subagentFailureDetail } from './subagent-receipts.ts'
@@ -248,6 +249,8 @@ class MnemonAgentLifecycle {
     noMaintenance: boolean
   }>()
   private idleReviewTimer: ReturnType<typeof setTimeout> | undefined
+  private globalDeferral: { reason: IdleReviewGlobalDeferReason; retryAt?: number } | undefined
+  private globalBudgetUnsubscribe: (() => void) | undefined
   private reviewController: AbortController | undefined
   private reviewRunning = false
   private reviewAccessBlocked = false
@@ -285,8 +288,13 @@ class MnemonAgentLifecycle {
     source: LifecycleAgentSnapshot['startSource'],
     private readonly memoryTurn?: AgentMemoryTurn,
     private readonly runtimeDirectory?: () => string | undefined,
+    private readonly globalBudget?: IdleReviewBudget,
   ) {
     this.startSource = source
+  }
+
+  isDeferredByGlobalBudget(): boolean {
+    return this.globalDeferral !== undefined
   }
 
   start(): () => void {
@@ -327,7 +335,7 @@ class MnemonAgentLifecycle {
       primePending: this.primePending,
       guidedTurns: this.guidedTurns.size,
       memoryToolCalls: this.log.read(this.agent.session).memoryToolCalls,
-      idleReviewPending: this.idleReviewTimer !== undefined,
+      idleReviewPending: this.idleReviewTimer !== undefined || this.globalBudgetUnsubscribe !== undefined,
       reviewRunning: this.reviewRunning,
       idleReviewAccess: this.coordinator.reviewAccessStatus?.(this.agent),
       reviewActivity: this.reviewActivity(),
@@ -339,6 +347,10 @@ class MnemonAgentLifecycle {
       } } : {}),
       ...(this.config.confirmWrites ? { idleReviewBlocked: 'write-confirmation' as const } : idleReviewBlockReason(this.agent, this.config.idleReview.agentTeams) !== undefined
         ? { idleReviewBlocked: 'agent-team' as const } : this.reviewAccessBlocked ? { idleReviewBlocked: 'tool-access' as const } : {}),
+      ...(this.globalDeferral === undefined ? {} : { idleReviewDeferred: {
+        reason: this.globalDeferral.reason,
+        ...(this.globalDeferral.retryAt === undefined ? {} : { retryAt: new Date(Math.min(8_640_000_000_000_000, this.globalDeferral.retryAt)).toISOString() }),
+      } }),
       ...(this.lastReviewAttemptAt === undefined ? {} : { nextReviewAt: new Date(Math.min(8_640_000_000_000_000, this.lastReviewAttemptAt + this.config.idleReview.minIntervalMs)).toISOString() }),
       ...(this.lastReviewFailure === undefined ? {} : { lastReviewFailure: this.lastReviewFailure }),
       lastPhase: this.lastPhase,
@@ -639,7 +651,7 @@ class MnemonAgentLifecycle {
         if (this.agent.status !== 'idle') return
         const completed = findSessionEvent(this.agent.session, event => event.type === 'turn/end' && eventTurn(event) === turn) !== undefined
         if (!completed || !this.reviewActivity().eligible || !this.reviewAdmitted(turn)) return
-        void this.runIdleReview().catch(error => {
+        void this.runIdleReview(turn).catch(error => {
           if (this.disposed || isInactiveContextError(error)) return
           try { if (!contextIsActive(this.agent.ctx)) return } catch { return }
           this.fail(error)
@@ -650,6 +662,54 @@ class MnemonAgentLifecycle {
         this.fail(error)
       }
     }, Math.min(2_147_483_647, Math.max(this.config.idleReviewMs, (this.lastReviewAttemptAt ?? -Infinity) + this.config.idleReview.minIntervalMs - Date.now())))
+  }
+
+  private scheduleDeferredIdleReview(turn: number, epoch: number, policy: string | undefined, reason: IdleReviewGlobalDeferReason, retryAt?: number): void {
+    this.globalDeferral = { reason, ...(retryAt === undefined ? {} : { retryAt }) }
+    const attempt = () => {
+      try {
+        if (this.disposed || epoch !== this.reviewEpoch || policy !== this.reviewPolicy() || !this.idleReviewAllowed() || this.reviewRunning) {
+          this.globalDeferral = undefined
+          return
+        }
+        if (this.lastReviewAttemptAt !== undefined && Date.now() < this.lastReviewAttemptAt + this.config.idleReview.minIntervalMs) {
+          this.scheduleIdleReview(turn)
+          return
+        }
+        if (this.agent.status !== 'idle') {
+          this.globalDeferral = undefined
+          return
+        }
+        const completed = findSessionEvent(this.agent.session, event => event.type === 'turn/end' && eventTurn(event) === turn) !== undefined
+        if (!completed || !this.reviewActivity().eligible || !this.reviewAdmitted(turn)) {
+          this.globalDeferral = undefined
+          return
+        }
+        void this.runIdleReview(turn).catch(error => {
+          if (this.disposed || isInactiveContextError(error)) return
+          try { if (!contextIsActive(this.agent.ctx)) return } catch { return }
+          this.fail(error)
+        })
+      } catch (error) {
+        if (this.disposed || isInactiveContextError(error)) return
+        try { if (!contextIsActive(this.agent.ctx)) return } catch { return }
+        this.fail(error)
+      }
+    }
+    if (reason === 'concurrency' && this.globalBudget !== undefined) {
+      this.globalBudgetUnsubscribe?.()
+      this.globalBudgetUnsubscribe = this.globalBudget.onSlotAvailable(() => {
+        this.globalBudgetUnsubscribe = undefined
+        attempt()
+      })
+      return
+    }
+    const delay = Math.min(2_147_483_647, Math.max(1, (retryAt ?? (Date.now() + 1)) - Date.now()))
+    if (this.idleReviewTimer !== undefined) clearTimeout(this.idleReviewTimer)
+    this.idleReviewTimer = setTimeout(() => {
+      this.idleReviewTimer = undefined
+      attempt()
+    }, delay)
   }
 
   private restoreWatermark(retryTurn?: number): boolean {
@@ -735,14 +795,27 @@ class MnemonAgentLifecycle {
       && this.coordinator.canReview(this.agent)
   }
 
-  private async runIdleReview(): Promise<void> {
+  private async runIdleReview(turn: number): Promise<void> {
     if (!contextIsActive(this.agent.ctx)) return
-    const controller = new AbortController()
-    const triggeredScore = this.reviewActivity().score
     const epoch = this.reviewEpoch
     const policy = this.reviewPolicy()
+    if (epoch !== this.reviewEpoch || policy !== this.reviewPolicy() || !this.idleReviewAllowed()) return
+    if (this.config.idleReview.persistWatermark) {
+      try {
+        if (!this.restoreWatermark() || this.watermarkStore === undefined || !this.idleReviewAllowed()) return
+      } catch (error) { this.pauseWatermark(error); return }
+    }
+    const grant = this.globalBudget?.tryAcquire(this.config.idleReview, Date.now())
+    if (grant !== undefined && !grant.acquired) {
+      this.scheduleDeferredIdleReview(turn, epoch, policy, grant.reason, grant.retryAt)
+      return
+    }
+    this.globalDeferral = undefined
+    const controller = new AbortController()
+    const triggeredScore = this.reviewActivity().score
     this.reviewRunning = true
     this.reviewController = controller
+    let committed = false
     try {
       if (epoch !== this.reviewEpoch || policy !== this.reviewPolicy() || !this.idleReviewAllowed()) {
         controller.abort(new Error('Automatic idle review admission changed'))
@@ -770,6 +843,7 @@ class MnemonAgentLifecycle {
           this.reviewUsage.set(key, { attempts: (this.reviewUsage.get(key)?.attempts ?? 0) + 1, lastReviewAttemptAt: this.lastReviewAttemptAt })
         }
       }
+      committed = true
       this.mark('review')
       const result = await this.coordinator.review(this.agent, controller.signal, () => {
         if (epoch !== this.reviewEpoch || policy !== this.reviewPolicy() || !this.idleReviewAllowed(true)) {
@@ -799,6 +873,10 @@ class MnemonAgentLifecycle {
         this.reviewRunning = false
         this.reviewController = undefined
       }
+      if (grant?.acquired) {
+        if (committed) grant.release()
+        else grant.cancel()
+      }
     }
   }
 
@@ -806,6 +884,9 @@ class MnemonAgentLifecycle {
     this.reviewEpoch += 1
     if (this.idleReviewTimer !== undefined) clearTimeout(this.idleReviewTimer)
     this.idleReviewTimer = undefined
+    this.globalBudgetUnsubscribe?.()
+    this.globalBudgetUnsubscribe = undefined
+    this.globalDeferral = undefined
     if (abortRunning) this.reviewController?.abort()
   }
 
@@ -921,6 +1002,7 @@ export class MnemonLifecycle {
   private readonly memoryTurns = new Map<HostAgent, AgentMemoryTurn>()
   private readonly workspacePolicies = new Map<HostAgent, { update(): void; dispose(): unknown }>()
   private readonly counters: LifecycleCounters = { primes: 0, recallCues: 0, writebackCues: 0, supervisedRequests: 0, failures: 0 }
+  private readonly globalReviewBudget = new IdleReviewBudget()
   private readonly taskAgentIds = new Set<string>()
   private readonly supervisedWritebacks = new Map<string, { content: string; result: Promise<SupervisedWritebackResult> }>()
   private skillEvolution: SkillEvolution | undefined
@@ -1006,6 +1088,7 @@ export class MnemonLifecycle {
       this.children.clear()
       this.owners.clear()
       this.memoryTurns.clear()
+      this.globalReviewBudget.clearWaiters()
     }
   }
 
@@ -1014,6 +1097,7 @@ export class MnemonLifecycle {
     const requested = requestedId === undefined || requestedId === '' ? undefined : this.ctx.agents.get(requestedId)
     const agent = requested !== undefined && this.owners.has(requested) ? requested : this.availableAgent(workspaceRoot)
     const owner = agent === undefined ? undefined : this.owners.get(agent)?.lifecycle
+    const deferred = [...this.owners.values()].filter(({ lifecycle }) => lifecycle.isDeferredByGlobalBudget()).length
     return {
       enabled: this.config.lifecycleEnabled,
       recallMode: this.config.recallMode,
@@ -1024,6 +1108,7 @@ export class MnemonLifecycle {
       taskAgentAvailable: this.taskAgentModelOptions(requestedId ?? '', workspaceRoot) !== undefined,
       counters: { ...this.counters },
       subagents: this.coordinator.snapshot(),
+      globalReviewBudget: this.globalReviewBudget.snapshot(this.config.idleReview, deferred, Date.now()),
       ...(owner === undefined ? {} : { current: owner.snapshot() }),
     }
   }
@@ -1454,7 +1539,8 @@ export class MnemonLifecycle {
     if (!isRootAgent(this.ctx.agents, this.ctx.subagents, agent)) return
     const memoryTurn = this.runtimeSource === undefined ? undefined : new AgentMemoryTurn(agent, this.runtimeSource)
     const lifecycle = new MnemonAgentLifecycle(agent, this.coordinator, this.config, this.counters, source, memoryTurn,
-      () => memoryTurn?.excluded ? undefined : this.runtimeSource?.forAgent(agent).directory)
+      () => memoryTurn?.excluded ? undefined : this.runtimeSource?.forAgent(agent).directory,
+      this.globalReviewBudget)
     let dispose: () => unknown
     dispose = agent.ctx.effect(() => {
       const stop = lifecycle.start()
