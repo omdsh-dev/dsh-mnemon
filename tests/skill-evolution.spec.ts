@@ -1445,6 +1445,22 @@ describe('bounded skill review context', () => {
     expect(prompt.length).toBeLessThan(26_000)
   })
 
+  it('limits scope metadata to the visible catalog while retaining loaded skills outside it', () => {
+    const prompt = skillReviewPrompt({
+      steps: [], stats: { turns: 0, toolCalls: 0, toolFailures: 0, skills: ['loaded'] }, score: 0, threshold: 1,
+      loaded: [{ name: 'loaded', root: 'user-dsh', path: '/skills/loaded/SKILL.md', content: '', scope: ['Loaded scope'] }],
+      catalog: Array.from({ length: 100 }, (_, index) => ({
+        name: `workflow-${index}`, description: 'Workflow.', scope: Array(20).fill('x'.repeat(400)), outOfScope: [`excluded-${index}`],
+      })),
+      caseTitles: {}, openSuggestions: [],
+    })
+    expect(prompt).toContain('Loaded scope')
+    expect(prompt).toContain('excluded-79')
+    expect(prompt).not.toContain('excluded-80')
+    expect(prompt).not.toContain('x'.repeat(400))
+    expect(prompt.length).toBeLessThan(40_000)
+  })
+
   it('surfaces declared scope, out-of-scope, and disable-evolution metadata as binding rules and forbids TODO placeholders (#803)', () => {
     expect(SKILL_REVIEW_PERSONA).not.toContain('silently stretched')
     expect(SKILL_REVIEW_PERSONA).toContain('out-of-scope')
