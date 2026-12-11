@@ -70,7 +70,8 @@ export function requireWritableRoot(path: string): void {
   }
 }
 
-export function requireWritableSkill(skill: Pick<SkillSummary, 'rootPath' | 'path'>, allowLinkedUpdates = false): string {
+export function requireWritableSkill(skill: Pick<SkillSummary, 'root' | 'rootPath' | 'path'>, allowLinkedUpdates = false): string {
+  if (skill.root === 'custom') requireWritableRoot(skill.rootPath)
   if (!linkedSkill(skill.rootPath, skill.path)) return skill.path
   if (!allowLinkedUpdates) throw new Error('Linked skills are read-only; edit the original skill in its source repository or use a local copy.')
   return realpathSync(skill.path)
@@ -99,6 +100,12 @@ function resources(directory: string): string[] {
   }
   visit(directory, 0)
   return found
+}
+
+function canonicalSkillPath(path: string): string {
+  let real: string
+  try { real = realpathSync(path) } catch { real = resolve(path) }
+  return process.platform === 'win32' ? real.toLowerCase() : real
 }
 
 export function readCatalog(options: SkillRootOptions): SkillCatalog {
@@ -150,7 +157,7 @@ export function readCatalog(options: SkillRootOptions): SkillCatalog {
         rootPath: root.path,
         path,
         layout,
-        ...(readOnly ? { linked: true, ...(options.allowLinkedUpdates === true ? {} : { readOnly: true }) } : {}),
+        ...(readOnly ? { linked: true, ...(options.allowLinkedUpdates === true && !(root.kind === 'custom' && listed.readOnly) ? {} : { readOnly: true }) } : {}),
         invocation: parsed.skill.invocation,
         hash: sha256(raw),
         bytes: raw.byteLength,
@@ -159,15 +166,12 @@ export function readCatalog(options: SkillRootOptions): SkillCatalog {
       })
     }
   }
-  const canonicalPaths = new Map<string, SkillSummary>()
-  for (const skill of skills) {
-    let real: string
-    try { real = realpathSync(skill.path) } catch { real = resolve(skill.path) }
-    const key = process.platform === 'win32' ? real.toLowerCase() : real
-    const existing = canonicalPaths.get(key)
-    if (existing === undefined || SKILL_ROOT_RANK[skill.root] < SKILL_ROOT_RANK[existing.root]) canonicalPaths.set(key, skill)
-  }
-  const uniqueSkills = [...canonicalPaths.values()]
+  const customFiles = new Set(skills
+    .filter(skill => skill.root === 'custom' && !skill.linked)
+    .map(skill => canonicalSkillPath(skill.path)))
+  const uniqueSkills = customFiles.size === 0 ? skills : skills.filter(skill =>
+    !skill.linked || !customFiles.has(canonicalSkillPath(skill.path)),
+  )
   const winners = new Map<string, SkillSummary>()
   for (const skill of uniqueSkills) {
     const current = winners.get(skill.name)

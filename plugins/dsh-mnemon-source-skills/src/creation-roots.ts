@@ -4,8 +4,7 @@ import { BUILTIN_SKILL_ROOT_KINDS, SKILL_ROOT_KINDS, type BuiltinSkillRootKind, 
 export function isAbsoluteSkillRootPath(value: string): boolean {
   if (value === '' || value.length > 2_000 || value.includes('\0')) return false
   if (value === '~' || value.startsWith('~/') || value.startsWith('~\\')) return true
-  if (isAbsolute(value)) return true
-  return /^[A-Za-z]:[\\/]/u.test(value) || /^\\\\[^\\]+\\[^\\]+/u.test(value)
+  return isAbsolute(value)
 }
 
 export function validateCreationConfig(value: SkillCreationConfig | undefined): SkillCreationConfig | undefined {

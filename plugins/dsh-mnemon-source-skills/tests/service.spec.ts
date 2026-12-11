@@ -1361,6 +1361,17 @@ describe('custom skill root (#753)', () => {
     expect(adopted.skill.path).toBe(join(customDir, 'evolved-custom', 'SKILL.md'))
   })
 
+  it('retains both built-in skill keys when custom roots are disabled', () => {
+    const physical = join(home, 'skills', 'local-guide')
+    write(join(physical, 'SKILL.md'), skill('local-guide'))
+    const projectSkills = join(root, 'project', '.dsh', 'skills')
+    mkdirSync(projectSkills, { recursive: true })
+    symlinkSync(physical, join(projectSkills, 'local-guide'), process.platform === 'win32' ? 'junction' : 'dir')
+    const entries = service().catalog(workspace).skills
+    expect(entries.map(entry => entry.key)).toEqual(['project-dsh:local-guide', 'user-dsh:local-guide'])
+    expect(entries[1]?.shadowedBy).toBe('project-dsh:local-guide')
+  })
+
   it('keeps symlinked customRoot read-only and creates non-destructive customLinks on new custom skills', async () => {
     const physical = join(root, 'real-ssot')
     const linkedCustom = join(root, 'linked-ssot')
@@ -1377,13 +1388,17 @@ describe('custom skill root (#753)', () => {
     const synced = new SkillsService(data, {
       dshHome: home,
       agentsHome: agents,
-      skillRoots: { customRoot: physical, customLinks: ['user-dsh', 'user-agents'], create: ['custom'], default: 'custom' },
+      skillRoots: { customRoot: physical, customLinks: ['project-dsh', 'user-dsh', 'user-agents'], create: ['custom'], default: 'custom' },
     } as never, () => now)
     // Pre-create a conflicting skill in user-agents so customLinks must not overwrite it.
     write(join(agents, 'skills', 'linked-flow', 'SKILL.md'), skill('linked-flow', 'Keep existing'))
     const created = await synced.createSkill(workspace, { name: 'linked-flow', description: 'Primary custom copy' })
     expect(created.root).toBe('custom')
+    expect(lstatSync(join(root, 'project', '.dsh', 'skills', 'linked-flow')).isSymbolicLink()).toBe(true)
     expect(lstatSync(join(home, 'skills', 'linked-flow')).isSymbolicLink()).toBe(true)
+    const updated = await synced.saveSkill(workspace, { key: created.key, expectedHash: created.hash, content: skill('linked-flow', 'Updated custom copy') })
+    expect(updated.key).toBe('custom:linked-flow')
+    expect(readFileSync(join(physical, 'linked-flow', 'SKILL.md'), 'utf8')).toContain('Updated custom copy')
     expect(lstatSync(join(agents, 'skills', 'linked-flow')).isSymbolicLink()).toBe(false)
     expect(readFileSync(join(agents, 'skills', 'linked-flow', 'SKILL.md'), 'utf8')).toContain('Keep existing')
   })

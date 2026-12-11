@@ -1,5 +1,5 @@
 ---
-"dsh-mnemon": minor
+"dsh-mnemon": patch
 "dsh-mnemon-source-skills": minor
 ---
 
