@@ -516,6 +516,9 @@ describe('Skills page', () => {
 
   it('shows a suggestion with its evidence folded, then reviews and adopts its draft', async () => {
     await mutate('review-record', review())
+    const [proposed] = (await management.read('cases', { skill: 'release-notes' })).value as unknown as EvalCase[]
+    expect(proposed!.enabled).toBe(false)
+    await mutate('case-save', { ...proposed, enabled: true })
     const [suggestion] = (await management.read('suggestions', null)).value as Array<{ id: string }>
     page({ seed: `suggestion:${suggestion!.id}`, nonce: 1 })
     expect(await screen.findByText('Group entries by component', { selector: 'p' })).not.toBeNull()
@@ -626,13 +629,16 @@ describe('Skills page', () => {
     expect(screen.getByRole('tab', { name: new RegExp(`^${t('evolution.pending')}`, 'u'), selected: true })).not.toBeNull()
   })
 
-  it('leads from a skill to its tests under 评测, and adds a case by hand beside the ones a review left', async () => {
+  it('leads from a skill to its tests under 评测, confirms a review case, and adds a case by hand beside it', async () => {
     await mutate('review-record', review())
     page({ seed: 'name:release-notes', nonce: 1 })
-    fireEvent.click(await screen.findByRole('button', { name: named(t('tests.title'), t('tests.count', { count: 1 })) }))
+    fireEvent.click(await screen.findByRole('button', { name: named(t('tests.title'), t('tests.count', { count: 0 })) }))
     expect(await screen.findByText('Grouped notes')).not.toBeNull()
     expect(screen.getByRole('tab', { name: t('tab.evals'), selected: true })).not.toBeNull()
-    expect(screen.getByText(t('evals.tested'))).not.toBeNull()
+    const toggle = screen.getByRole('switch', { name: t('tests.enabled', { title: 'Grouped notes' }) })
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(toggle)
+    expect(await screen.findByText(t('evals.tested'))).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: t('tests.add') }))
     const dialog = await screen.findByRole('dialog')
     fireEvent.change(within(dialog).getByLabelText(t('tests.caseTitle')), { target: { value: 'Breaking first' } })
@@ -1055,6 +1061,8 @@ describe('model pickers', () => {
 
   it.each(['skill', 'global', 'default'] as const)('uses the %s backtest model for both sides of a draft comparison', async selection => {
     await mutate('review-record', review())
+    const [proposed] = (await management.read('cases', { skill: 'release-notes' })).value as unknown as EvalCase[]
+    await mutate('case-save', { ...proposed, enabled: true })
     const [suggestion] = (await management.read('suggestions', null)).value as Array<{ id: string }>
     const global = { provider: 'buddy', model: 'deepseek-v4.1-flash' }
     const override = { provider: 'trae', model: 'deepseek-v4.1-flash-1017' }
@@ -1188,6 +1196,8 @@ describe('model pickers', () => {
   it('uses the global runModel or per-skill override on 评测 without rendering a duplicate global picker', async () => {
     settingsSupport.mockReturnValue(true)
     await mutate('review-record', review())
+    const [proposed] = (await management.read('cases', { skill: 'release-notes' })).value as unknown as EvalCase[]
+    await mutate('case-save', { ...proposed, enabled: true })
     const global = { provider: 'buddy', model: 'deepseek-v4.1-flash' }
     const override = { provider: 'trae', model: 'deepseek-v4.1-flash-1017' }
     await mutate('draft-preference', { slot: 'run', model: global })

@@ -18,8 +18,24 @@ export interface ParsedSkill {
   description: string
   whenToUse?: string
   invocation: SkillInvocation
+  evolutionDisabled?: boolean
+  scope?: string[]
+  outOfScope?: string[]
   frontmatter: string
   body: string
+}
+
+function frontmatterStringList(data: Record<string, unknown>, key: string): string[] | undefined {
+  if (!Object.hasOwn(data, key)) return undefined
+  const value = data[key]
+  const raw = typeof value === 'string' ? [value] : Array.isArray(value) ? value : []
+  const items = raw
+    .filter((entry): entry is string => typeof entry === 'string')
+    .map(entry => entry.trim())
+    .filter(Boolean)
+    .slice(0, 20)
+    .map(entry => entry.slice(0, 400))
+  return items.length === 0 ? undefined : items
 }
 
 function frontmatterBoolean(data: Record<string, unknown>, key: string): boolean | undefined {
@@ -65,9 +81,20 @@ export function parseSkill(raw: string): { skill: ParsedSkill } | { problem: str
   } catch (error) {
     return { problem: 'invalid invocation frontmatter: ' + (error instanceof Error ? error.message : String(error)) }
   }
+  let evolutionDisabled: boolean
+  try {
+    evolutionDisabled = frontmatterBoolean(fields, 'disable-evolution') === true
+  } catch (error) {
+    return { problem: 'invalid evolution frontmatter: ' + (error instanceof Error ? error.message : String(error)) }
+  }
+  const scope = frontmatterStringList(fields, 'scope')
+  const outOfScope = frontmatterStringList(fields, 'out-of-scope')
   return {
     skill: {
       name, description, invocation,
+      ...(evolutionDisabled ? { evolutionDisabled: true } : {}),
+      ...(scope === undefined ? {} : { scope }),
+      ...(outOfScope === undefined ? {} : { outOfScope }),
       ...(typeof fields.whenToUse === 'string' && fields.whenToUse.length > 0 ? { whenToUse: fields.whenToUse } : {}),
       frontmatter: split!.frontmatter,
       body: split!.body,

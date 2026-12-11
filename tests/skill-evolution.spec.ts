@@ -10,7 +10,7 @@ import type { HostAgent, HostAgentContext, HostSessionEvent } from '../src/host/
 import { DEFAULT_SKILLS_CONFIG, type ResolvedSkillsConfig } from '../src/host/protocol.ts'
 import { SkillEvolution, type SkillEvolutionHost, type SkillsSourcePort } from '../src/host/skill-evolution.ts'
 import { SubagentStoppedError } from '../src/host/subagent-errors.ts'
-import { gradeCase, parseSkillDraft, parseSkillReview, renderSteps, skillDraftPrompt, skillExecutorPrompt, skillReviewPrompt, SKILL_EXECUTOR_PERSONA, SKILL_REVIEW_PERSONA } from '../src/host/skill-review.ts'
+import { gradeCase, parseSkillDraft, parseSkillReview, renderSteps, skillDraftPrompt, skillExecutorPrompt, skillReviewPrompt, SKILL_DRAFT_PERSONA, SKILL_EXECUTOR_PERSONA, SKILL_REVIEW_PERSONA } from '../src/host/skill-review.ts'
 import { captureTurn, redact, sessionTitle, TrajectoryWindow, turnSkillUses } from '../src/host/skill-trajectory.ts'
 import { sessionLog } from './fixtures/session-log.ts'
 
@@ -505,7 +505,7 @@ describe('skill evolution in the Host', () => {
     expect(skills.pending('session-1')!.turns).toBe(3)
   })
 
-  function automaticHarness(options: { regression?: boolean; incomplete?: boolean; noCases?: boolean; create?: boolean; onDraft?: () => void } = {}) {
+  function automaticHarness(options: { regression?: boolean; incomplete?: boolean; noCases?: boolean; noSeed?: boolean; create?: boolean; onDraft?: () => void } = {}) {
     config = { ...config, evolution: true, autoAdopt: true, autoBacktest: true, idleSeconds: 1, cooldownSeconds: 0, reviewThreshold: 1 }
     const harness = evolution([])
     const skillName = options.create ? 'incident-triage' : 'release-notes'
@@ -528,7 +528,13 @@ describe('skill evolution in the Host', () => {
     })
     harness.skills.watch(agent)
     return { ...harness, prompts, drafts: () => drafts,
-      start: async () => { await endTurn(1, 'Write release notes and group entries by component.'); await vi.advanceTimersByTimeAsync(1500) },
+      start: async () => {
+        if (!options.create && !options.noCases && !options.noSeed) {
+          await source.mutate('case-save', { skillName, title: 'Existing release format', prompt: 'Format v1 notes', checks: [{ text: 'Reads changelog', must: true }], enabled: true })
+        }
+        await endTurn(1, 'Write release notes and group entries by component.')
+        await vi.advanceTimersByTimeAsync(1500)
+      },
       outcome: async () => { const [suggestion] = await source.read<SkillSuggestion[]>('suggestions'); return suggestion },
     }
   }
@@ -1368,6 +1374,33 @@ describe('skill evolution in the Host', () => {
     expect(() => readFileSync(join(refsDir, 'old.md'), 'utf8')).toThrow()
     skills.dispose()
   })
+
+  it('does not auto-adopt or backtest an existing skill update solely on unconfirmed review-generated cases (#803)', async () => {
+    expect(SKILL_DRAFT_PERSONA).not.toContain('leave a clearly marked TODO')
+    expect(SKILL_DRAFT_PERSONA).toContain('never write TODO')
+    const run = automaticHarness({ noSeed: true })
+    await run.start()
+    await vi.waitFor(async () => expect((await run.outcome())?.autoAdoption?.at(-1)).toMatchObject({ stage: 'review', reason: 'no-cases' }), { timeout: 5000 })
+    expect(run.drafts()).toBe(0)
+    const cases = await source.read<EvalCase[]>('cases', { skill: 'release-notes' })
+    expect(cases).toHaveLength(1)
+    expect(cases[0]!.enabled).toBe(false)
+    config = { ...config, autoAdopt: false, autoBacktest: true }
+    await run.skills.draft(source, undefined, { suggestionId: (await run.outcome())!.id })
+    await vi.waitFor(async () => expect((await run.outcome())?.status).toBe('review'))
+    expect(await source.read<BacktestRun[]>('runs', { skill: 'release-notes' })).toHaveLength(0)
+    run.skills.dispose()
+  })
+
+  it('skips automatic updates for a skill that declares disable-evolution: true (#803)', async () => {
+    writeFileSync(join(directory, 'dsh', 'skills', 'release-notes', 'SKILL.md'), '---\nname: release-notes\ndescription: Frozen workflow.\ndisable-evolution: true\n---\n\n1. Read CHANGELOG.md\n')
+    const run = automaticHarness({ noSeed: true })
+    await run.start()
+    expect(run.drafts()).toBe(0)
+    expect(await source.read('suggestions')).toEqual([])
+    expect(await source.read('cases', { skill: 'release-notes' })).toEqual([])
+    run.skills.dispose()
+  })
 })
 
 describe('bounded skill review context', () => {
@@ -1410,5 +1443,57 @@ describe('bounded skill review context', () => {
     expect(prompt).not.toContain('private trajectory payload')
     expect(prompt).not.toContain('private draft payload')
     expect(prompt.length).toBeLessThan(26_000)
+  })
+
+  it('limits scope metadata to the visible catalog while retaining loaded skills outside it', () => {
+    const prompt = skillReviewPrompt({
+      steps: [], stats: { turns: 0, toolCalls: 0, toolFailures: 0, skills: ['loaded'] }, score: 0, threshold: 1,
+      loaded: [{ name: 'loaded', root: 'user-dsh', path: '/skills/loaded/SKILL.md', content: '', scope: ['Loaded scope'] }],
+      catalog: Array.from({ length: 100 }, (_, index) => ({
+        name: `workflow-${index}`, description: 'Workflow.', scope: Array(20).fill('x'.repeat(400)), outOfScope: [`excluded-${index}`],
+      })),
+      caseTitles: {}, openSuggestions: [],
+    })
+    expect(prompt).toContain('Loaded scope')
+    expect(prompt).toContain('excluded-79')
+    expect(prompt).not.toContain('excluded-80')
+    expect(prompt).not.toContain('x'.repeat(400))
+    expect(prompt.length).toBeLessThan(40_000)
+  })
+
+  it('surfaces declared scope, out-of-scope, and disable-evolution metadata as binding rules and forbids TODO placeholders (#803)', () => {
+    expect(SKILL_REVIEW_PERSONA).not.toContain('silently stretched')
+    expect(SKILL_REVIEW_PERSONA).toContain('out-of-scope')
+    expect(SKILL_REVIEW_PERSONA).toContain('evolution=disabled')
+    const reviewPrompt = skillReviewPrompt({
+      steps: [], stats: { turns: 1, toolCalls: 0, toolFailures: 0, skills: ['writing-discipline'] }, score: 1, threshold: 1,
+      loaded: [{
+        name: 'writing-discipline', root: 'user-dsh', path: '/skills/writing-discipline/SKILL.md',
+        content: '---\nname: writing-discipline\ndescription: Writing rules.\n---\n\nKeep sentences direct.\n',
+        evolutionDisabled: true,
+        scope: ['Writing clarity and directness'],
+        outOfScope: ['Product UI layouts and ports'],
+      }],
+      catalog: [{ name: 'writing-discipline', description: 'Writing rules.', evolutionDisabled: true }],
+      caseTitles: {}, openSuggestions: [],
+    })
+    expect(reviewPrompt).toContain('binding metadata')
+    expect(reviewPrompt).toContain('evolution=disabled')
+    expect(reviewPrompt).toContain('scope: Writing clarity and directness')
+    expect(reviewPrompt).toContain('out-of-scope: Product UI layouts and ports')
+
+    const draftPrompt = skillDraftPrompt({
+      skillName: 'writing-discipline', action: 'update',
+      skill: {
+        key: 'user-dsh:writing-discipline', name: 'writing-discipline', description: 'Writing rules.',
+        root: 'user-dsh', rootPath: '/skills', path: '/skills/writing-discipline/SKILL.md', layout: 'bundle',
+        invocation: { modelInvocable: true, userInvocable: true }, hash: 'h1', bytes: 60, modifiedAt: '2026-12-08T00:00:00.000Z',
+        content: '---\nname: writing-discipline\ndescription: Writing rules.\n---\n', frontmatter: '', body: '',
+        scope: ['Writing clarity'], outOfScope: ['Product UI layouts'],
+      },
+      excerpts: [], cases: [], catalog: [], drafts: [],
+    }, [], 'user-dsh')
+    expect(draftPrompt).toContain('scope: Writing clarity')
+    expect(draftPrompt).toContain('out-of-scope: Product UI layouts')
   })
 })
