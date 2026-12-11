@@ -114,7 +114,7 @@ export class AutomaticReviewAdmission {
     for (const controller of this.controllers) controller.abort()
   }
 
-  async check(agent: HostAgent, signal: AbortSignal): Promise<boolean> {
+  async check(agent: HostAgent, signal: AbortSignal, ptcOnly = false): Promise<boolean> {
     const unavailable = (reason: NonNullable<ReviewAccessStatus['reason']>): false => {
       this.statuses.set(agent, { state: 'unavailable', reason, checkedAt: new Date().toISOString() })
       return false
@@ -198,7 +198,7 @@ export class AutomaticReviewAdmission {
       if (standaloneHost !== undefined && (!resultToolVisible(tools, agent) || !resultToolVisible(tools))) {
         return unavailable('handler-not-reached')
       }
-      if (this.prefersCodeMode(tools, probeAgent)) {
+      if ((probeAgent !== undefined && ptcOnly) || this.prefersCodeMode(tools, probeAgent)) {
         const code = await attempt(true)
         if (code === 'available') {
           this.rememberCodeMode(probeAgent, true)

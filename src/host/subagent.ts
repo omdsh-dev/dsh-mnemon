@@ -852,8 +852,8 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
     return !this.resultToolBlocked(parent) && this.reviewTools(parent).some(tool => tool !== 'mnemon_document_search')
   }
 
-  checkReviewAccess(parent: HostAgent, signal: AbortSignal): Promise<boolean> {
-    return this.reviewAdmission.check(parent, signal)
+  checkReviewAccess(parent: HostAgent, signal: AbortSignal, ptcOnly = false): Promise<boolean> {
+    return this.reviewAdmission.check(parent, signal, ptcOnly)
   }
 
   reviewAccessStatus(parent: HostAgent) {

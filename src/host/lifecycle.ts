@@ -251,6 +251,7 @@ class MnemonAgentLifecycle {
   private reviewController: AbortController | undefined
   private reviewRunning = false
   private reviewAccessBlocked = false
+  private ptcOnly = false
   private reviewAdmission: { turn: number; step: number; attempts: number; policy: string | undefined; available: boolean } | undefined
   private lastReviewAt: string | undefined
   private lastReviewAction: string | undefined
@@ -465,6 +466,7 @@ class MnemonAgentLifecycle {
     if (context.signal?.aborted === true || openAgentTurn(this.agent) !== turn) return next()
     await this.memoryTurn?.begin(turn, context.signal)
     const assembled = await next()
+    this.ptcOnly = assembled.sections.some(section => section.name === 'tools:ptc-only' && section.text.trim() !== '')
     return applyMemoryViewGuidance(assembled, this.memoryTurn?.current?.context.view, this.config.routingGuidance, this.agent)
   }
 
@@ -499,7 +501,7 @@ class MnemonAgentLifecycle {
     this.reviewController = controller
     this.reviewRunning = true
     try {
-      const available = await this.coordinator.checkReviewAccess(this.agent, signal)
+      const available = await this.coordinator.checkReviewAccess(this.agent, signal, this.ptcOnly)
       if (signal.aborted || epoch !== this.reviewEpoch || policy !== this.reviewPolicy() || !this.idleReviewAllowed()) return
       this.reviewAccessBlocked = !available
       this.reviewAdmission = { turn: payload.turn, step: payload.step, attempts, policy, available }
