@@ -574,7 +574,6 @@ describe('AutomaticReviewAdmission under DSH 0.2.2 batch Auto review (issue 704)
     const allowed = createRootRegistryAutoHarness(true)
     expect(await allowed.admission.check(allowed.agent, new AbortController().signal)).toBe(true)
     expect(allowed.dispatches).toEqual([
-      { name: 'mnemon_subagent_result', agent: undefined },
       { name: 'run_code', agent: undefined },
     ])
 
@@ -582,6 +581,137 @@ describe('AutomaticReviewAdmission under DSH 0.2.2 batch Auto review (issue 704)
     expect(await hidden.admission.check(hidden.agent, new AbortController().signal)).toBe(false)
     expect(hidden.admission.status(hidden.agent)).toMatchObject({ state: 'unavailable', reason: 'handler-not-reached' })
     expect(hidden.dispatches).toEqual([])
+  })
+
+  it('probes run_code first on known PTC targets and remembers code mode across turns (#818)', async () => {
+    const createScopedBatchHarness = (options: {
+      ptc: boolean
+      preset?: string
+      headerTools?: Array<{ name: string }>
+    }) => {
+      const resultListeners = new Set<ResultListener>()
+      const dispatches: Array<{ name: string; agent: HostAgent | undefined }> = []
+      const openEvents: HostSessionEvent[] = [
+        { type: 'turn/start', seq: 0, data: { turn: 1 } },
+        { type: 'step/start', seq: 1, data: { turn: 1, step: 1 } },
+      ]
+      const admission = new AutomaticReviewAdmission()
+      const tools = {
+        setExecutor: () => undefined,
+        executable: (name: string) => ({ name }),
+        execute: async (batch: { calls: { id: string; name: string; arguments: string }[]; agent?: HostAgent; signal: AbortSignal }) => {
+          const call = batch.calls[0]!
+          dispatches.push({ name: call.name, agent: batch.agent })
+          if (options.ptc && call.name !== 'run_code') {
+            return {
+              results: [{
+                callId: call.id,
+                result: {
+                  isError: true,
+                  error: {
+                    message: `unknown tool "${call.name}": only \`run_code\` is callable directly — call \`${call.name}\` from inside a \`run_code\` program instead`,
+                    info: { code: 'UNKNOWN_TOOL' },
+                  },
+                },
+              }],
+              additionalContexts: [],
+              concluded: false,
+            }
+          }
+          if (!options.ptc && call.name === 'run_code') {
+            return {
+              results: [{
+                callId: call.id,
+                result: { isError: true, error: { message: 'unknown tool "run_code"', info: { code: 'UNKNOWN_TOOL' } } },
+              }],
+              additionalContexts: [],
+              concluded: false,
+            }
+          }
+          const parsed = JSON.parse(call.arguments) as { requestId?: string; code?: string }
+          const args = call.name === 'run_code'
+            ? JSON.parse(parsed.code!.match(/mnemon_subagent_result\((.+)\)$/u)![1]!) as { requestId: string }
+            : parsed
+          const execution = {
+            callId: call.id,
+            rootCallId: call.id,
+            name: 'mnemon_subagent_result',
+            signal: batch.signal,
+            ...(batch.agent === undefined ? {} : { agent: batch.agent }),
+          }
+          const acknowledged = admission.acknowledge(args, execution)
+          const outcome = { isError: !acknowledged }
+          for (const listener of [...resultListeners]) listener(execution, outcome)
+          return { results: [{ callId: call.id, result: outcome }], additionalContexts: [], concluded: false }
+        },
+      }
+      const agent = {
+        id: 'ptc-batch-parent',
+        status: 'running',
+        session: {
+          seq: openEvents.length,
+          header: options.preset === undefined ? undefined : { agentPreset: options.preset },
+          requestHeader: () => options.headerTools === undefined ? undefined : { tools: options.headerTools },
+          snapshotEvents: (from = 0, to = openEvents.length) => openEvents.slice(from, to),
+          eventAt: (seq: number) => openEvents[seq],
+          surface: { nodes: [] },
+        },
+        ctx: {
+          tools,
+          get: (name: string) => name === 'agentPresets' && options.preset !== undefined
+            ? { composedPreset: () => options.preset }
+            : undefined,
+          on: (event: string, listener: (...args: never[]) => unknown) => {
+            if (event !== 'tools/result') return () => undefined
+            resultListeners.add(listener as unknown as ResultListener)
+            return () => { resultListeners.delete(listener as unknown as ResultListener) }
+          },
+          effect: () => () => undefined,
+        },
+      } as unknown as HostAgent
+      return { admission, agent, dispatches }
+    }
+
+    const ptcPreset = createScopedBatchHarness({ ptc: true, preset: 'ptc' })
+    expect(await ptcPreset.admission.check(ptcPreset.agent, new AbortController().signal)).toBe(true)
+    expect(await ptcPreset.admission.check(ptcPreset.agent, new AbortController().signal)).toBe(true)
+    expect(ptcPreset.dispatches).toEqual([
+      { name: 'run_code', agent: ptcPreset.agent },
+      { name: 'run_code', agent: ptcPreset.agent },
+    ])
+
+    const resumedPtc = createScopedBatchHarness({ ptc: true, headerTools: [{ name: 'run_code' }] })
+    expect(await resumedPtc.admission.check(resumedPtc.agent, new AbortController().signal)).toBe(true)
+    expect(resumedPtc.dispatches).toEqual([
+      { name: 'run_code', agent: resumedPtc.agent },
+    ])
+
+    const opaqueCustomPtc = createScopedBatchHarness({ ptc: true, preset: 'custom-code-mode' })
+    expect(await opaqueCustomPtc.admission.check(opaqueCustomPtc.agent, new AbortController().signal)).toBe(true)
+    expect(await opaqueCustomPtc.admission.check(opaqueCustomPtc.agent, new AbortController().signal)).toBe(true)
+    expect(opaqueCustomPtc.dispatches).toEqual([
+      { name: 'mnemon_subagent_result', agent: opaqueCustomPtc.agent },
+      { name: 'run_code', agent: opaqueCustomPtc.agent },
+      { name: 'run_code', agent: opaqueCustomPtc.agent },
+    ])
+
+    const nativeNamedPtc = createScopedBatchHarness({ ptc: false, preset: 'ptc' })
+    expect(await nativeNamedPtc.admission.check(nativeNamedPtc.agent, new AbortController().signal)).toBe(true)
+    expect(await nativeNamedPtc.admission.check(nativeNamedPtc.agent, new AbortController().signal)).toBe(true)
+    expect(nativeNamedPtc.dispatches).toEqual([
+      { name: 'run_code', agent: nativeNamedPtc.agent },
+      { name: 'mnemon_subagent_result', agent: nativeNamedPtc.agent },
+      { name: 'mnemon_subagent_result', agent: nativeNamedPtc.agent },
+    ])
+
+    const autoRootPtc = createBatchAutoHarness({ rootPtc: true })
+    expect(await autoRootPtc.admission.check(autoRootPtc.agent, new AbortController().signal)).toBe(true)
+    expect(await autoRootPtc.admission.check(autoRootPtc.agent, new AbortController().signal)).toBe(true)
+    expect(autoRootPtc.dispatches).toEqual([
+      { name: 'mnemon_subagent_result', agent: undefined },
+      { name: 'run_code', agent: undefined },
+      { name: 'run_code', agent: undefined },
+    ])
   })
 })
 

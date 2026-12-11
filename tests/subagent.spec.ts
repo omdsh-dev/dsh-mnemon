@@ -2671,4 +2671,52 @@ describe('What delegated children read', () => {
       await contributions.dispose()
     }
   })
+
+  it('gives unconditional run_code completion instructions on DSH 0.2.2 setExecutor PTC sessions (#818)', async () => {
+    const base = parent()
+    const executorTools = {
+      setExecutor: () => () => {},
+      executable: (name: string) => ({ name }),
+      get: (name: string) => name === 'run_code' ? undefined : { name },
+    }
+    const headerPtcOwner = {
+      ...base,
+      session: { ...base.session, requestHeader: () => ({ tools: [{ name: 'run_code' }] }) },
+      ctx: { ...base.ctx, tools: executorTools },
+    } as unknown as HostAgent
+    const presetPtcOwner = {
+      ...base,
+      session: { ...base.session, header: { agentPreset: 'ptc' } },
+      ctx: {
+        ...base.ctx,
+        tools: executorTools,
+        get: (name: string) => name === 'agentPresets' ? { composedPreset: () => 'ptc' } : undefined,
+      },
+    } as unknown as HostAgent
+
+    const reviewHost = subagents({ summary: 'Reviewed.', action: 'skipped', memoryBodyIds: [], documentIds: [] }, 'completed', ['spawn', 'fork'])
+    const reviewTools = toolRegistry()
+    const reviewCoordinator = new MnemonSubagentCoordinator(reviewTools.withReviewPublication(reviewHost.value), runtimeSource(), reviewTools.value)
+    const registered = new Map([
+      'mnemon_memory_bodies', 'mnemon_recall', 'mnemon_remember',
+      'mnemon_document_search', 'mnemon_runtime_memory', 'mnemon_document_create',
+    ].map(name => [name, true]))
+    reviewCoordinator.trackRegisteredTools(registered)
+    await reviewCoordinator.review(headerPtcOwner, new AbortController().signal)
+
+    const writeHost = subagents({ summary: 'Stored.', action: 'stored', memoryBodyIds: [], documentIds: [] }, 'completed', ['spawn', 'fork'])
+    const writeTools = toolRegistry()
+    const writeCoordinator = new MnemonSubagentCoordinator(writeTools.withReviewPublication(writeHost.value), runtimeSource(), writeTools.value)
+    writeCoordinator.trackRegisteredTools(registered)
+    await writeCoordinator.remember(presetPtcOwner, { content: 'Use run_code in PTC preset.' }, new AbortController().signal)
+
+    const reviewPersonaText = (reviewHost.start.mock.calls[0] as unknown as [string, { persona: string }])[1].persona
+    const writePersonaText = (writeHost.start.mock.calls[0] as unknown as [string, { persona: string }])[1].persona
+    for (const text of [reviewPersonaText, writePersonaText]) {
+      expect(text).toContain('Use run_code for every Mnemon tool call.')
+      expect(text).toContain('await tools.mnemon_subagent_result')
+      expect(text).not.toContain('exactly two closing braces')
+      expect(text).not.toContain('When your only listed tool is `run_code`')
+    }
+  })
 })
