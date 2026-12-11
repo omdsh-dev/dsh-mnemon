@@ -54,7 +54,7 @@ type ComponentChannel<Mode extends 'read' | 'write'> = Mode extends 'read' ? typ
 interface TurnActivityCacheEntry {
   cursor: number
   activities: Map<number, TurnMemoryActivity>
-  inFlight?: Promise<TurnMemoryActivitySnapshot>
+  inFlight?: Promise<ReadonlyMap<number, TurnMemoryActivity>>
 }
 
 const MAX_TURN_ACTIVITY_SESSIONS = 32
@@ -81,7 +81,7 @@ function touchTurnActivityEntry(
   }
 }
 
-async function loadTurnActivities(connection: ClientConnectionHandle, sessionId: string | undefined, requiredCursor: number): Promise<TurnMemoryActivitySnapshot> {
+async function loadTurnActivities(connection: ClientConnectionHandle, sessionId: string | undefined, requiredCursor: number): Promise<ReadonlyMap<number, TurnMemoryActivity>> {
   let sessions = turnActivityCache.get(connection)
   if (sessions === undefined) {
     sessions = new Map()
@@ -93,19 +93,21 @@ async function loadTurnActivities(connection: ClientConnectionHandle, sessionId:
     entry = { cursor: -1, activities: new Map() }
   }
   touchTurnActivityEntry(sessions, key, entry)
-  if (entry.cursor >= requiredCursor) return { cursor: entry.cursor, activities: [...entry.activities.values()] }
+  if (entry.cursor >= requiredCursor) return entry.activities
   if (entry.inFlight !== undefined) {
-    const snapshot = await entry.inFlight
-    return snapshot.cursor >= requiredCursor ? snapshot : loadTurnActivities(connection, sessionId, requiredCursor)
+    const activities = await entry.inFlight
+    return entry.cursor >= requiredCursor ? activities : loadTurnActivities(connection, sessionId, requiredCursor)
   }
 
   const request = callMnemonRpc(connection, MNEMON_READ_CHANNEL, 'turn-activities', sessionId === undefined ? {} : { sessionId })
     .then(response => {
       if (!response.ok) throw new Error(response.error.message)
       const snapshot = response.value as TurnMemoryActivitySnapshot
+      const activities = new Map<number, TurnMemoryActivity>()
+      for (const activity of snapshot.activities) activities.set(activity.turn, activity)
       entry!.cursor = snapshot.cursor
-      entry!.activities = new Map(snapshot.activities.map(activity => [activity.turn, activity]))
-      return snapshot
+      entry!.activities = activities
+      return activities
     })
     .finally(() => { delete entry!.inFlight })
   entry.inFlight = request
@@ -182,8 +184,8 @@ export class MnemonClient {
   }
 
   async turnActivity(turn: number, cursor = 0): Promise<TurnMemoryActivity | null> {
-    const snapshot = await loadTurnActivities(this.connection, this.sessionId, cursor)
-    return snapshot.activities.find(activity => activity.turn === turn) ?? null
+    const activities = await loadTurnActivities(this.connection, this.sessionId, cursor)
+    return activities.get(turn) ?? null
   }
 
   skillActivity(): Promise<SkillActivitySnapshot> {

@@ -86,6 +86,10 @@ export function useWorkspaceNavigation(options: {
   useLayoutEffect(() => { resetViewportScroll() }, [viewContextKey, page, resetViewportScroll])
   const [navigationInput, setNavigationInput] = useState<{ page: string; value: JsonValue } | undefined>()
   const openTab = useCallback((next: Page) => { setNavigationInput(undefined); setPage(next) }, [])
+  const visibleSet = useMemo(() => new Set(visibleSourcePages), [visibleSourcePages])
+  const visibleById = useMemo(() => new Map(visibleSourcePages.map(entry => [entry.id, entry])), [visibleSourcePages])
+  const pageEntryById = useMemo(() => new Map(sourcePageEntries.map(entry => [entry.id, entry])), [sourcePageEntries])
+  const managedTypeSet = useMemo(() => new Set(managedSourceTypes.map(([sourceTypeId]) => sourceTypeId)), [managedSourceTypes])
   const sourceNavigationEntries = useMemo<SourceNavigationEntry[]>(() => {
     const entries: SourceNavigationEntry[] = []
     const stopped = (sourceTypeId: string, label: string): SourceNavigationEntry => ({
@@ -99,27 +103,30 @@ export function useWorkspaceNavigation(options: {
       return sourceName(sourceTypeId, label)
     }
     for (const entry of sourcePageEntries) {
+      const { sourceTypeId } = entry
       const primary = entry.navigation?.primary ?? true
-      if (visibleSourcePages.includes(entry)) {
+      if (visibleSet.has(entry)) {
         entries.push({
-          id: entry.id, page: sourcePage(entry.id), sourceTypeId: entry.sourceTypeId, label: primary ? tabName(entry.sourceTypeId, entry.label) : entry.label,
-          detail: entry.navigation?.detail ?? entry.sourceTypeId, group: entry.navigation?.group ?? 'sources',
+          id: entry.id, page: sourcePage(entry.id), sourceTypeId, label: primary ? tabName(sourceTypeId, entry.label) : entry.label,
+          detail: entry.navigation?.detail ?? sourceTypeId, group: entry.navigation?.group ?? 'sources',
           glyph: entry.navigation?.glyph ?? '◇', primary,
         })
-      } else if (stoppedTypes.has(entry.sourceTypeId) && !stoppedShown.has(entry.sourceTypeId) && primary) {
-        stoppedShown.add(entry.sourceTypeId)
-        entries.push(stopped(entry.sourceTypeId, tabName(entry.sourceTypeId, entry.label)))
+      } else if (stoppedTypes.has(sourceTypeId) && !stoppedShown.has(sourceTypeId) && primary) {
+        stoppedShown.add(sourceTypeId)
+        entries.push(stopped(sourceTypeId, tabName(sourceTypeId, entry.label)))
       }
     }
     for (const sourceTypeId of stoppedTypes) {
       if (!stoppedShown.has(sourceTypeId) && dashboard !== null && sourceOf(dashboard, sourceTypeId) !== undefined) entries.push(stopped(sourceTypeId, sourceName(sourceTypeId)))
     }
-    entries.push(...managedSourceTypes.map(([sourceTypeId, instances]) => ({
-      id: 'management:' + sourceTypeId, page: managedSourcePage(sourceTypeId), sourceTypeId,
-      label: sourceName(sourceTypeId, instances[0]!.management.label), detail: sourceTypeId, group: 'sources' as const, glyph: '◇', primary: true,
-    })))
-    return entries.filter(entry => entry.sourceTypeId === undefined || !disabledTypes.has(entry.sourceTypeId))
-  }, [dashboard, disabledTypes, managedSourceTypes, sourceName, sourcePageEntries, stoppedTypes, visibleSourcePages])
+    for (const [sourceTypeId, instances] of managedSourceTypes) {
+      entries.push({
+        id: 'management:' + sourceTypeId, page: managedSourcePage(sourceTypeId), sourceTypeId,
+        label: sourceName(sourceTypeId, instances[0]!.management.label), detail: sourceTypeId, group: 'sources', glyph: '◇', primary: true,
+      })
+    }
+    return disabledTypes.size === 0 ? entries : entries.filter(entry => entry.sourceTypeId === undefined || !disabledTypes.has(entry.sourceTypeId))
+  }, [dashboard, disabledTypes, managedSourceTypes, sourceName, sourcePageEntries, stoppedTypes, visibleSet])
 
   useEffect(() => {
     if (isDisabled(page)) {
@@ -132,17 +139,17 @@ export function useWorkspaceNavigation(options: {
     const managedTypeId = managedSourceTypeId(page)
     const stoppedTypeId = stoppedSourceTypeId(page)
     const whileStopped = (sourceTypeId: string | undefined): Page => sourceTypeId !== undefined && stoppedTypes.has(sourceTypeId) ? stoppedSourcePage(sourceTypeId) : home
-    if (entryId !== undefined && !visibleSourcePages.some(entry => entry.id === entryId)) {
-      setPage(whileStopped(sourcePageEntries.find(entry => entry.id === entryId)?.sourceTypeId))
-    } else if (managedTypeId !== undefined && !managedSourceTypes.some(([sourceTypeId]) => sourceTypeId === managedTypeId)) {
+    if (entryId !== undefined && !visibleById.has(entryId)) {
+      setPage(whileStopped(pageEntryById.get(entryId)?.sourceTypeId))
+    } else if (managedTypeId !== undefined && !managedTypeSet.has(managedTypeId)) {
       setPage(whileStopped(managedTypeId))
     } else if (stoppedTypeId !== undefined && !stoppedTypes.has(stoppedTypeId)) {
       const resumed = visibleSourcePages.find(entry => entry.sourceTypeId === stoppedTypeId && (entry.navigation?.primary ?? true))
       setPage(resumed !== undefined ? sourcePage(resumed.id)
-        : managedSourceTypes.some(([sourceTypeId]) => sourceTypeId === stoppedTypeId) ? managedSourcePage(stoppedTypeId) : home)
+        : managedTypeSet.has(stoppedTypeId) ? managedSourcePage(stoppedTypeId) : home)
       showWorkspaceToast({ text: t('feedback.layerResumed', { layer: sourceName(stoppedTypeId, resumed?.label) }), tone: 'success' })
     }
-  }, [isDisabled, managedSourceTypes, page, sourcePageEntries, stoppedTypes, visibleSourcePages, sourceCatalog, showWorkspaceToast, sourceName, t, home])
+  }, [isDisabled, managedTypeSet, page, pageEntryById, stoppedTypes, visibleById, visibleSourcePages, sourceCatalog, showWorkspaceToast, sourceName, t, home])
 
   useLayoutEffect(() => { setNavigationInput(undefined) }, [viewContextKey])
 

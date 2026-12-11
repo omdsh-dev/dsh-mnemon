@@ -95,11 +95,17 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
   }
 
   const restOf = (entry: MnemonReviewEntry): number[] => {
-    const done = entry.appliedOperations ?? []
-    return entry.operations.map((_operation, index) => index).filter(index => !done.includes(index))
+    const done = entry.appliedOperations
+    if (done === undefined || done.length === 0) return entry.operations.map((_operation, index) => index)
+    const doneSet = new Set(done)
+    const remaining: number[] = []
+    for (let index = 0; index < entry.operations.length; index += 1) {
+      if (!doneSet.has(index)) remaining.push(index)
+    }
+    return remaining
   }
 
-  const selectionOf = (entry: MnemonReviewEntry): number[] => chosen[entry.id] ?? restOf(entry)
+  const selectionOf = (entry: MnemonReviewEntry, remaining?: number[]): number[] => chosen[entry.id] ?? remaining ?? restOf(entry)
 
   const keep = (entry: MnemonReviewEntry, next: number[]): void => {
     setChosen(previous => ({ ...previous, [entry.id]: next.sort((left, right) => left - right) }))
@@ -107,7 +113,8 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
 
   const toggle = (entry: MnemonReviewEntry, index: number): void => {
     const current = selectionOf(entry)
-    keep(entry, current.includes(index) ? current.filter(item => item !== index) : [...current, index])
+    const selectedSet = new Set(current)
+    keep(entry, selectedSet.has(index) ? current.filter(item => item !== index) : [...current, index])
   }
 
   const runReconcile = (): void => {
@@ -153,12 +160,22 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
   const entries = ledger?.entries ?? []
   const pending = ledger?.pending ?? 0
   const finished = (entry: MnemonReviewEntry): boolean => (entry.appliedOperations ?? []).length >= entry.operations.length
-  const history = entries.filter(entry => entry.status === 'accepted'
-    && (finished(entry) || (entry.appliedAt !== undefined && entry.appliedOperations === undefined)))
-  const current = entries.filter(entry => !history.includes(entry))
+  const history: MnemonReviewEntry[] = []
+  const current: MnemonReviewEntry[] = []
+  for (const entry of entries) {
+    if (entry.status === 'accepted' && (finished(entry) || (entry.appliedAt !== undefined && entry.appliedOperations === undefined))) {
+      history.push(entry)
+    } else {
+      current.push(entry)
+    }
+  }
   const renderEntry = (entry: MnemonReviewEntry): JSX.Element => {
     const open = openId === entry.id
-    const selection = selectionOf(entry)
+    const remaining = restOf(entry)
+    const selection = selectionOf(entry, remaining)
+    const appliedCount = entry.appliedOperations?.length ?? 0
+    const appliedSet = open ? new Set(entry.appliedOperations) : undefined
+    const selectedSet = open && entry.status === 'accepted' ? new Set(selection) : undefined
     return <div key={entry.id} className={css.reviewEntry} data-status={entry.status}>
       <header>
         <div className={css.reviewTitle}>
@@ -177,7 +194,7 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
             onClick={() => { apply(entry) }}>
             {busy === entry.id
               ? t('review.applying')
-              : selection.length > 0 && selection.length < restOf(entry).length ? t('review.applyCount', { count: selection.length }) : t('review.apply')}</Button>}
+              : selection.length > 0 && selection.length < remaining.length ? t('review.applyCount', { count: selection.length }) : t('review.apply')}</Button>}
           {entry.status !== 'pending' && <Button variant="ghost" size="sm" disabled={busy !== null}
             onClick={() => { submit(entry.id, api => api.reopenReview(entry.id)) }}>{t('review.reopen')}</Button>}
         </div>
@@ -185,7 +202,7 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
       <small>{t('review.meta', { count: entry.operations.length, machine: entry.machine.label, time: stamp(entry.createdAt) })}</small>
       {entry.foreignMachines.length > 0 && <small>{t('review.foreign', { machines: entry.foreignMachines.join(', ') })}</small>}
       {entry.appliedAt !== undefined && <small className={css.syncSuccess}>{t('review.appliedAt', { time: stamp(entry.appliedAt) })}</small>}
-      {(entry.appliedOperations ?? []).length > 0 && <small>{t('review.appliedCount', { count: (entry.appliedOperations ?? []).length, total: entry.operations.length })}</small>}
+      {appliedCount > 0 && <small>{t('review.appliedCount', { count: appliedCount, total: entry.operations.length })}</small>}
       {entry.failure !== undefined && <p className={css.error} role="alert">{t('review.applyFailed', { error: entry.failure })}</p>}
       {entry.status === 'rejected' && <small>{t('review.rejectedHint')}</small>}
       <Reveal>{open && <div className={css.reviewDetails}>
@@ -193,28 +210,31 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
         {entry.status === 'accepted' && <div className={css.reviewSelection}>
           <small>{t('review.selectHint')}</small>
           <div className={css.rowActions}>
-            <span className={css.reviewSelected}>{t('review.selected', { count: selection.length, total: restOf(entry).length })}</span>
+            <span className={css.reviewSelected}>{t('review.selected', { count: selection.length, total: remaining.length })}</span>
             <Button variant="ghost" size="sm" disabled={busy !== null}
-              onClick={() => { keep(entry, restOf(entry)) }}>{t('review.selectAll')}</Button>
+              onClick={() => { keep(entry, remaining) }}>{t('review.selectAll')}</Button>
             <Button variant="ghost" size="sm" disabled={busy !== null}
               onClick={() => { keep(entry, []) }}>{t('review.selectNone')}</Button>
           </div>
         </div>}
         <ol className={css.reviewOperations}>
-          {entry.operations.map((operation, index) => <li key={index} data-applied={(entry.appliedOperations ?? []).includes(index)}>
-            {(entry.appliedOperations ?? []).includes(index)
-              ? <span>{operationText(t, operation)}</span>
-              : entry.status === 'accepted'
-                ? <Checkbox
-                    className={css.reviewOperationCheckbox}
-                    checked={selection.includes(index)}
-                    disabled={busy !== null}
-                    label={operationText(t, operation)}
-                    onChange={() => { toggle(entry, index) }}
-                  />
-                : <span>{operationText(t, operation)}</span>}
-            <small>{operation.reason}</small>
-          </li>)}
+          {entry.operations.map((operation, index) => {
+            const isApplied = appliedSet!.has(index)
+            return <li key={index} data-applied={isApplied}>
+              {isApplied
+                ? <span>{operationText(t, operation)}</span>
+                : entry.status === 'accepted'
+                  ? <Checkbox
+                      className={css.reviewOperationCheckbox}
+                      checked={selectedSet!.has(index)}
+                      disabled={busy !== null}
+                      label={operationText(t, operation)}
+                      onChange={() => { toggle(entry, index) }}
+                    />
+                  : <span>{operationText(t, operation)}</span>}
+              <small>{operation.reason}</small>
+            </li>
+          })}
         </ol>
         <div className={css.reviewOpinions}>
           <strong>{t('review.opinions')}</strong>

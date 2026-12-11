@@ -55,7 +55,8 @@ export function SyncHistoryDialog({ client, repoUrl, credential, t, onClose }: S
       const page = await client.syncBackups(limit)
       setHistory(current => {
         if (current === null || limit === undefined) return page
-        const fresh = page.commits.filter(commit => !current.commits.some(held => held.commit === commit.commit))
+        const heldCommits = new Set(current.commits.map(held => held.commit))
+        const fresh = page.commits.filter(commit => !heldCommits.has(commit.commit))
         if (fresh.length === 0) setCapped(true)
         return { ...page, commits: [...current.commits, ...fresh] }
       })

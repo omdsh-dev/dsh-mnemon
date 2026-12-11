@@ -1,11 +1,24 @@
-import { useCallback, useId, useMemo, useState, type JSX, type ReactNode } from 'react'
+import { memo, useCallback, useId, useMemo, useState, type JSX, type ReactNode } from 'react'
 import { IconChevronDownOutlineRegular, IconLinkOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular, StateDot, Switch, Tag, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MemoryCompositionStatus } from '../host/protocol.ts'
 import type { MemoryPluginEntryView, MemoryPluginPreference, MemoryViewDashboard } from '../host/view-protocol.ts'
 import { componentCopy, isExperimental, nameList } from './component-copy.ts'
 import type { RowHeadTargets } from './row-head.tsx'
 import { ComponentDetails, ComponentPage, MainChoice, type ComponentDetailsProps, type ComponentState } from './component-details.tsx'
-import { componentModel, enhancementApplies, layerOf, mainPlan, relationsOf, sourceOf, switchPlan, unmetRequirements, type MemoryComponentModel, type SwitchPlan } from './component-model.ts'
+import {
+  componentModel,
+  enhancementApplies,
+  entriesById,
+  entryByPackage,
+  indexedLayerOf,
+  mainPlan,
+  relationsOf,
+  sourceOf,
+  switchPlan,
+  unmetRequirements,
+  type MemoryComponentModel,
+  type SwitchPlan,
+} from './component-model.ts'
 import { ActionButton, Callout, Reveal, TARGET } from './feedback.tsx'
 import { MnemonTooltip } from './tooltip.tsx'
 import type { MnemonKey, MnemonTranslate } from './locales.ts'
@@ -129,16 +142,17 @@ interface BoardItem {
   checked: boolean
   disabled: boolean
   target: string
+  onOpen: (() => void) | undefined
   onSwitch: (on: boolean) => void
 }
 
-function BoardRow(props: { item: BoardItem; configurable: boolean; t: MnemonTranslate; onOpen: (() => void) | undefined }): JSX.Element {
+const BoardRow = memo(function BoardRow(props: { item: BoardItem; configurable: boolean; t: MnemonTranslate }): JSX.Element {
   const { item, t } = props
   return <div className={css.boardRow} {...{ [TARGET]: item.target }}>
     <div className={css.boardRowLine}>
       <div className={css.settingCopy}>
         <span className={css.boardRowTitle}>
-          {props.onOpen === undefined ? <strong>{item.label}</strong> : <PageLink label={item.label} onOpen={props.onOpen} />}
+          {item.onOpen === undefined ? <strong>{item.label}</strong> : <PageLink label={item.label} onOpen={item.onOpen} />}
           {item.entry !== undefined && isExperimental(item.entry) && <Tag tone="info">{t('board.experimental')}</Tag>}
         </span>
         {item.hint !== '' && <small>{item.hint}</small>}
@@ -146,12 +160,12 @@ function BoardRow(props: { item: BoardItem; configurable: boolean; t: MnemonTran
       </div>
       <div className={css.boardControl}>
         {item.state !== undefined && <StateLabel state={item.state} />}
-        {props.onOpen !== undefined && props.configurable && <SettingsGear label={t('options.aria', { component: item.label })} onOpen={props.onOpen} />}
+        {item.onOpen !== undefined && props.configurable && <SettingsGear label={t('options.aria', { component: item.label })} onOpen={item.onOpen} />}
         <Switch className={css.switch} checked={item.checked} label={item.label} disabled={item.disabled} onChange={item.onSwitch} />
       </div>
     </div>
   </div>
-}
+})
 
 function StateLabel(props: { state: ComponentState }): JSX.Element {
   const { state } = props
@@ -191,26 +205,244 @@ export function compositionUnavailable(view: View, system: MemoryCompositionStat
 }
 
 export function CompositionBoard(props: CompositionBoardProps): JSX.Element | null {
-  const { view, system, t, language } = props
+  const { view, system, t, language, layers, readOnly } = props
   const localePreference = useLocalePreference(language)
   const instance = useId()
   const [layerPending, setLayerPending] = useState<{ layerId: string; on: boolean } | null>(null)
   const ownPages = usePageTrail()
   const pages = props.pages ?? ownPages
+  const openPage = pages.open
   const [othersOpen, setOthersOpen] = useState(false)
   const [query, setQuery] = useState('')
   const dashboard = view.state.dashboard
-  const componentsUnavailable = dashboardUnavailable(view)
-  const pageMode = props.page !== undefined
-  if (pageMode && componentsUnavailable) return <p className={css.boardEmpty} role="status">{t('board.componentsUnavailable')}</p>
-  if (compositionUnavailable(view, system)) return null
-  const name: Name = entry => componentCopy(entry, localePreference).label
-  const model = dashboard === null ? undefined : componentModel(dashboard)
   const working = view.state.working
-  const changing = new Map(working === null ? [] : switchedEntries(working.before, working.after).map(entry => [entry.entryId, entry.enabled]))
-  const busy = working !== null || layerPending !== null || props.readOnly
+  const viewStatus = view.state.status
+  const store = view.store
+  const componentsUnavailable = dashboard === null && viewStatus === 'unavailable'
+  const unavailable = componentsUnavailable && system === null
+  const pageMode = props.page !== undefined
+  const busy = working !== null || layerPending !== null || readOnly
   const locked = busy || dashboard?.writable !== true
-  const selectedRunning = model !== undefined && model.selected !== undefined && model.selected === model.composing
+  const name: Name = useCallback(entry => componentCopy(entry, localePreference).label, [localePreference])
+
+  const board = useMemo(() => {
+    if ((pageMode && componentsUnavailable) || unavailable) return undefined
+    const model = dashboard === null ? undefined : componentModel(dashboard)
+    if (model === undefined && !componentsUnavailable) return undefined
+    const changing = new Map<string, boolean>()
+    if (working !== null) {
+      for (const switched of switchedEntries(working.before, working.after)) {
+        changing.set(switched.entryId, switched.enabled)
+      }
+    }
+    const selectedRunning = model !== undefined && model.selected !== undefined && model.selected === model.composing
+    const pendingText = (on: boolean): string => t(on ? 'board.turningOn' : 'board.turningOff')
+    const currentView: View = { store, state: { status: viewStatus, dashboard, working, failure: null, change: null } }
+    const problem: Problem | undefined = model === undefined
+      ? { tone: 'idle', text: t('board.componentsUnavailable'), actions: [] }
+      : working === null ? problemOf({ ...props, view: currentView }, model, dashboard!, name) : undefined
+
+    const relationsFor = (entry: MemoryPluginEntryView): Relation[] => {
+      const relations = relationsOf(dashboard!, entry)
+      const chips: Relation[] = []
+      for (const need of relations.needs) {
+        if (need.providers.length !== 1) continue
+        const other = need.providers[0]!
+        const otherName = name(other)
+        chips.push({
+          key: 'needs:' + other.entryId,
+          name: otherName,
+          on: other.enabled,
+          title: t('board.relationNeeds', { component: otherName }),
+          open: () => openPage(other.entryId, 'configuration'),
+        })
+      }
+      for (const other of relations.neededBy) {
+        const otherName = name(other)
+        chips.push({
+          key: 'by:' + other.entryId,
+          name: otherName,
+          on: true,
+          title: t('board.relationNeededBy', { component: otherName }),
+          open: () => openPage(other.entryId, 'configuration'),
+        })
+      }
+      return chips
+    }
+
+    const itemByEntry = new Map<MemoryPluginEntryView, BoardItem>()
+    const componentItem = (entry: MemoryPluginEntryView, target: string, isSource: boolean, isExtension: boolean): BoardItem => {
+      const copy = componentCopy(entry, localePreference)
+      const pending = changing.get(entry.entryId)
+      const unmet = unmetRequirements(dashboard!, entry)
+      const togglePlan = switchPlan(dashboard!, entry, !entry.enabled)
+      const missing = !entry.enabled && unmet.some(item => item.providers.length === 0)
+      let state: ComponentState | undefined
+      if (pending !== undefined) {
+        state = { text: pendingText(pending), pending: true }
+      } else if (!entry.enabled) {
+        state = isSource ? { tone: 'idle', text: t('board.off') } : undefined
+      } else if (unmet[0] !== undefined) {
+        const provider = unmet[0].providers[0]
+        state = { tone: 'warning', text: provider === undefined ? t('board.needsMissing') : t('board.needs', { component: name(provider) }) }
+      } else if (!entry.active) {
+        state = { tone: 'warning', text: t('board.notRunning') }
+      } else if (isExtension && !enhancementApplies(entry, model!.composing)) {
+        state = { tone: 'idle', text: t('board.unused') }
+      } else if (isSource && togglePlan.blocked === 'last-source') {
+        state = { tone: 'done', text: t('board.lastSource') }
+      } else {
+        state = { tone: 'done', text: t('board.running') }
+      }
+      const entryId = entry.entryId
+      const item: BoardItem = {
+        key: entryId,
+        entry,
+        label: copy.label,
+        hint: copy.hint,
+        relations: relationsFor(entry),
+        state,
+        checked: pending ?? entry.enabled,
+        target,
+        disabled: locked || !entry.writable || !selectedRunning || missing || togglePlan.blocked !== undefined,
+        onOpen: () => openPage(entryId, 'configuration'),
+        onSwitch: next => { void switchComponent(store, dashboard!, entry, next) },
+      }
+      itemByEntry.set(entry, item)
+      return item
+    }
+
+    const sources: MemoryPluginEntryView[] = []
+    const sourceByComponentKey = new Map<string, MemoryPluginEntryView>()
+    const others: Array<{ entry: MemoryPluginEntryView; roles: readonly string[]; isExtension: boolean }> = []
+    const roleSet = new Set<string>()
+    for (const entry of dashboard?.entries ?? []) {
+      const entryRoles = entry.roles
+      let isStrategy = false
+      let isSource = false
+      let isExtension = false
+      let primaryOtherRole: string | undefined
+      for (const role of entryRoles) {
+        if (role === 'strategy') isStrategy = true
+        else if (role === 'source') isSource = true
+        else {
+          if (role === 'strategy-extension') isExtension = true
+          primaryOtherRole ??= role
+        }
+      }
+      if (isSource) {
+        sources.push(entry)
+        sourceByComponentKey.set('component:' + entry.entryId, entry)
+      } else if (!isStrategy && primaryOtherRole !== undefined) {
+        roleSet.add(primaryOtherRole)
+        others.push({ entry, roles: entryRoles, isExtension })
+      }
+    }
+
+    const systemSourceByType = new Map<string, NonNullable<MemoryCompositionStatus['sources']>[number]>()
+    for (const source of system?.sources ?? []) {
+      if (!systemSourceByType.has(source.sourceTypeId)) systemSourceByType.set(source.sourceTypeId, source)
+    }
+
+    const layerIds = Object.keys(system?.configuration.layers ?? {})
+    const sourceKeys = new Set<string>(layerIds)
+    for (const entry of sources) {
+      sourceKeys.add(indexedLayerOf(dashboard!, entry) ?? 'component:' + entry.entryId)
+    }
+
+    const sourceItems: BoardItem[] = []
+    for (const key of sourceKeys) {
+      const layerId = key.startsWith('component:') ? undefined : key
+      const component = layerId === undefined
+        ? sourceByComponentKey.get(key)
+        : dashboard === null ? undefined : sourceOf(dashboard, layerId)
+      if (layerId === undefined) {
+        sourceItems.push(componentItem(component!, key, true, false))
+        continue
+      }
+      const saved = system?.configuration.layers[layerId]?.enabled !== false
+      const pending = layerPending !== null && layerPending.layerId === layerId ? layerPending.on : undefined
+      const run = (next: boolean): void => {
+        if (component === undefined || !component.writable || !saved) setLayerPending({ layerId, on: next })
+        void switchLayer(currentView, system, layers, layerId, next).finally(() => setLayerPending(current => current?.layerId === layerId ? null : current))
+      }
+      if (component !== undefined) {
+        const base = componentItem(component, 'layer:' + layerId, true, false)
+        const adjusted: BoardItem = {
+          ...base,
+          onSwitch: run,
+          checked: pending ?? (saved && base.checked),
+          state: pending !== undefined ? { text: pendingText(pending), pending: true } : !saved ? { tone: 'idle', text: t('board.off') } : base.state,
+          disabled: busy || (base.disabled && component.writable && saved),
+        }
+        itemByEntry.set(component, adjusted)
+        sourceItems.push(adjusted)
+        continue
+      }
+      const systemSource = systemSourceByType.get(layerId)
+      const running = systemSource !== undefined
+      const label = systemSource?.management.label ?? layerId
+      sourceItems.push({
+        key,
+        entry: undefined,
+        label,
+        hint: '',
+        relations: [],
+        target: 'layer:' + layerId,
+        onOpen: undefined,
+        onSwitch: run,
+        disabled: busy,
+        checked: pending ?? saved,
+        state: pending !== undefined
+          ? { text: pendingText(pending), pending: true }
+          : !saved ? { tone: 'idle', text: t('board.off') } : running ? { tone: 'done', text: t('board.running') } : { tone: 'warning', text: t('board.notRunning') },
+      })
+    }
+
+    const roles = [...roleSet].sort((left, right) => rank(left) - rank(right) || left.localeCompare(right))
+    const itemsByRole = new Map<string, BoardItem[]>()
+    for (const role of roles) itemsByRole.set(role, [])
+    for (const { entry, roles: entryRoles, isExtension } of others) {
+      const item = componentItem(entry, 'enhancement:' + entry.entryId, false, isExtension)
+      for (const role of entryRoles) {
+        const bucket = itemsByRole.get(role)
+        if (bucket !== undefined) bucket.push(item)
+      }
+    }
+
+    return {
+      model,
+      changing,
+      problem,
+      sourceItems,
+      roles,
+      itemsByRole,
+      itemByEntry,
+      total: sourceItems.length + others.length,
+    }
+  }, [
+    busy,
+    componentsUnavailable,
+    dashboard,
+    layerPending,
+    layers,
+    localePreference,
+    locked,
+    name,
+    openPage,
+    pageMode,
+    readOnly,
+    store,
+    system,
+    t,
+    unavailable,
+    viewStatus,
+    working,
+  ])
+
+  if (pageMode && componentsUnavailable) return <p className={css.boardEmpty} role="status">{t('board.componentsUnavailable')}</p>
+  if (unavailable) return null
+
   const pendingText = (on: boolean): string => t(on ? 'board.turningOn' : 'board.turningOff')
   const placeholders = (count: number): JSX.Element => <div className={css.boardGroup} aria-hidden="true">
     {Array.from({ length: count }, (_, index) => <div key={index} className={css.placeholderRow}><span /><span /></div>)}
@@ -223,7 +455,7 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
     </div>
     <div className={css.board}>{content}</div>
   </section>
-  if (model === undefined && !componentsUnavailable) {
+  if (board === undefined) {
     if (pageMode) return <p className={css.boardLoading} role="status"><StateDot state="ongoing" /><TextShimmer active>{t('board.loading')}</TextShimmer></p>
     return frame(<>
       <p className={css.boardLoading} role="status"><StateDot state="ongoing" /><TextShimmer active>{t('board.loading')}</TextShimmer></p>
@@ -231,89 +463,25 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
     </>, true)
   }
 
-  const problem: Problem | undefined = model === undefined ? { tone: 'idle', text: t('board.componentsUnavailable'), actions: [] }
-    : working === null ? problemOf(props, model, dashboard!, name) : undefined
-
-  const stateOf = (entry: MemoryPluginEntryView): ComponentState | undefined => {
-    const pending = changing.get(entry.entryId)
-    if (pending !== undefined) return { text: pendingText(pending), pending: true }
-    if (!entry.enabled) return entry.roles.includes('source') ? { tone: 'idle', text: t('board.off') } : undefined
-    const unmet = unmetRequirements(dashboard!, entry)[0]
-    if (unmet !== undefined) return { tone: 'warning', text: unmet.providers[0] === undefined ? t('board.needsMissing') : t('board.needs', { component: name(unmet.providers[0]) }) }
-    if (!entry.active) return { tone: 'warning', text: t('board.notRunning') }
-    if (entry.roles.includes('strategy-extension') && !enhancementApplies(entry, model!.composing)) return { tone: 'idle', text: t('board.unused') }
-    if (entry.roles.includes('source') && switchPlan(dashboard!, entry, false).blocked === 'last-source') return { tone: 'done', text: t('board.lastSource') }
-    return { tone: 'done', text: t('board.running') }
-  }
-  const relationsFor = (entry: MemoryPluginEntryView): Relation[] => {
-    const relations = relationsOf(dashboard!, entry)
-    const needs = relations.needs.flatMap(need => need.providers.length === 1 ? [need.providers[0]!] : [])
-      .map(other => ({ key: 'needs:' + other.entryId, name: name(other), on: other.enabled, title: t('board.relationNeeds', { component: name(other) }), open: () => pages.open(other.entryId, 'configuration') }))
-    const neededBy = relations.neededBy.map(other => ({ key: 'by:' + other.entryId, name: name(other), on: true, title: t('board.relationNeededBy', { component: name(other) }), open: () => pages.open(other.entryId, 'configuration') }))
-    return [...needs, ...neededBy]
-  }
-  const componentItem = (entry: MemoryPluginEntryView, target: string): BoardItem => {
-    const plan = switchPlan(dashboard!, entry, !entry.enabled)
-    const missing = !entry.enabled && unmetRequirements(dashboard!, entry).some(unmet => unmet.providers.length === 0)
-    return {
-      key: entry.entryId, entry, label: name(entry), hint: componentCopy(entry, localePreference).hint, relations: relationsFor(entry),
-      state: stateOf(entry), checked: changing.get(entry.entryId) ?? entry.enabled, target,
-      disabled: locked || !entry.writable || !selectedRunning || missing || plan.blocked !== undefined,
-      onSwitch: next => { void switchComponent(view.store, dashboard!, entry, next) },
-    }
-  }
-
-  const layerIds = Object.keys(system?.configuration.layers ?? {})
-  const sources = dashboard?.entries.filter(entry => entry.roles.includes('source')) ?? []
-  const sourceKeys = [...new Set([...layerIds, ...sources.map(entry => layerOf(entry) ?? 'component:' + entry.entryId)])]
-  const sourceItems = sourceKeys.map((key): BoardItem => {
-    const layerId = key.startsWith('component:') ? undefined : key
-    const component = layerId === undefined ? sources.find(entry => 'component:' + entry.entryId === key) : dashboard === null ? undefined : sourceOf(dashboard, layerId)
-    if (layerId === undefined) return componentItem(component!, key)
-    const saved = system?.configuration.layers[layerId]?.enabled !== false
-    const pending = layerPending !== null && layerPending.layerId === layerId ? layerPending.on : undefined
-    const run = (next: boolean): void => {
-      if (component === undefined || !component.writable || !saved) setLayerPending({ layerId, on: next })
-      void switchLayer(view, system, props.layers, layerId, next).finally(() => setLayerPending(current => current?.layerId === layerId ? null : current))
-    }
-    if (component !== undefined) {
-      const item = componentItem(component, 'layer:' + layerId)
-      return {
-        ...item, onSwitch: run,
-        checked: pending ?? (saved && item.checked),
-        state: pending !== undefined ? { text: pendingText(pending), pending: true } : !saved ? { tone: 'idle', text: t('board.off') } : item.state,
-        disabled: busy || (item.disabled && component.writable && saved),
-      }
-    }
-    const running = system?.sources.some(source => source.sourceTypeId === layerId) === true
-    const label = system?.sources.find(source => source.sourceTypeId === layerId)?.management.label ?? layerId
-    return {
-      key, entry: undefined, label, hint: '', relations: [], target: 'layer:' + layerId, onSwitch: run, disabled: busy,
-      checked: pending ?? saved,
-      state: pending !== undefined ? { text: pendingText(pending), pending: true } : !saved ? { tone: 'idle', text: t('board.off') } : running ? { tone: 'done', text: t('board.running') } : { tone: 'warning', text: t('board.notRunning') },
-    }
-  })
-
-  const others = dashboard?.entries.filter(entry => !entry.roles.includes('strategy') && !entry.roles.includes('source')) ?? []
-  const roles = [...new Set(others.map(entry => entry.roles.find(role => role !== 'strategy' && role !== 'source')!))]
-    .sort((left, right) => rank(left) - rank(right) || left.localeCompare(right))
-  const total = sourceItems.length + others.length
+  const { model, changing, problem, sourceItems, roles, itemsByRole, itemByEntry, total } = board
   const needle = query.trim().toLowerCase()
   const matches = (item: BoardItem): boolean => needle === '' || [item.label, item.hint, item.entry?.packageName ?? ''].some(text => text.toLowerCase().includes(needle))
-  const openRow = (entry: MemoryPluginEntryView | undefined): (() => void) | undefined => entry === undefined ? undefined : () => pages.open(entry.entryId, 'configuration')
   const configurable = (entry: MemoryPluginEntryView | undefined): boolean => entry !== undefined && (entry.fields.length > 0 || props.componentSettings?.has(entry.packageName) === true)
-  const rows = (items: readonly BoardItem[]): JSX.Element[] => items.filter(matches).map(item => <BoardRow key={item.key} item={item} configurable={configurable(item.entry)} t={t} onOpen={openRow(item.entry)} />)
+  const rows = (items: readonly BoardItem[]): JSX.Element[] => items.filter(matches).map(item => <BoardRow key={item.key} item={item} configurable={configurable(item.entry)} t={t} />)
   const count = (items: readonly BoardItem[]): string => t('board.enabledCount', { on: items.filter(item => item.checked).length, total: items.length })
-  const otherItems = others.map(entry => componentItem(entry, 'enhancement:' + entry.entryId))
 
   const groups = roles.map(role => {
-    const items = otherItems.filter(item => item.entry!.roles.includes(role))
+    const items = itemsByRole.get(role) ?? []
     const title = ROLE_GROUPS.find(group => group.role === role)?.title
     const fits = (entry: MemoryPluginEntryView): boolean => role !== 'strategy-extension' || entry.enabled || changing.has(entry.entryId) || enhancementApplies(entry, model?.composing ?? model?.selected)
-    const shown = items.filter(item => fits(item.entry!))
-    const later = items.filter(item => !fits(item.entry!))
+    const shown: BoardItem[] = []
+    const later: BoardItem[] = []
+    for (const item of items) {
+      if (fits(item.entry!)) shown.push(item)
+      else later.push(item)
+    }
     const visible = rows(shown)
-    const hidden = rows(later)
+    const hidden = needle !== '' || othersOpen ? rows(later) : []
     if (needle !== '' && visible.length === 0 && hidden.length === 0) return null
     return <div key={role} className={css.boardGroup}>
       <div className={css.boardGroupHead}><Heading group>{title === undefined ? role : t(title)}</Heading><span>{count(items)}</span></div>
@@ -337,34 +505,35 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
     if (entry === model?.composing) return { tone: 'done', text: t('board.composing') }
     return entry.enabled ? { tone: 'warning', text: t('board.notRunning') } : { tone: 'idle', text: t('board.off') }
   }
-  const pageOf = (entry: MemoryPluginEntryView, board: MemoryViewDashboard, section?: string): Omit<ComponentDetailsProps, 'onClose' | 'onOpen' | 'back'> => {
-    const isMain = entry.roles.includes('strategy')
-    const item = isMain ? undefined : [...sourceItems, ...otherItems].find(candidate => candidate.entry === entry)
+  const pageOf = (entry: MemoryPluginEntryView, dashboardValue: MemoryViewDashboard, section?: string): Omit<ComponentDetailsProps, 'onClose' | 'onOpen' | 'back'> => {
+    const item = itemByEntry.get(entry)
+    const isMain = item === undefined && entry.roles.includes('strategy')
     const control = isMain
-      ? <MainChoice selected={entry.typeId === board.strategyTypeId} disabled={locked || !entry.writable} t={t} onChoose={() => { void chooseMain(view.store, board, entry) }} />
+      ? <MainChoice selected={entry.typeId === dashboardValue.strategyTypeId} disabled={locked || !entry.writable} t={t} onChoose={() => { void chooseMain(store, dashboardValue, entry) }} />
       : item === undefined ? null : <Switch className={css.switch} checked={item.checked} label={item.label} disabled={item.disabled} onChange={item.onSwitch} />
     return {
-      entry, dashboard: board, name, hint: componentCopy(entry, localePreference).hint,
+      entry, dashboard: dashboardValue, name, hint: item?.hint ?? componentCopy(entry, localePreference).hint,
       state: isMain ? mainState(entry) : item?.state, control, writable: !locked, applying: working?.key === 'options:' + entry.entryId, language, t,
       ...(section === undefined ? {} : { section }),
-      settings: props.componentSettings?.has(entry.packageName) === true ? props.componentSettings.render(entry, !props.readOnly, section) : undefined,
-      onApply: config => view.store.configure('options:' + entry.entryId, entry, config),
+      settings: props.componentSettings?.has(entry.packageName) === true ? props.componentSettings.render(entry, !readOnly, section) : undefined,
+      onApply: config => store.configure('options:' + entry.entryId, entry, config),
     }
   }
+  const byId = dashboard === null ? undefined : entriesById(dashboard)
   const openedId = pages.trail.at(-1)
-  const open = openedId === undefined || dashboard === null ? undefined : dashboard.entries.find(entry => entry.entryId === openedId)
-  const previous = pages.trail.length < 2 || dashboard === null ? undefined : dashboard.entries.find(entry => entry.entryId === pages.trail.at(-2))
+  const open = openedId === undefined || byId === undefined ? undefined : byId.get(openedId)
+  const previous = pages.trail.length < 2 || byId === undefined ? undefined : byId.get(pages.trail.at(-2)!)
   const details: ReactNode = open === undefined || dashboard === null ? null : <ComponentDetails {...pageOf(open, dashboard, pages.section)}
     {...(previous === undefined ? {} : { back: { name: name(previous), go: pages.back } })}
-    onOpen={other => pages.open(other.entryId, 'page')}
+    onOpen={other => openPage(other.entryId, 'page')}
     onClose={pages.close} />
 
   if (pageMode) {
-    const own = dashboard?.entries.find(entry => entry.packageName === props.page)
+    const own = dashboard === null ? undefined : entryByPackage(dashboard, props.page!)
     return <section className={css.componentRowPage} aria-busy={working !== null}>
       {own === undefined || dashboard === null
         ? <p className={css.boardEmpty} role="status">{t('board.componentsUnavailable')}</p>
-        : <ComponentPage {...pageOf(own, dashboard)} headed head={props.head} onOpen={other => pages.open(other.entryId, 'configuration')} />}
+        : <ComponentPage {...pageOf(own, dashboard)} headed head={props.head} onOpen={other => openPage(other.entryId, 'configuration')} />}
       {details}
     </section>
   }

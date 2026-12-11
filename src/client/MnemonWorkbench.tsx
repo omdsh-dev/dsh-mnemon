@@ -25,7 +25,7 @@ import type { MnemonChangeSignal } from './change-signal.ts'
 import type { MnemonDisplayMode } from '../host/protocol.ts'
 import { appearanceClass } from './view-styles.ts'
 import { compositionNotice } from './composition-notice.ts'
-import { layerOf, sourceOf } from './component-model.ts'
+import { layerOf, sourceOf, strategyOf } from './component-model.ts'
 import { componentCopy } from './component-copy.ts'
 import { WorkbenchStatusContext } from './component-status.tsx'
 import { useDocumentVisible } from './document-visibility.ts'
@@ -79,6 +79,7 @@ export interface MnemonWorkspaceSelection {
 }
 
 const EMPTY_SOURCE_PAGE_SNAPSHOT: readonly MemorySourcePageEntry[] = Object.freeze([])
+const EMPTY_SOURCE_MANAGEMENT_INSTANCES: MemorySourceManagementInstance[] = []
 
 const EMPTY_SOURCE_PAGE_DIRECTORY: MemorySourcePageDirectory = {
   getSnapshot: () => EMPTY_SOURCE_PAGE_SNAPSHOT,
@@ -293,7 +294,8 @@ function MnemonWorkspace({ connection, settingsScope, sessionId, workspaceId, wo
   const skillsSnapshot = useSyncExternalStore(subscribeSkills, getSkillsSnapshot, getSkillsSnapshot)
   const focusType = focus?.sourceTypeId
   const hiddenKey = hiddenSourceTypes?.join('\u0000') ?? ''
-  const shows = useCallback((sourceTypeId: string): boolean => focusType !== undefined ? sourceTypeId === focusType : !hiddenKey.split('\u0000').includes(sourceTypeId), [focusType, hiddenKey])
+  const hiddenSet = useMemo(() => new Set(hiddenSourceTypes), [hiddenKey])
+  const shows = useCallback((sourceTypeId: string): boolean => focusType !== undefined ? sourceTypeId === focusType : !hiddenSet.has(sourceTypeId), [focusType, hiddenSet])
   const sourcePageEntries = useMemo(() => allSourcePageEntries.filter(entry => shows(entry.sourceTypeId)), [allSourcePageEntries, shows])
   const client = useMemo(() => new MnemonClient(connection, sessionId, workspaceId), [connection, sessionId, workspaceId])
   const taskClient = useMemo(() => surface === 'builtin' ? client : new MnemonClient(connection, undefined, workspaceId), [client, connection, surface, workspaceId])
@@ -356,7 +358,7 @@ function MnemonWorkspace({ connection, settingsScope, sessionId, workspaceId, wo
     return component === undefined ? fallback ?? sourceTypeId : componentCopy(component, localePreference).label
   }, [dashboard, localePreference])
   const strategyName = (typeId: string): string => {
-    const component = dashboard?.entries.find(entry => entry.roles.includes('strategy') && entry.typeId === typeId)
+    const component = dashboard === null ? undefined : strategyOf(dashboard, typeId)
     return component === undefined ? typeId : componentCopy(component, localePreference).label
   }
   const switchedOff = useMemo(() => {
@@ -476,7 +478,16 @@ function MnemonWorkspace({ connection, settingsScope, sessionId, workspaceId, wo
       : status?.healthy !== true
         ? t('header.unavailable')
         : (t('header.connected'))
-  const allInstancesFor = (sourceTypeId: string): MemorySourceManagementInstance[] => sourceInstances.filter(source => source.sourceTypeId === sourceTypeId)
+  const instancesByType = useMemo(() => {
+    const grouped = new Map<string, MemorySourceManagementInstance[]>()
+    for (const source of sourceInstances) {
+      const list = grouped.get(source.sourceTypeId)
+      if (list === undefined) grouped.set(source.sourceTypeId, [source])
+      else list.push(source)
+    }
+    return grouped
+  }, [sourceInstances])
+  const allInstancesFor = (sourceTypeId: string): MemorySourceManagementInstance[] => instancesByType.get(sourceTypeId) ?? EMPTY_SOURCE_MANAGEMENT_INSTANCES
   const instancesFor = (sourceTypeId: string): MemorySourceManagementInstance[] => allInstancesFor(sourceTypeId)
   const renderSourceContribution = (entryId: string): ReactNode => {
     const sourceTypeId = entryId.split('/')[0]!
@@ -513,7 +524,8 @@ function MnemonWorkspace({ connection, settingsScope, sessionId, workspaceId, wo
     }
   }
   const sourceComponents = (dashboard?.entries ?? []).filter(entry => entry.roles.includes('source'))
-  const rank = (entry: MemoryPluginEntryView): number => { const index = layerIds.indexOf(layerOf(entry) ?? ''); return index < 0 ? layerIds.length : index }
+  const layerOrder = new Map(layerIds.map((id, index) => [id, index]))
+  const rank = (entry: MemoryPluginEntryView): number => layerOrder.get(layerOf(entry) ?? '') ?? layerIds.length
   const componentCards: ComponentCard[] = dashboard === null
     ? layerIds.map(id => {
       const targetPage = navPageBySourceType.get(id)
@@ -560,7 +572,7 @@ function MnemonWorkspace({ connection, settingsScope, sessionId, workspaceId, wo
     onMutate={mutate}
   />
 
-  const focusPackage = focusType === undefined ? undefined : sourceInstances.find(source => source.sourceTypeId === focusType)?.packageName
+  const focusPackage = focusType === undefined ? undefined : instancesByType.get(focusType)?.[0]?.packageName
   const openSettings = openConfiguration === undefined ? undefined
     : focusPackage === undefined ? (focusType === undefined ? openConfiguration : undefined)
       : () => { requestComponentPage(focusPackage); openConfiguration() }

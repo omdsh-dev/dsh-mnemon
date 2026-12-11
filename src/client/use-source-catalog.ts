@@ -5,6 +5,58 @@ import type { MnemonSourceManagementClient } from './dsh-context.ts'
 import { message } from './page-kit.tsx'
 import type { MemorySourcePageEntry } from './source-pages.tsx'
 
+const TASK_ASSISTANCE_OPERATIONS: ReadonlySet<string> = new Set([
+  'agent-search',
+  'supervise',
+  'body-create',
+  'body-metadata-maintain',
+])
+interface SourceSignature {
+  sourceTypeId: string
+  packageName: string
+  revision: string
+  availability: string
+  role: string
+  capabilitiesKey: string
+  assistanceKey: string | undefined
+  label: string
+  description: string
+  extraJson: string | undefined
+}
+
+function captureSourceSignature(source: MemorySourceManagementInstance): SourceSignature {
+  const { management } = source
+  const hasExtra = (management.fields !== undefined && management.fields.length > 0)
+    || (management.diagnostics !== undefined && management.diagnostics.length > 0)
+  return {
+    sourceTypeId: source.sourceTypeId,
+    packageName: source.packageName,
+    revision: source.revision,
+    availability: source.availability,
+    role: source.role,
+    capabilitiesKey: source.capabilities.join('\u0000'),
+    assistanceKey: source.assistance === undefined ? undefined : source.assistance.join('\u0000'),
+    label: management.label,
+    description: management.description,
+    extraJson: hasExtra ? JSON.stringify([management.fields ?? null, management.diagnostics ?? null]) : undefined,
+  }
+}
+
+function sameSourceSignature(left: SourceSignature, right: SourceSignature): boolean {
+  return left.revision === right.revision
+    && left.availability === right.availability
+    && left.sourceTypeId === right.sourceTypeId
+    && left.packageName === right.packageName
+    && left.role === right.role
+    && left.capabilitiesKey === right.capabilitiesKey
+    && left.assistanceKey === right.assistanceKey
+    && left.label === right.label
+    && left.description === right.description
+    && left.extraJson === right.extraJson
+}
+
+const EMPTY_SOURCE_INSTANCES: MemorySourceManagementInstance[] = []
+
 interface CoalescedReadEntry {
   promise: Promise<MemorySourceManagementResult>
   waiters: number
@@ -29,7 +81,7 @@ function bindSourceManagementClient(client: MnemonClient, instance: MemorySource
       operations: instance.assistance,
       execute: async (operation: string, input: JsonValue, options: { expectedRevision: string; confirmed: boolean }) => {
         assertCurrent()
-        const task = ['agent-search', 'supervise', 'body-create', 'body-metadata-maintain'].includes(operation)
+        const task = TASK_ASSISTANCE_OPERATIONS.has(operation)
         return write(() => (task ? taskClient : client).assistSource(instance.sourceInstanceKey, operation, input, options.expectedRevision, options.confirmed))
       },
     } }),
@@ -101,35 +153,72 @@ export function useSourceCatalog(
   }, [active, client, revision, scopeContextKey, viewContextKey])
 
   const sourceCatalog = sourceCatalogState.contextKey === scopeContextKey ? sourceCatalogState.value : null
-  const sourceInstances = sourceCatalog?.sources ?? []
-  const bindings = useRef<{ client: MnemonClient; taskClient: MnemonClient; context: string; generation?: string; values: Map<string, { signature: string; management: MnemonSourceManagementClient }> } | undefined>(undefined)
+  const sourceInstances = sourceCatalog?.sources ?? EMPTY_SOURCE_INSTANCES
+  const bindings = useRef<{
+    client: MnemonClient
+    taskClient: MnemonClient
+    context: string
+    generation?: string
+    values: Map<string, { signature: SourceSignature; management: MnemonSourceManagementClient }>
+    clients: Map<string, MnemonSourceManagementClient>
+  } | undefined>(undefined)
   const sourceManagementClients = useMemo(() => {
     const previous = bindings.current
     const reusable = previous?.client === client && previous.taskClient === taskClient && previous.context === viewContextKey && previous.generation === sourceCatalog?.generationId
-    const values = new Map<string, { signature: string; management: MnemonSourceManagementClient }>()
+    const values = new Map<string, { signature: SourceSignature; management: MnemonSourceManagementClient }>()
+    let allReused = reusable && previous.values.size === sourceInstances.length
     for (const source of sourceInstances) {
-      const signature = JSON.stringify(source)
+      const signature = captureSourceSignature(source)
       const prior = reusable ? previous.values.get(source.sourceInstanceKey) : undefined
-      values.set(source.sourceInstanceKey, prior?.signature === signature ? prior : { signature, management: bindSourceManagementClient(client, source, taskClient, () => {
-        if (!mounted.current || current.current?.client !== client || current.current.viewContextKey !== viewContextKey) throw new Error('Source page is unmounted or its view context changed')
-      }, () => current.current!.epoch, () => onSourceChanged?.(source.sourceTypeId)) })
+      if (prior !== undefined && sameSourceSignature(prior.signature, signature)) {
+        values.set(source.sourceInstanceKey, prior)
+      } else {
+        allReused = false
+        values.set(source.sourceInstanceKey, {
+          signature,
+          management: bindSourceManagementClient(
+            client,
+            source,
+            taskClient,
+            () => {
+              if (!mounted.current || current.current?.client !== client || current.current.viewContextKey !== viewContextKey) {
+                throw new Error('Source page is unmounted or its view context changed')
+              }
+            },
+            () => current.current!.epoch,
+            () => onSourceChanged?.(source.sourceTypeId),
+          ),
+        })
+      }
     }
-    bindings.current = { client, taskClient, context: viewContextKey, ...(sourceCatalog === null ? {} : { generation: sourceCatalog.generationId }), values }
-    return new Map([...values].map(([key, value]) => [key, value.management]))
+    const clients = allReused
+      ? previous!.clients
+      : new Map([...values].map(([key, value]) => [key, value.management]))
+    bindings.current = {
+      client,
+      taskClient,
+      context: viewContextKey,
+      ...(sourceCatalog === null ? {} : { generation: sourceCatalog.generationId }),
+      values,
+      clients,
+    }
+    return clients
   }, [client, onSourceChanged, sourceCatalog, sourceInstances, taskClient, viewContextKey])
+  const pageSourceTypes = useMemo(() => new Set(sourcePageEntries.map(entry => entry.sourceTypeId)), [sourcePageEntries])
   const visibleSourcePages = useMemo(() => {
+    if (sourceInstances.length === 0 || sourcePageEntries.length === 0) return []
     const visibleTypes = new Set(sourceInstances.map(source => source.sourceTypeId))
     return sourcePageEntries.filter(entry => visibleTypes.has(entry.sourceTypeId))
   }, [sourceInstances, sourcePageEntries])
   const managedSourceTypes = useMemo(() => {
     const byType = new Map<string, MemorySourceManagementInstance[]>()
     for (const source of sourceInstances) {
-      if (sourcePageEntries.some(entry => entry.sourceTypeId === source.sourceTypeId) && (source.management.fields?.length ?? 0) === 0) continue
-      const current = byType.get(source.sourceTypeId)
-      if (current === undefined) byType.set(source.sourceTypeId, [source])
-      else current.push(source)
+      if (pageSourceTypes.has(source.sourceTypeId) && (source.management.fields?.length ?? 0) === 0) continue
+      const currentList = byType.get(source.sourceTypeId)
+      if (currentList === undefined) byType.set(source.sourceTypeId, [source])
+      else currentList.push(source)
     }
     return [...byType.entries()].sort(([left], [right]) => left.localeCompare(right))
-  }, [sourceInstances, sourcePageEntries])
+  }, [pageSourceTypes, sourceInstances])
   return { sourceCatalogState, sourceCatalog, sourceInstances, sourceManagementClients, visibleSourcePages, managedSourceTypes }
 }
