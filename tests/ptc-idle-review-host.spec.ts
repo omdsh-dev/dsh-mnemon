@@ -119,4 +119,93 @@ describe('PTC idle review on installed DSH', () => {
       await f.dispose()
     }
   }, 20_000)
+
+  it.each([false, true])('probes PTC review admission via run_code and recovers a direct mnemon_subagent_result call (silent=%s, issue 818)', async silent => {
+    const f = await compositionFixture()
+    f.config.idleReview.provider = 'spawn'
+    f.config.idleReview.silent = silent
+    const ctx = new Context()
+    let stop: (() => void) | undefined
+    const parentReceipts: Array<{ name: string | undefined; isError: boolean }> = []
+    const childReceipts: Array<{ name: string | undefined; isError: boolean }> = []
+    let childStep = 0
+    let sawResultRecovery = false
+    try {
+      await ctx.plugin(LlmRuntime)
+      if (SessionStore !== undefined) {
+        await ctx.plugin(SessionStore)
+      } else {
+        await ctx.plugin((await import(requireDsh.resolve('@deepseek-ai/dsh-session-store'))).default)
+        await ctx.plugin((await import(requireDsh.resolve('@deepseek-ai/dsh-session-data-persisted'))).default)
+      }
+      await ctx.plugin(JsonlSessionPersistence, { root: join(f.root, 'sessions'), compression: 'none' })
+      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.plugin(SystemPrompt)
+      for (const [index, service] of ptcServices.entries()) {
+        await ctx.plugin(service.default, index === 0 ? { cwd: f.workspace } : index === 3 ? { mode: 'read-only', workspaceRoot: f.workspace } : {})
+      }
+      const selectPtc = await loadTools(ctx, !dsh021 ? 'both' : 'native')
+      await ctx.plugin(ptc.default)
+      await ctx.plugin(AgentRegistry)
+      await ctx.plugin(AgentLoop, { agents: [] })
+      await loadWorkingDirectory(ctx)
+      await ctx.plugin(SubagentRuntime)
+      await ctx.plugin(spawn, { providerName: 'spawn' })
+      ctx.llm.registerAdapter(['mock'], new ReviewAdapter(options => {
+        if (options.sessionId === 'parent') return 'Checkpoint ready for direct-result PTC test.'
+        const system = options.system ?? JSON.stringify(options.messages.filter(message => message.role === 'system'))
+        const requestId = system.match(/requestId `([^`]+)`/u)?.[1]
+        const step = childStep++
+        if (step === 0) {
+          return {
+            name: 'mnemon_subagent_result',
+            args: {
+              requestId,
+              result: { summary: 'Attempted direct callback.', action: 'skipped', memoryBodyIds: [], documentIds: [] },
+            },
+          }
+        }
+        const messagesText = JSON.stringify(options.messages)
+        if (messagesText.includes('await tools.mnemon_subagent_result({ requestId, result })')) sawResultRecovery = true
+        if (step !== 1 || !sawResultRecovery) return 'Missing PTC result recovery guidance.'
+        return {
+          name: 'run_code',
+          args: {
+            description: 'Submit idle review result via PTC after direct-call rejection',
+            code: `await tools.mnemon_subagent_result(${JSON.stringify({
+              requestId,
+              result: { summary: 'Delivered via run_code.', action: 'skipped', memoryBodyIds: [], documentIds: [] },
+            })})`,
+          },
+        }
+      }))
+      ctx.on('agent/created', async ({ agent }) => {
+        if (agent.id !== 'parent') await selectPtc(agent.ctx)
+      })
+      ctx.on('tools/result', (execution, result) => {
+        const target = execution.agent?.id === 'parent' ? parentReceipts : childReceipts
+        target.push({ name: execution.name, isError: result.isError })
+      })
+      const host = ctx as unknown as HostContextShape
+      const coordinator = new MnemonSubagentCoordinator(host.subagents, f.live, host)
+      const lifecycle = new MnemonLifecycle(host, coordinator, f.config, f.live)
+      registerTools(host, f.live, coordinator, f.extensions)
+      stop = lifecycle.start()
+      const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' }, { cwd: f.workspace })
+      await selectPtc(parent.ctx)
+      parent.followup(createUserMessage({ content: [{ type: 'text', text: 'Keep checkpoints in SQLite.' }], source: { kind: 'user' } }))
+      await parent.whenIdle()
+      expect(parentReceipts.filter(receipt => receipt.name === 'mnemon_subagent_result' && receipt.isError)).toEqual([])
+      expect(parentReceipts).toContainEqual({ name: 'mnemon_subagent_result', isError: false })
+      const reviewed = await coordinator.review(parent as unknown as HostAgent, new AbortController().signal, silent ? () => {} : undefined)
+      expect(reviewed).toMatchObject({ delegated: true, action: 'skipped', summary: 'Delivered via run_code.' })
+      expect(sawResultRecovery).toBe(true)
+      expect(childReceipts).toContainEqual({ name: 'mnemon_subagent_result', isError: true })
+      expect(childReceipts).toContainEqual({ name: 'mnemon_subagent_result', isError: false })
+    } finally {
+      stop?.()
+      await ctx.fiber.dispose()
+      await f.dispose()
+    }
+  }, 20_000)
 })

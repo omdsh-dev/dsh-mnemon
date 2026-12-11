@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import type { HostAgent, HostAgentContext, ToolExecution } from './dsh.ts'
 import { openAgentStep } from './agent-memory-turn.ts'
-import { executeHostTool, isPtcRootRegistry, ptcBindingVisible, usesToolBatchExecution } from './tool-execution.ts'
+import {
+  agentPresetName,
+  executeHostTool,
+  isPtcRootRegistry,
+  ptcBindingVisible,
+  sessionUsesPtcTools,
+  usesRootToolRegistry,
+  usesToolBatchExecution,
+} from './tool-execution.ts'
 import type { ReviewAccessStatus } from './protocol.ts'
 
 const RESULT_TOOL = 'mnemon_subagent_result'
@@ -59,9 +67,33 @@ export class AutomaticReviewAdmission {
   private readonly controllers = new Set<AbortController>()
   private readonly draining = new WeakSet<HostAgent>()
   private readonly statuses = new WeakMap<HostAgent, ReviewAccessStatus>()
+  private readonly codeModeAgents = new WeakMap<HostAgent, boolean>()
+  private rootCodeMode: boolean | undefined
   private disposed = false
 
   constructor(private readonly host?: AdmissionEventHost) {}
+
+  private prefersCodeMode(tools: HostTools, probeAgent: HostAgent | undefined): boolean {
+    if (probeAgent === undefined) {
+      if (this.rootCodeMode !== undefined) return this.rootCodeMode
+      return isPtcRootRegistry(tools)
+        || (typeof tools.presentAs === 'function' && tools.get?.(RUN_CODE_TOOL) !== undefined)
+    }
+    const remembered = this.codeModeAgents.get(probeAgent)
+    if (remembered !== undefined) return remembered
+    if (isPtcRootRegistry(tools, probeAgent)) return true
+    if (typeof tools.presentAs === 'function' && tools.get?.(RUN_CODE_TOOL, probeAgent) !== undefined) return true
+    if (sessionUsesPtcTools(probeAgent)) return true
+    return typeof tools.setExecutor === 'function' && !usesRootToolRegistry(tools) && agentPresetName(probeAgent) === 'ptc'
+  }
+
+  private rememberCodeMode(probeAgent: HostAgent | undefined, codeMode: boolean): void {
+    if (probeAgent === undefined) {
+      this.rootCodeMode = codeMode
+      return
+    }
+    this.codeModeAgents.set(probeAgent, codeMode)
+  }
 
   status(agent: HostAgent): ReviewAccessStatus {
     return { ...(this.statuses.get(agent) ?? { state: 'unchecked' }) }
@@ -82,7 +114,7 @@ export class AutomaticReviewAdmission {
     for (const controller of this.controllers) controller.abort()
   }
 
-  async check(agent: HostAgent, signal: AbortSignal): Promise<boolean> {
+  async check(agent: HostAgent, signal: AbortSignal, ptcOnly = false): Promise<boolean> {
     const unavailable = (reason: NonNullable<ReviewAccessStatus['reason']>): false => {
       this.statuses.set(agent, { state: 'unavailable', reason, checkedAt: new Date().toISOString() })
       return false
@@ -155,7 +187,7 @@ export class AutomaticReviewAdmission {
           return 'available'
         }
         unavailable(approvalRequired ? 'approval-required' : challenge.execution === undefined ? 'handler-not-reached' : 'result-rejected')
-        return outcome.error?.info?.code === 'UNKNOWN_TOOL' ? 'unknown-tool' : 'rejected'
+        return (outcome.error?.info?.code ?? outcome.error?.code) === 'UNKNOWN_TOOL' ? 'unknown-tool' : 'rejected'
       } finally {
         this.challenges.delete(requestId)
         combined.removeEventListener('abort', revoke)
@@ -166,12 +198,28 @@ export class AutomaticReviewAdmission {
       if (standaloneHost !== undefined && (!resultToolVisible(tools, agent) || !resultToolVisible(tools))) {
         return unavailable('handler-not-reached')
       }
+      if ((probeAgent !== undefined && ptcOnly) || this.prefersCodeMode(tools, probeAgent)) {
+        const code = await attempt(true)
+        if (code === 'available') {
+          this.rememberCodeMode(probeAgent, true)
+          return true
+        }
+        if (code !== 'unknown-tool') return false
+        this.rememberCodeMode(probeAgent, false)
+        return await attempt(false) === 'available'
+      }
       const native = await attempt(false)
       if (native === 'available') return true
       const tryCodeMode = standaloneHost !== undefined
         ? native === 'unknown-tool'
         : usesToolBatchExecution(tools) || tools.get?.(RUN_CODE_TOOL, agent) !== undefined
-      return tryCodeMode && await attempt(true) === 'available'
+      if (!tryCodeMode) return false
+      const code = await attempt(true)
+      if (code === 'available') {
+        if (native === 'unknown-tool') this.rememberCodeMode(probeAgent, true)
+        return true
+      }
+      return false
     } catch {
       unavailable(signal.aborted ? 'cancelled' : this.disposed ? 'disposed' : controller.signal.aborted ? 'timeout' : 'execution-error')
       signal.throwIfAborted()
