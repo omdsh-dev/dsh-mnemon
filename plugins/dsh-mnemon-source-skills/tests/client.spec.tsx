@@ -1770,6 +1770,7 @@ describe('model pickers', () => {
   it('previews and merges another local skill into the selected survivor and shows the merged-into tag in Trash (#709)', async () => {
     mkdirSync(join(directory, 'dsh', 'skills', 'release-notes-v2'), { recursive: true })
     writeFileSync(join(directory, 'dsh', 'skills', 'release-notes-v2', 'SKILL.md'), SKILL.replaceAll('release-notes', 'release-notes-v2'))
+    await mutate('draft-record', { skillName: 'release-notes-v2', content: SKILL.replaceAll('release-notes', 'release-notes-v2') + '\nReview formatting.\n', notes: '', changes: [], guidance: [] })
     await mutate('case-save', {
       case: { skillName: 'release-notes-v2', title: 'Release v2 case', prompt: 'Check release v2 formatting', checks: [{ text: 'Formatted', must: true }] },
     })
@@ -1781,7 +1782,7 @@ describe('model pickers', () => {
     const dialog = await screen.findByRole('dialog', { name: t('merge.title', { name: 'release-notes' }) })
     fireEvent.click(within(dialog).getByRole('checkbox', { name: /release-notes-v2/u }))
 
-    await waitFor(() => expect(dialog.textContent).toContain('release-notes-v2'))
+    expect(await within(dialog).findByText(t('merge.draftWarning', { count: 1 }))).not.toBeNull()
     fireEvent.click(within(dialog).getByRole('button', { name: t('merge.submit') }))
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())

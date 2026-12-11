@@ -1676,6 +1676,79 @@ describe('skill consolidation: rename and merge (#709)', () => {
     })).rejects.toThrow('Market-installed')
   })
 
+  it('restores archived content under the current name after rename and merge without rewriting history', async () => {
+    const skills = service()
+    const source = await skills.createSkill(workspace, { name: 'old-flow', description: 'Archived steps.' })
+    const original = skills.versions(source.key)[0]!
+    const { skill: renamed } = await skills.renameSkill(workspace, { key: source.key, newName: 'new-flow', expectedHash: source.hash })
+    const restored = await skills.restoreVersion(workspace, { key: renamed.key, versionId: original.id, expectedHash: renamed.hash })
+    expect(readFileSync(restored.path, 'utf8')).toContain('name: new-flow')
+    const target = await skills.createSkill(workspace, { name: 'main-flow', description: 'Main steps.' })
+    const { skill: merged } = await skills.mergeSkills(workspace, {
+      targetKey: target.key, sourceKeys: [restored.key], expectedHashes: { [target.key]: target.hash, [restored.key]: restored.hash },
+    })
+    const restoredAgain = await skills.restoreVersion(workspace, { key: target.key, versionId: original.id, expectedHash: merged.hash })
+    expect(readFileSync(restoredAgain.path, 'utf8')).toContain('name: main-flow')
+    expect(readFileSync(restoredAgain.path, 'utf8')).toContain('Archived steps.')
+    expect(skills.version(target.key, original.id).content).toContain('name: old-flow')
+    const ids = skills.versions(target.key).map(version => version.id)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('keeps independent checks with the same prompt and cases referenced by past runs', async () => {
+    const skills = service()
+    const target = await skills.createSkill(workspace, { name: 'main-notes', description: 'Main.' })
+    const source = await skills.createSkill(workspace, { name: 'extra-notes', description: 'Additional.' })
+    const shared = { title: 'Release', prompt: 'Prepare notes', checks: [{ text: 'Has date', must: true }] }
+    await skills.saveCase({ skillName: target.name, ...shared })
+    const used = await skills.saveCase({ skillName: source.name, ...shared })
+    await skills.saveCase({ skillName: source.name, ...shared, checks: [{ text: 'Has version', must: true }] })
+    const run = await skills.startRun({ skillName: source.name, target: { kind: 'current', skillKey: source.key }, caseIds: [used.id] })
+    await skills.finishRun({ id: run.id, status: 'completed' })
+    await skills.mergeSkills(workspace, { targetKey: target.key, sourceKeys: [source.key], expectedHashes: { [target.key]: target.hash, [source.key]: source.hash } })
+    expect(skills.cases(target.name)).toHaveLength(3)
+    expect(skills.cases(target.name).map(entry => entry.id)).toContain(used.id)
+    expect(skills.runs(target.name)[0]!.caseIds).toEqual([used.id])
+  })
+
+  it('refuses a merge that would drop cases over the limit before modifying either skill', async () => {
+    const skills = service()
+    const target = await skills.createSkill(workspace, { name: 'full-skill', description: 'Full.' })
+    const source = await skills.createSkill(workspace, { name: 'more-cases', description: 'More.' })
+    const checks = [{ text: 'Has date', must: true }]
+    for (let i = 0; i < 40; i++) await skills.saveCase({ skillName: target.name, title: 'Date', prompt: `Draft ${i}`, checks })
+    const extra = await skills.saveCase({ skillName: source.name, title: 'More', prompt: 'Review notes', checks })
+    const input = { targetKey: target.key, sourceKeys: [source.key], expectedHashes: { [target.key]: target.hash, [source.key]: source.hash } }
+    expect(() => skills.previewMergeSkills(workspace, input)).toThrow('40 cases')
+    await expect(skills.mergeSkills(workspace, input)).rejects.toThrow('40 cases')
+    expect(skills.cases(target.name)).toHaveLength(40)
+    expect(skills.cases(source.name)).toEqual([extra])
+    expect(existsSync(source.path)).toBe(true)
+    expect(skills.trashItems()).toEqual([])
+  })
+
+  it('retains versions and backtests across a merge even when their combined history exceeds ordinary limits', async () => {
+    const skills = service()
+    const target = await skills.createSkill(workspace, { name: 'flow-target', description: 'Target.' })
+    let source = await skills.createSkill(workspace, { name: 'flow-source', description: 'Source.' })
+    for (let i = 1; i < 30; i++) {
+      source = await skills.saveSkill(workspace, { key: source.key, expectedHash: source.hash, content: skill(source.name, `Version ${i}.`) })
+    }
+    const old = skills.versions(source.key)
+    const history = skills.store.evals()
+    for (const item of [source, target]) {
+      for (let i = 0; i < 11; i++) history.runs.push({
+        id: `${item.name}-${i}`, skillName: item.name, target: { kind: 'current', skillKey: item.key }, status: 'completed',
+        caseIds: [], results: [], progress: { done: 0, total: 0 }, startedAt: now.toISOString(),
+      })
+    }
+    skills.store.saveEvals(history)
+    await skills.mergeSkills(workspace, { targetKey: target.key, sourceKeys: [source.key], expectedHashes: { [target.key]: target.hash, [source.key]: source.hash } })
+    expect(skills.runs(target.name)).toHaveLength(22)
+    expect(skills.versions(target.key)).toHaveLength(old.length + 2)
+    for (const entry of old) expect(sha256(skills.version(target.key, entry.id).content)).toBe(entry.hash)
+  })
+
   it('rolls back filesystem and version directories cleanly if ledger persistence fails during rename (#709)', async () => {
     const skills = service()
     const created = await skills.createSkill(workspace, { name: 'rollback-me', description: 'Original skill.' })

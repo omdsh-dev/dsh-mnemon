@@ -400,6 +400,7 @@ function MergeDialog(props: { context: SkillsPageContext; target: SkillDocument;
           deduplicated: preview.affected.deduplicatedCases,
           runs: preview.affected.runs,
         })}</p>
+        {preview.affected.discardedDrafts > 0 && <p role="alert">{t('merge.draftWarning', { count: preview.affected.discardedDrafts })}</p>}
         <p className={css.skMuted}>{t('merge.trashNote')}</p>
       </div>}
       {error !== null && <p role="alert" className={css.skFormError}>{error}</p>}

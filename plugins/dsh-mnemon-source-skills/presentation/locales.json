@@ -417,7 +417,8 @@
     "merge.similar": "主题相近",
     "merge.preview": "合并预览",
     "merge.affected": "将迁移 {versions} 个版本、{suggestions} 条未完成建议、{cases} 个用例（去重 {deduplicated} 个）、{runs} 条回测记录。",
-    "merge.trashNote": "被吸收的技能会移入「回收站」并标明合并目标，必要时仍可恢复。",
+    "merge.draftWarning": "合并后，原技能的 {count} 份待审草案将标记为已丢弃。",
+    "merge.trashNote": "仅迁移记录，当前技能的正文和资源保持不变。 被吸收的技能会移入「回收站」并标明合并目标，必要时仍可恢复。",
     "merge.submit": "确认合并",
     "merge.done": "已将 {count} 个技能合并到 {target}",
     "trash.mergedInto": "已合并至 {name}"
@@ -840,7 +841,8 @@
     "merge.similar": "Similar",
     "merge.preview": "Merge preview",
     "merge.affected": "Will migrate {versions} versions, {suggestions} open suggestions, {cases} cases ({deduplicated} deduplicated), and {runs} runs.",
-    "merge.trashNote": "Absorbed skills move to Trash with a merged-into record and remain recoverable.",
+    "merge.draftWarning": "Pending drafts from the selected skills will be marked as discarded ({count}).",
+    "merge.trashNote": "Only records are merged. The current skill keeps its instructions and resources. Absorbed skills move to Trash with a merged-into record and remain recoverable.",
     "merge.submit": "Merge",
     "merge.done": "Merged {count} skill(s) into {target}",
     "trash.mergedInto": "Merged into {name}"
@@ -1263,7 +1265,8 @@
     "merge.similar": "類似",
     "merge.preview": "統合プレビュー",
     "merge.affected": "バージョン {versions} 件、未完了の提案 {suggestions} 件、ケース {cases} 件（重複除外 {deduplicated} 件）、実行 {runs} 件を移行します。",
-    "merge.trashNote": "統合元スキルは統合先エイリアス付きでゴミ箱へ移動し、必要に応じて復元できます。",
+    "merge.draftWarning": "統合元のレビュー待ちの下書き {count} 件は破棄済みになります。",
+    "merge.trashNote": "記録のみを統合し、現在のスキルの本文とリソースは変更しません。 統合元スキルは統合先エイリアス付きでゴミ箱へ移動し、必要に応じて復元できます。",
     "merge.submit": "統合する",
     "merge.done": "{count} 件のスキルを {target} に統合しました",
     "trash.mergedInto": "{name} に統合済み"
@@ -1686,7 +1689,8 @@
     "merge.similar": "Similar",
     "merge.preview": "Vista previa de fusión",
     "merge.affected": "Migrará {versions} versiones, {suggestions} sugerencias abiertas, {cases} casos ({deduplicated} deduplicados) y {runs} ejecuciones.",
-    "merge.trashNote": "Las habilidades absorbidas pasan a la Papelera con referencia de destino y siguen siendo recuperables.",
+    "merge.draftWarning": "Los borradores pendientes de las habilidades seleccionadas se marcarán como descartados ({count}).",
+    "merge.trashNote": "Solo se combinan los registros. Se conservan las instrucciones y los recursos de la habilidad actual. Las habilidades absorbidas pasan a la Papelera con referencia de destino y siguen siendo recuperables.",
     "merge.submit": "Fusionar",
     "merge.done": "Se fusionaron {count} habilidad(es) en {target}",
     "trash.mergedInto": "Fusionada en {name}"
@@ -2109,7 +2113,8 @@
     "merge.similar": "Similaire",
     "merge.preview": "Aperçu de fusion",
     "merge.affected": "Migrera {versions} versions, {suggestions} suggestions ouvertes, {cases} cas ({deduplicated} dédupliqués) et {runs} exécutions.",
-    "merge.trashNote": "Les compétences absorbées sont déplacées vers la Corbeille avec leur destination de fusion et restent récupérables.",
+    "merge.draftWarning": "Les brouillons en attente des compétences sélectionnées seront marqués comme abandonnés ({count}).",
+    "merge.trashNote": "Seuls les historiques sont fusionnés. Les instructions et ressources de la compétence actuelle restent inchangées. Les compétences absorbées sont déplacées vers la Corbeille avec leur destination de fusion et restent récupérables.",
     "merge.submit": "Fusionner",
     "merge.done": "{count} compétence(s) fusionnée(s) dans {target}",
     "trash.mergedInto": "Fusionnée dans {name}"
@@ -2532,7 +2537,8 @@
     "merge.similar": "Ähnlich",
     "merge.preview": "Zusammenführungsvorschau",
     "merge.affected": "Migriert {versions} Versionen, {suggestions} offene Vorschläge, {cases} Fälle ({deduplicated} dedupliziert) und {runs} Läufe.",
-    "merge.trashNote": "Aufgenommene Skills werden mit Zielvermerk in den Papierkorb verschoben und bleiben wiederherstellbar.",
+    "merge.draftWarning": "Ausstehende Entwürfe der ausgewählten Skills werden als verworfen markiert ({count}).",
+    "merge.trashNote": "Nur die Einträge werden zusammengeführt. Anleitung und Ressourcen des aktuellen Skills bleiben unverändert. Aufgenommene Skills werden mit Zielvermerk in den Papierkorb verschoben und bleiben wiederherstellbar.",
     "merge.submit": "Zusammenführen",
     "merge.done": "{count} Skill(s) in {target} zusammengeführt",
     "trash.mergedInto": "Zusammengeführt in {name}"
@@ -2955,7 +2961,8 @@
     "merge.similar": "Похожий",
     "merge.preview": "Предпросмотр объединения",
     "merge.affected": "Будет перенесено: версий {versions}, открытых предложений {suggestions}, тестов {cases} (дубликатов удалено: {deduplicated}), запусков {runs}.",
-    "merge.trashNote": "Поглощённые навыки перемещаются в Корзину с пометкой цели и остаются доступными для восстановления.",
+    "merge.draftWarning": "Ожидающие проверки черновики выбранных навыков будут помечены как отклонённые ({count}).",
+    "merge.trashNote": "Объединяются только записи. Инструкции и ресурсы текущего навыка останутся без изменений. Поглощённые навыки перемещаются в Корзину с пометкой цели и остаются доступными для восстановления.",
     "merge.submit": "Объединить",
     "merge.done": "Объединено навыков ({count}) в {target}",
     "trash.mergedInto": "Объединён в {name}"
@@ -3378,7 +3385,8 @@
     "merge.similar": "Semelhante",
     "merge.preview": "Prévia da mesclagem",
     "merge.affected": "Migrará {versions} versões, {suggestions} sugestões abertas, {cases} casos ({deduplicated} deduplicados) e {runs} execuções.",
-    "merge.trashNote": "Habilidades absorvidas vão para a Lixeira com indicação de destino e continuam recuperáveis.",
+    "merge.draftWarning": "Os rascunhos pendentes das habilidades selecionadas serão marcados como descartados ({count}).",
+    "merge.trashNote": "Somente os registros são mesclados. As instruções e os recursos da habilidade atual permanecem inalterados. Habilidades absorvidas vão para a Lixeira com indicação de destino e continuam recuperáveis.",
     "merge.submit": "Mesclar",
     "merge.done": "{count} habilidade(s) mesclada(s) em {target}",
     "trash.mergedInto": "Mesclada em {name}"

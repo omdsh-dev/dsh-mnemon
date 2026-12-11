@@ -103,6 +103,7 @@ export interface SkillDocument extends SkillSummary {
 export type SkillVersionReason = 'original' | 'edit' | 'evolution' | 'restore' | 'invocation' | 'create' | 'install' | 'rename' | 'merge'
 
 export interface SkillVersion {
+  archivedName?: string
   bundleSnapshot?: boolean
   id: string
   skillKey: string

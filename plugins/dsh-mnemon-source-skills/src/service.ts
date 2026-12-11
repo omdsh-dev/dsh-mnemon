@@ -47,6 +47,11 @@ function clip(value: string, maximum: number): string {
   return text.length <= maximum ? text : text.slice(0, maximum - 1) + '…'
 }
 
+function mergeCaseKey(entry: EvalCase): string {
+  return JSON.stringify([entry.title, entry.prompt, entry.context ?? '', entry.enabled, entry.requiresVision === true,
+    entry.checks.map(check => [check.text, check.must])])
+}
+
 function bundleTextMap(files: readonly SkillResourceFile[]): Record<string, string> {
   const out: Record<string, string> = {}
   for (const file of files) if (file.content !== undefined) out[file.path] = file.content
@@ -264,7 +269,7 @@ export class SkillsService {
     if (aliases === undefined) return name
     let current = name
     for (let step = 0; step < 16; step += 1) {
-      const next = aliases[current]
+      const next = Object.hasOwn(aliases, current) ? aliases[current] : undefined
       if (next === undefined || next === current) break
       current = next
     }
@@ -455,8 +460,12 @@ export class SkillsService {
     const existing = ledger.versions.filter(version => version.skillKey === skillKey)
     const make = (body: string, why: SkillVersionReason, extra: typeof links, offset: number, bundleFiles?: SkillBundleSnapshot): SkillVersion => {
       const hash = sha256(body)
+      const baseId = `${(now.getTime() + offset).toString(36)}-${hash.slice(0, 8)}`
+      let id = baseId
+      let suffix = 1
+      while (existing.some(entry => entry.id === id)) id = `${baseId}-${suffix++}`
       const version: SkillVersion = {
-        id: `${(now.getTime() + offset).toString(36)}-${hash.slice(0, 8)}`, skillKey, hash, bytes: Buffer.byteLength(body, 'utf8'), reason: why,
+        id, skillKey, hash, bytes: Buffer.byteLength(body, 'utf8'), reason: why,
         createdAt: new Date(now.getTime() + offset).toISOString(), ...extra,
       }
       this.store.saveVersionContent(version, body)
@@ -469,7 +478,7 @@ export class SkillsService {
     }
     const version = make(content, reason, links, 1, bundles?.current)
     const forSkill = ledger.versions.filter(candidate => candidate.skillKey === skillKey)
-    if (forSkill.length > MAX_VERSIONS_PER_SKILL) {
+    if (reason !== 'rename' && reason !== 'merge' && forSkill.length > MAX_VERSIONS_PER_SKILL) {
       const removable = forSkill.filter(candidate => candidate.reason !== 'original').slice(MAX_VERSIONS_PER_SKILL - 1)
       for (const old of removable) this.store.deleteVersionContent(old)
       ledger.versions = ledger.versions.filter(candidate => !removable.includes(candidate))
@@ -544,6 +553,9 @@ export class SkillsService {
       || (!otherSameNameExists && draft.action === 'create' && draft.skillName === skill.name),
     )
     const cases = otherSameNameExists ? [] : evals.cases.filter(entry => entry.skillName === skill.name)
+    if (cases.length + evals.cases.filter(entry => entry.skillName === newName).length > MAX_CASES_PER_SKILL) {
+      throw new Error(`a skill keeps at most ${MAX_CASES_PER_SKILL} cases`)
+    }
     const runs = evals.runs.filter(run =>
       run.target.skillKey === skill.key || (!otherSameNameExists && run.skillName === skill.name),
     )
@@ -593,7 +605,7 @@ export class SkillsService {
       const updatedContent = setFrontmatterKey(previous, 'name', newName)
       validateSkillContent(updatedContent, newName)
       const newHash = sha256(updatedContent)
-      const beforeLedger = structuredClone(plan.ledger)
+      const priorVersions = new Set(plan.ledger.versions)
       const beforeEvals = structuredClone(plan.evals)
       const beforePreferences = structuredClone(plan.preferences)
       const ledger = plan.ledger
@@ -614,10 +626,8 @@ export class SkillsService {
       let movedOnDisk = false
       let wroteSkill = false
       let versionMigration: { rollback(): void } | undefined
-      let addedVersion: SkillVersion | undefined
       let savedEvals = false
       let savedPreferences = false
-      let savedLedger = false
       try {
         moveInto(fromEntry, toEntry)
         movedOnDisk = true
@@ -626,7 +636,10 @@ export class SkillsService {
         this.invalidateCatalog()
 
         versionMigration = this.store.migrateVersionFiles(plan.versions, skill.key, toKey)
-        for (const version of plan.versions) version.skillKey = toKey
+        for (const version of plan.versions) {
+          version.archivedName ??= skill.name
+          version.skillKey = toKey
+        }
         for (const suggestion of plan.suggestions) {
           suggestion.skillName = newName
           if (suggestion.skillKey === skill.key) {
@@ -669,9 +682,13 @@ export class SkillsService {
         if (!otherSameNameExists) this.recordAlias(ledger, skill.name, newName)
         else this.clearAlias(ledger, newName)
 
-        addedVersion = this.recordVersion(ledger, toKey, updatedContent, 'rename', plan.versions.length === 0 ? previous : undefined, { note: skill.name })
+        this.recordVersion(ledger, toKey, updatedContent, 'rename', plan.versions.length === 0 ? previous : undefined, { note: skill.name })
+        if (plan.versions.length === 0) {
+          const original = ledger.versions.find(version => !priorVersions.has(version) && version.reason === 'original')
+          if (original !== undefined) original.archivedName ??= skill.name
+        }
         if (plan.cases.length > 0 || plan.runs.length > 0) {
-          this.store.saveEvals(evals)
+          this.store.writeEvals(evals)
           savedEvals = true
         }
         if (plan.hasPreference) {
@@ -679,12 +696,12 @@ export class SkillsService {
           savedPreferences = true
         }
         this.store.saveLedger(ledger)
-        savedLedger = true
       } catch (error) {
-        if (savedLedger) try { this.store.saveLedger(beforeLedger) } catch { }
         if (savedPreferences) try { this.store.savePreferences(beforePreferences) } catch { }
-        if (savedEvals) try { this.store.saveEvals(beforeEvals) } catch { }
-        if (addedVersion !== undefined) try { this.store.deleteVersionContent(addedVersion) } catch { }
+        if (savedEvals) try { this.store.writeEvals(beforeEvals) } catch { }
+        for (const version of ledger.versions) {
+          if (!priorVersions.has(version)) try { this.store.deleteVersionContent(version) } catch { }
+        }
         versionMigration?.rollback()
         if (wroteSkill) try { writeFileAtomic(toPath, previous) } catch { }
         if (movedOnDisk) try { moveInto(toEntry, fromEntry) } catch { }
@@ -749,23 +766,28 @@ export class SkillsService {
       ? openSourceSuggestions.length
       : Math.max(0, openSourceSuggestions.length - 1)
     const sourceDrafts = ledger.drafts.filter(draft =>
-      (draft.baseKey !== undefined && sourceKeySet.has(draft.baseKey))
+      sources.some(source => draft.baseKey === source.key && (draft.origin === undefined || resolve(draft.origin.path) === resolve(source.path)))
       || (draft.action === 'create' && sourceNamesWithoutSurvivorCopy.has(draft.skillName)),
     )
     const discardedDrafts = sourceDrafts.filter(draft => draft.status === 'ready').length
 
-    const simulatedTargetCases: EvalCase[] = evals.cases.filter(entry => entry.skillName === target.name)
+    const targetCases = evals.cases.filter(entry => entry.skillName === target.name)
+    const caseKeys = new Set(targetCases.map(mergeCaseKey))
+    const usedCases = new Set(evals.runs.flatMap(run => run.caseIds))
     const migratedCases: EvalCase[] = []
     const deduplicatedCases: EvalCase[] = []
     for (const entry of evals.cases) {
       if (!sourceNamesWithoutSurvivorCopy.has(entry.skillName)) continue
-      if (similarCase(simulatedTargetCases, target.name, entry.title, entry.prompt) !== undefined
-        || simulatedTargetCases.length >= MAX_CASES_PER_SKILL) {
+      const key = mergeCaseKey(entry)
+      if (caseKeys.has(key) && entry.origin.kind === 'manual' && !usedCases.has(entry.id)) {
         deduplicatedCases.push(entry)
       } else {
         migratedCases.push(entry)
-        simulatedTargetCases.push({ ...entry, skillName: target.name })
+        caseKeys.add(key)
       }
+    }
+    if (targetCases.length + migratedCases.length > MAX_CASES_PER_SKILL) {
+      throw new Error(`a skill keeps at most ${MAX_CASES_PER_SKILL} cases`)
     }
     const migratedRuns = evals.runs.filter(run =>
       (run.target.skillKey !== undefined && sourceKeySet.has(run.target.skillKey))
@@ -807,7 +829,7 @@ export class SkillsService {
       if (input.content !== undefined) validateSkillContent(nextSurvivorContent, target.name)
       const newSurvivorHash = sha256(nextSurvivorContent)
 
-      const beforeLedger = structuredClone(plan.ledger)
+      const priorVersions = new Set(plan.ledger.versions)
       const beforeEvals = structuredClone(plan.evals)
       const beforePreferences = structuredClone(plan.preferences)
       const ledger = plan.ledger
@@ -819,10 +841,8 @@ export class SkillsService {
       const trashedRecords: Array<{ key: string; name: string; from: string; trashedTo: string }> = []
       const versionMigrations: Array<{ rollback(): void }> = []
       let wroteSurvivor = false
-      let addedVersion: SkillVersion | undefined
       let savedEvals = false
       let savedPreferences = false
-      let savedLedger = false
       let preferencesChanged = false
 
       try {
@@ -841,12 +861,16 @@ export class SkillsService {
         }
         this.invalidateCatalog()
 
+        const note = sources.map(source => source.name).join(', ')
+        this.recordVersion(ledger, target.key, nextSurvivorContent, 'merge', wroteSurvivor ? previousSurvivor : undefined, { note })
+
         let survivorHasOriginal = ledger.versions.some(version => version.skillKey === target.key && version.reason === 'original')
         for (const source of sources) {
           const list = plan.versionsBySource.get(source.key) ?? []
           if (list.length === 0) continue
           versionMigrations.push(this.store.migrateVersionFiles(list, source.key, target.key))
           for (const version of list) {
+            version.archivedName ??= source.name
             version.skillKey = target.key
             if (version.reason === 'original') {
               if (survivorHasOriginal) {
@@ -934,11 +958,8 @@ export class SkillsService {
         }
         this.clearAlias(ledger, target.name)
 
-        const note = sources.map(source => source.name).join(', ')
-        addedVersion = this.recordVersion(ledger, target.key, nextSurvivorContent, 'merge', wroteSurvivor ? previousSurvivor : undefined, { note })
-
         if (plan.migratedCases.length > 0 || plan.deduplicatedCases.length > 0 || plan.migratedRuns.length > 0) {
-          this.store.saveEvals(evals)
+          this.store.writeEvals(evals)
           savedEvals = true
         }
         if (preferencesChanged) {
@@ -946,12 +967,12 @@ export class SkillsService {
           savedPreferences = true
         }
         this.store.saveLedger(ledger)
-        savedLedger = true
       } catch (error) {
-        if (savedLedger) try { this.store.saveLedger(beforeLedger) } catch { }
         if (savedPreferences) try { this.store.savePreferences(beforePreferences) } catch { }
-        if (savedEvals) try { this.store.saveEvals(beforeEvals) } catch { }
-        if (addedVersion !== undefined) try { this.store.deleteVersionContent(addedVersion) } catch { }
+        if (savedEvals) try { this.store.writeEvals(beforeEvals) } catch { }
+        for (const version of ledger.versions) {
+          if (!priorVersions.has(version)) try { this.store.deleteVersionContent(version) } catch { }
+        }
         for (const migration of [...versionMigrations].reverse()) migration.rollback()
         if (wroteSurvivor) try { writeFileAtomic(target.path, previousSurvivor) } catch { }
         for (const trashed of [...trashedRecords].reverse()) try { this.store.untrash(trashed.trashedTo, trashed.from) } catch { }
@@ -1146,7 +1167,10 @@ export class SkillsService {
       const ledger = this.store.ledger()
       const version = ledger.versions.find(candidate => candidate.skillKey === skill.key && candidate.id === input.versionId)
       if (version === undefined) throw new Error('version not found: ' + input.versionId)
-      const content = this.store.versionContent(version)
+      const archived = this.store.versionContent(version)
+      const content = version.archivedName === undefined || version.archivedName === skill.name
+        ? archived
+        : setFrontmatterKey(archived, 'name', skill.name)
       validateSkillContent(content, skill.name)
       const targetResources = skill.layout === 'bundle' ? this.store.versionResources(version) : undefined
       const previousResources = skill.layout === 'bundle' && targetResources !== undefined

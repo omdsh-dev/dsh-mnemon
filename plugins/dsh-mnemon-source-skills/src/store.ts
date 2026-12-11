@@ -297,6 +297,10 @@ export class SkillsStore {
       counts.set(run.skillName, count)
       return run.status === 'running' || count <= MAX_RUNS_PER_SKILL
     })
+    this.writeEvals(evals)
+  }
+
+  writeEvals(evals: EvalsFile): void {
     this.writeJson('evals.json', evals)
   }
 
@@ -413,6 +417,7 @@ export class SkillsStore {
       const extensions = ['.md', '.bundle.json', '.files.json']
       for (const version of versions) {
         const sourceId = version.id
+        if (!sourceId || basename(sourceId) !== sourceId) throw new Error('invalid skill version id')
         let targetId = sourceId
         let suffix = 1
         while (extensions.some(ext => existsSync(join(toDir, `${targetId}${ext}`)))) {
