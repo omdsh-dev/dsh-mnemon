@@ -35,17 +35,26 @@ function replaced(text: string, from: string, to: string): string {
   return text.replace(from, to)
 }
 
-export function boundedRuntimeMemoryProtocol(offers: { recall: boolean; archive: boolean; runtimeWrite?: boolean }): string {
-  let protocol = offers.runtimeWrite === false
+function buildBoundedRuntimeMemoryProtocol(recall: boolean, archive: boolean, runtimeWrite: boolean): string {
+  let protocol = !runtimeWrite
     ? `${BOUNDED_RUNTIME_READ_PROTOCOL}\n\n${READ_ONLY_RUNTIME_NOTICE}`
     : BOUNDED_RUNTIME_MEMORY_PROTOCOL
-  if (!offers.recall) protocol = replaced(protocol,
+  if (!recall) protocol = replaced(protocol,
     'call mnemon_recall instead of inferring or filling the gap.',
     'do not infer or fill the gap: search another offered memory Source, if any, or say that the memory offered here does not hold it.')
-  if (offers.runtimeWrite !== false && !offers.archive) protocol = replaced(protocol,
+  if (runtimeWrite && !archive) protocol = replaced(protocol,
     'the tool archives committed working memories into one or more semantically appropriate Memory Spaces, then atomically applies compaction and the pending mutation only when the reviewed revision is still current.',
     'the tool moves the committed working memories that compaction leaves out to a local archive file, since no Memory Space takes writes here, then atomically applies compaction and the pending mutation only when the reviewed revision is still current.')
   return protocol
+}
+
+const BOUNDED_PROTOCOL_VARIANTS: readonly string[] = Array.from({ length: 8 }, (_, mask) =>
+  buildBoundedRuntimeMemoryProtocol((mask & 4) !== 0, (mask & 2) !== 0, (mask & 1) !== 0),
+)
+
+export function boundedRuntimeMemoryProtocol(offers: { recall: boolean; archive: boolean; runtimeWrite?: boolean }): string {
+  const mask = (offers.recall ? 4 : 0) | (offers.archive ? 2 : 0) | (offers.runtimeWrite === false ? 0 : 1)
+  return BOUNDED_PROTOCOL_VARIANTS[mask]!
 }
 
 export const LOCAL_ARCHIVE_RUNTIME_MEMORY_PROTOCOL = boundedRuntimeMemoryProtocol({ recall: false, archive: false })
@@ -74,7 +83,7 @@ export const THREE_TIER_REMINDERS_WITHOUT_RECALL = {
   write: THREE_TIER_REMINDERS.write,
 }
 
-export function classicRuntimeGuidance(recall: boolean, runtimeWrite: boolean) {
+function buildClassicGuidance(recall: boolean, runtimeWrite: boolean) {
   const reminders = recall ? THREE_TIER_REMINDERS : THREE_TIER_REMINDERS_WITHOUT_RECALL
   if (runtimeWrite) return { routing: recall ? ROUTING_GUIDANCE : ROUTING_GUIDANCE_WITHOUT_RECALL, reminders }
   const write = 'Use only offered memory tools for an intended write. A write exists only after its receipt.'
@@ -83,4 +92,15 @@ export function classicRuntimeGuidance(recall: boolean, runtimeWrite: boolean) {
     routing: `Use memory only when needed. Search Mnemon Documents for substantial project records. ${historical}Never infer a missing historical rule. ${write}`,
     reminders: { read: reminders.read, both: reminders.read, write: `[MNEMON] ${write}` },
   }
+}
+
+const CLASSIC_GUIDANCE_VARIANTS = [
+  buildClassicGuidance(false, false),
+  buildClassicGuidance(false, true),
+  buildClassicGuidance(true, false),
+  buildClassicGuidance(true, true),
+] as const
+
+export function classicRuntimeGuidance(recall: boolean, runtimeWrite: boolean) {
+  return CLASSIC_GUIDANCE_VARIANTS[(recall ? 2 : 0) | (runtimeWrite ? 1 : 0)]!
 }

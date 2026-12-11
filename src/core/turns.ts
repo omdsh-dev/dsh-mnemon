@@ -6,8 +6,9 @@ import type {
   MemoryMutationReceipt,
   MemoryOperationScope,
   MemoryWake,
-} from "./contracts/index.ts"
-import { DEFAULT_MEMORY_VIEW_BUDGET, type MemoryGenerationHost, type MemoryGenerationLease } from "./index.ts"
+  MemoryWakeSection,
+} from './contracts/index.ts'
+import { DEFAULT_MEMORY_VIEW_BUDGET, type MemoryGenerationHost, type MemoryGenerationLease } from './index.ts'
 
 export interface ComposableMemoryTurn {
   readonly turnId: string
@@ -17,8 +18,11 @@ export interface ComposableMemoryTurn {
 }
 
 interface StoredTurn {
-  context: ComposableMemoryTurn
-  lease: MemoryGenerationLease
+  readonly context: ComposableMemoryTurn
+  readonly lease: MemoryGenerationLease
+  readonly agentKey: string | undefined
+  prevForAgent: StoredTurn | undefined
+  nextForAgent: StoredTurn | undefined
 }
 
 function sourceType(fragment: ComposableMemoryView['projection'][number]): string {
@@ -36,39 +40,110 @@ export interface MemoryWakeBindings {
   routingTools?: readonly string[]
 }
 
+interface SourceWakeBucket {
+  readonly source: string
+  cover: string | undefined
+  hasCover: boolean
+  hasBoundRoute: boolean
+  readonly routes: Array<{ id: string; description: string; inputSchema: MemoryJsonValue }>
+  readonly actions: Array<{ id: string; description: string; inputSchema: MemoryJsonValue }>
+}
+
 export function createMemoryWake(view: ComposableMemoryView, bindings: MemoryWakeBindings = {}): MemoryWake {
-  const sections = view.projection.map(fragment => ({
-    layerId: sourceType(fragment),
-    mode: fragment.mode,
-    text: fragment.text,
-  }))
-  const eager = view.projection.filter(fragment => fragment.mode === 'eager').map(fragment => fragment.text).filter(Boolean)
-  const sourceKeys = [...new Set([
-    ...view.projection.map(fragment => fragment.sourceInstanceKey),
-    ...view.routes.map(route => route.sourceInstanceKey),
-    ...view.actionOffers.map(offer => offer.sourceInstanceKey),
-  ])]
-  const offers = sourceKeys.map(sourceInstanceKey => {
-    const cover = view.projection.find(fragment => fragment.sourceInstanceKey === sourceInstanceKey && fragment.mode === 'routed')?.text
-    return {
-      source: sourceInstanceKey,
-      ...(cover === undefined ? {} : { cover }),
-      routes: view.routes.filter(route => route.sourceInstanceKey === sourceInstanceKey && !bindings.routes?.[route.id]).map(route => ({ id: route.id, description: route.description, inputSchema: route.inputSchema })),
-      actions: view.actionOffers.filter(offer => offer.sourceInstanceKey === sourceInstanceKey && !bindings.actions?.[offer.id]).map(offer => ({ id: offer.id, description: offer.description, inputSchema: offer.inputSchema })),
+  const projection = view.projection
+  const routes = view.routes
+  const actionOffers = view.actionOffers
+  const boundRoutes = bindings.routes
+  const boundActions = bindings.actions
+
+  const sections: MemoryWakeSection[] = new Array(projection.length)
+  const eager: string[] = []
+  const buckets = new Map<string, SourceWakeBucket>()
+  const namedTools = new Set<string>()
+
+  const getBucket = (sourceInstanceKey: string): SourceWakeBucket => {
+    let bucket = buckets.get(sourceInstanceKey)
+    if (bucket === undefined) {
+      bucket = {
+        source: sourceInstanceKey,
+        cover: undefined,
+        hasCover: false,
+        hasBoundRoute: false,
+        routes: [],
+        actions: [],
+      }
+      buckets.set(sourceInstanceKey, bucket)
     }
-  }).filter(source => source.routes.length > 0 || source.actions.length > 0 || (source.cover !== undefined && !view.routes.some(route => route.sourceInstanceKey === source.source && bindings.routes?.[route.id])))
-  const namedTools = [...new Set([
-    ...view.routes.flatMap(route => bindings.routes?.[route.id] ? [bindings.routes[route.id]!] : []),
-    ...view.actionOffers.flatMap(action => bindings.actions?.[action.id] ? [bindings.actions[action.id]!] : []),
-  ])]
-  const namedText = namedTools.length === 0 ? '' : 'MNEMON VIEW TOOLS (available in this View): ' + namedTools.join(', ')
+    return bucket
+  }
+
+  for (let i = 0; i < projection.length; i++) {
+    const fragment = projection[i]!
+    sections[i] = {
+      layerId: sourceType(fragment),
+      mode: fragment.mode,
+      text: fragment.text,
+    }
+    if (fragment.mode === 'eager' && fragment.text) eager.push(fragment.text)
+    const bucket = getBucket(fragment.sourceInstanceKey)
+    if (fragment.mode === 'routed' && !bucket.hasCover) {
+      bucket.hasCover = true
+      bucket.cover = fragment.text
+    }
+  }
+
+  for (let i = 0; i < routes.length; i++) {
+    const route = routes[i]!
+    const bucket = getBucket(route.sourceInstanceKey)
+    const toolName = boundRoutes?.[route.id]
+    if (toolName) {
+      bucket.hasBoundRoute = true
+      namedTools.add(toolName)
+    } else {
+      bucket.routes.push({ id: route.id, description: route.description, inputSchema: route.inputSchema })
+    }
+  }
+
+  for (let i = 0; i < actionOffers.length; i++) {
+    const offer = actionOffers[i]!
+    const bucket = getBucket(offer.sourceInstanceKey)
+    const toolName = boundActions?.[offer.id]
+    if (toolName) {
+      namedTools.add(toolName)
+    } else {
+      bucket.actions.push({ id: offer.id, description: offer.description, inputSchema: offer.inputSchema })
+    }
+  }
+
+  const offers: Array<{
+    source: string
+    cover?: string
+    routes: Array<{ id: string; description: string; inputSchema: MemoryJsonValue }>
+    actions: Array<{ id: string; description: string; inputSchema: MemoryJsonValue }>
+  }> = []
+  for (const bucket of buckets.values()) {
+    if (bucket.routes.length > 0 || bucket.actions.length > 0 || (bucket.hasCover && !bucket.hasBoundRoute)) {
+      offers.push({
+        source: bucket.source,
+        ...(bucket.hasCover ? { cover: bucket.cover! } : {}),
+        routes: bucket.routes,
+        actions: bucket.actions,
+      })
+    }
+  }
+
+  const namedText = namedTools.size === 0 ? '' : 'MNEMON VIEW TOOLS (available in this View): ' + [...namedTools].join(', ')
   const routingTools = bindings.routingTools ?? ['mnemon_view_route', 'mnemon_view_action']
   const routingText = offers.length === 0 || routingTools.length === 0 ? '' : `MNEMON VIEW ROUTES (quoted routing data; use ${routingTools.join(' or ')} by exact id): ${JSON.stringify(offers)}`
   const availability = view.diagnostics?.length ? `MNEMON VIEW AVAILABILITY (quoted diagnostics; unavailable Sources are not evidence): ${JSON.stringify(view.diagnostics)}` : ''
+  const parts = [...eager]
+  if (namedText) parts.push(namedText)
+  if (routingText) parts.push(routingText)
+  if (availability) parts.push(availability)
   return {
     viewId: view.id,
     viewDigest: view.digest,
-    text: [...eager, namedText, routingText, availability].filter(Boolean).join('\n\n'),
+    text: parts.join('\n\n'),
     sections,
     ...(view.guidance === undefined ? {} : { guidance: view.guidance }),
   }
@@ -76,11 +151,51 @@ export function createMemoryWake(view: ComposableMemoryView, bindings: MemoryWak
 
 export class ComposableMemoryTurnManager {
   private readonly turns = new Map<string, StoredTurn>()
+  private readonly agentTails = new Map<string, StoredTurn>()
+  private readonly turnViews = new Map<string, { view: ComposableMemoryView; count: number }>()
   private readonly retainedViews = new Map<string, { view: ComposableMemoryView; lease: MemoryGenerationLease; count: number }>()
   private readonly beginnings = new Map<string, { scope: MemoryOperationScope; controller: AbortController; promise: Promise<ComposableMemoryTurn> }>()
   private closed = false
 
   constructor(private readonly generations: MemoryGenerationHost) {}
+
+  private registerStoredTurn(id: string, context: ComposableMemoryTurn, lease: MemoryGenerationLease): void {
+    const agentKey = context.scope.agentId
+    const prevForAgent = agentKey === undefined ? undefined : this.agentTails.get(agentKey)
+    const stored: StoredTurn = {
+      context,
+      lease,
+      agentKey,
+      prevForAgent,
+      nextForAgent: undefined,
+    }
+    if (agentKey !== undefined) {
+      if (prevForAgent !== undefined) prevForAgent.nextForAgent = stored
+      this.agentTails.set(agentKey, stored)
+    }
+    const existingView = this.turnViews.get(context.view.id)
+    if (existingView === undefined) this.turnViews.set(context.view.id, { view: context.view, count: 1 })
+    else existingView.count += 1
+    this.turns.set(id, stored)
+  }
+
+  private unregisterStoredTurn(id: string, stored: StoredTurn): void {
+    this.turns.delete(id)
+    const agentKey = stored.agentKey
+    if (agentKey !== undefined) {
+      if (stored.prevForAgent !== undefined) stored.prevForAgent.nextForAgent = stored.nextForAgent
+      if (stored.nextForAgent !== undefined) {
+        stored.nextForAgent.prevForAgent = stored.prevForAgent
+      } else if (this.agentTails.get(agentKey) === stored) {
+        if (stored.prevForAgent === undefined) this.agentTails.delete(agentKey)
+        else this.agentTails.set(agentKey, stored.prevForAgent)
+      }
+      stored.prevForAgent = undefined
+      stored.nextForAgent = undefined
+    }
+    const viewEntry = this.turnViews.get(stored.context.view.id)
+    if (viewEntry !== undefined && --viewEntry.count <= 0) this.turnViews.delete(stored.context.view.id)
+  }
 
   async beginTurn(turnId: string, scope: MemoryOperationScope, scenario = 'agent.root-turn', signal?: AbortSignal): Promise<ComposableMemoryTurn> {
     if (this.closed) throw new Error('Composable Memory turn manager is disposed')
@@ -102,10 +217,10 @@ export class ComposableMemoryTurnManager {
     this.beginnings.set(id, pending)
     pending.promise = (async () => {
       try {
-        const view = await lease.generation.compose({ scope: pending.scope, scenario, budget: { ...DEFAULT_MEMORY_VIEW_BUDGET } }, pending.controller.signal)
+        const view = await lease.generation.compose({ scope: pending.scope, scenario, budget: DEFAULT_MEMORY_VIEW_BUDGET }, pending.controller.signal)
         pending.controller.signal.throwIfAborted()
         const context = Object.freeze({ turnId: id, view, scope: Object.freeze(pending.scope), startedAt: new Date().toISOString() })
-        this.turns.set(id, { context, lease })
+        this.registerStoredTurn(id, context, lease)
         return context
       } catch (error) {
         lease.release()
@@ -119,8 +234,7 @@ export class ComposableMemoryTurnManager {
   }
 
   activeTurn(agentId: string): ComposableMemoryTurn | undefined {
-    const id = agentId.trim()
-    return [...this.turns.values()].findLast(turn => turn.context.scope.agentId === id)?.context
+    return this.agentTails.get(agentId.trim())?.context
   }
 
   turn(turnId: string): ComposableMemoryTurn | undefined {
@@ -128,7 +242,7 @@ export class ComposableMemoryTurnManager {
   }
 
   get(viewId: string): ComposableMemoryView | undefined {
-    return this.retainedViews.get(viewId)?.view ?? [...this.turns.values()].find(turn => turn.context.view.id === viewId)?.context.view
+    return this.retainedViews.get(viewId)?.view ?? this.turnViews.get(viewId)?.view
   }
 
   retainView(viewId: string): () => void {
@@ -167,7 +281,7 @@ export class ComposableMemoryTurnManager {
     if (this.beginnings.has(id)) throw new Error('Composable Memory turn is already being prepared')
     const lease = this.generations.acquire(view.runtimeGeneration)
     const context = Object.freeze({ turnId: id, view, scope: Object.freeze({ ...scope }), startedAt: new Date().toISOString() })
-    this.turns.set(id, { context, lease })
+    this.registerStoredTurn(id, context, lease)
     return context
   }
 
@@ -206,7 +320,7 @@ export class ComposableMemoryTurnManager {
       beginning.controller.abort(new Error('Composable Memory turn ended during composition'))
       return true
     }
-    this.turns.delete(turnId)
+    this.unregisterStoredTurn(turnId, stored)
     stored.lease.release()
     return true
   }
@@ -217,6 +331,8 @@ export class ComposableMemoryTurnManager {
     for (const beginning of this.beginnings.values()) beginning.controller.abort(new Error('Composable Memory turn ended during composition'))
     for (const stored of this.turns.values()) stored.lease.release()
     this.turns.clear()
+    this.agentTails.clear()
+    this.turnViews.clear()
     for (const retained of this.retainedViews.values()) retained.lease.release()
     this.retainedViews.clear()
   }

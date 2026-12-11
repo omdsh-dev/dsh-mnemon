@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { memoryInputRecord as object, truncateMemoryText as clip, type ComposableMemoryView, type MemoryEvidence, type MemoryStrategyRead, type MemoryStrategyReadRequest, type MemoryStrategyTurn } from 'dsh-mnemon/extension-sdk'
+import { memoryInputRecord as object, truncateMemoryText as clip, type ComposableMemoryView, type MemoryEvidence, type MemoryReadGrant, type MemoryStrategyRead, type MemoryStrategyReadRequest, type MemoryStrategyTurn } from 'dsh-mnemon/extension-sdk'
 import type { MemoryJsonValue } from 'dsh-mnemon/contracts'
 
 interface RecallInsight {
@@ -17,30 +17,78 @@ interface RecallResult {
   budgetExhausted?: true
   memoryEvidence?: Omit<MemoryEvidence, 'items'>
 }
-interface RecallAuthority { viewId: string; sourceInstanceKey: string; memoryBodyIds: string[] }
+interface RecallAuthority {
+  viewId: string
+  sourceInstanceKey: string
+  memoryBodyIds: string[]
+  memoryBodyIdSet: ReadonlySet<string>
+}
 interface RecallAttempt { queryDigest: string; result?: RecallResult; pending?: Promise<RecallResult> }
 interface TurnRetrievalState {
   documentSearchClaimed?: boolean; documentSearchPending?: Promise<unknown>; recallAttempts: RecallAttempt[]
   relatedDigest?: string; relatedResult?: RecallResult; relatedPending?: Promise<RecallResult>
   evidenceDigests: Set<string>; evidenceReferences: Set<string>
 }
+
 function optionalObject(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
+
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
-const json = (value: unknown): MemoryJsonValue => JSON.parse(JSON.stringify(value)) as MemoryJsonValue
+
+function cleanJson(value: unknown): MemoryJsonValue {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return value
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (Array.isArray(value)) {
+    const out = new Array<MemoryJsonValue>(value.length)
+    for (let i = 0; i < value.length; i++) {
+      const element = value[i]
+      out[i] = element === undefined || typeof element === 'function' || typeof element === 'symbol' ? null : cleanJson(element)
+    }
+    return out
+  }
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    const keys = Object.keys(record)
+    const out: Record<string, MemoryJsonValue> = {}
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]!
+      const entry = record[key]
+      if (entry !== undefined && typeof entry !== 'function' && typeof entry !== 'symbol') {
+        out[key] = cleanJson(entry)
+      }
+    }
+    return out
+  }
+  return null
+}
+
 function scopeRecall(request: SearchRequest, authority: RecallAuthority): SearchRequest {
-  const requested = [...new Set((request.memoryBodyIds ?? []).map(id => id.trim()).filter(Boolean))]
-  if (requested.some(id => !authority.memoryBodyIds.includes(id))) throw new Error('Recall requested a Memory Space outside pinned Source ' + authority.viewId)
+  const raw = request.memoryBodyIds
+  const requested: string[] = []
+  if (raw !== undefined && raw.length > 0) {
+    const seen = new Set<string>()
+    for (let i = 0; i < raw.length; i++) {
+      const trimmed = raw[i]!.trim()
+      if (trimmed !== '' && !seen.has(trimmed)) {
+        if (!authority.memoryBodyIdSet.has(trimmed)) {
+          throw new Error('Recall requested a Memory Space outside pinned Source ' + authority.viewId)
+        }
+        seen.add(trimmed)
+        requested.push(trimmed)
+      }
+    }
+  }
   return { ...request, memoryBodyIds: requested.length === 0 ? [...authority.memoryBodyIds] : requested }
 }
+
 function scopeRelated(id: string | undefined, authority: RecallAuthority): string {
   const requested = id?.trim()
   if (!requested) {
     if (authority.memoryBodyIds.length === 1) return authority.memoryBodyIds[0]!
     throw new Error('related memory requires one Memory Space from pinned Source ' + authority.viewId)
   }
-  if (!authority.memoryBodyIds.includes(requested)) throw new Error('related memory requested a Memory Space outside pinned Source ' + authority.viewId)
+  if (!authority.memoryBodyIdSet.has(requested)) throw new Error('related memory requested a Memory Space outside pinned Source ' + authority.viewId)
   return requested
 }
 
@@ -53,12 +101,39 @@ function evidenceInsights(evidence: MemoryEvidence): RecallInsight[] {
 
 function recallEvidence(evidence: MemoryEvidence, results: readonly RecallInsight[]): NonNullable<RecallResult['memoryEvidence']> {
   const { items, ...metadata } = evidence
-  return {
-    ...metadata,
-    truncated: metadata.truncated || results.length < items.length || results.some(result => (
-      !items.some(item => item.id === result.id && item.text === result.content)
-    )),
+  let truncated = metadata.truncated || results.length < items.length
+  if (!truncated && results.length > 0) {
+    const firstTextById = new Map<string, string>()
+    let extraTextsById: Map<string, Set<string>> | undefined
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]!
+      const first = firstTextById.get(item.id)
+      if (first === undefined) {
+        firstTextById.set(item.id, item.text)
+      } else if (first !== item.text) {
+        if (extraTextsById === undefined) extraTextsById = new Map()
+        let extras = extraTextsById.get(item.id)
+        if (extras === undefined) {
+          extras = new Set([first])
+          extraTextsById.set(item.id, extras)
+        }
+        extras.add(item.text)
+      }
+    }
+    for (let i = 0; i < results.length; i++) {
+      const result = results[i]!
+      const first = firstTextById.get(result.id)
+      if (first === undefined) {
+        truncated = true
+        break
+      }
+      if (first !== result.content && !(extraTextsById?.get(result.id)?.has(result.content))) {
+        truncated = true
+        break
+      }
+    }
   }
+  return { ...metadata, truncated }
 }
 
 const MODEL_RECALL_RESULT_LIMIT = 6
@@ -83,23 +158,35 @@ interface ModelInsightAdmission {
 
 interface ModelInsightEnvelope {
   results: RecallInsight[]
+  digests: string[]
 }
 
 function insightDigest(result: Pick<Insight, 'content'>): string {
   return sha256(result.content.trim().replace(/\s+/gu, ' '))
 }
 
+function framedToken(value: string): string {
+  return `${value.length}:${value}`
+}
+
 function recallQueryDigest(request: SearchRequest, sourceInstanceKey: string): string {
   const lexical = (request.query.match(/[\p{L}\p{N}]+/gu) ?? []).join(' ').toLocaleLowerCase()
-  return sha256(JSON.stringify({ sourceInstanceKey, query: lexical, memoryBodyIds: [...request.memoryBodyIds ?? []].sort() }))
+  const sortedIds = [...(request.memoryBodyIds ?? [])]
+  if (sortedIds.length > 1) sortedIds.sort()
+  let key = `${framedToken(sourceInstanceKey)}|${framedToken(lexical)}|`
+  for (let i = 0; i < sortedIds.length; i++) key += framedToken(sortedIds[i]!)
+  return key
 }
 
 function replayEvidence(previous: RecallResult | undefined, memoryBodyIds: readonly string[] | undefined, sourceInstanceKey: string): Pick<RecallResult, 'results' | 'memoryEvidence'> {
   if (previous?.memoryEvidence?.sourceInstanceKey !== sourceInstanceKey) return { results: [] }
   const original = previous?.results ?? []
-  const results = structuredClone(memoryBodyIds === undefined ? original : original.filter(result => (
-    result.memoryBodyId !== undefined && memoryBodyIds.includes(result.memoryBodyId)
-  ))) as RecallInsight[]
+  let filtered = original
+  if (memoryBodyIds !== undefined) {
+    const allowed = new Set(memoryBodyIds)
+    filtered = original.filter(result => result.memoryBodyId !== undefined && allowed.has(result.memoryBodyId))
+  }
+  const results = structuredClone(filtered) as RecallInsight[]
   return { results, ...(previous?.memoryEvidence === undefined ? {} : { memoryEvidence: {
     ...structuredClone(previous.memoryEvidence),
     truncated: previous.memoryEvidence.truncated || results.length < original.length,
@@ -118,6 +205,7 @@ function boundedModelInsights(results: readonly RecallInsight[], admission: Mode
   let unknownCount = 0
   let contentCharacters = 0
   const admitted: RecallInsight[] = []
+  const digests: string[] = []
   for (const result of results) {
     if (admitted.length >= resultLimit || result.id.length === 0 || result.id.length > 1_000) continue
     const tier = result.relevanceTier ?? 'unknown'
@@ -125,8 +213,9 @@ function boundedModelInsights(results: readonly RecallInsight[], admission: Mode
     if (tier === 'medium' && mediumCount >= mediumLimit) continue
     if (tier === 'unknown' && unknownCount >= unknownLimit) continue
     const reference = `${result.memoryBodyId ?? ''}/${result.id}`
+    if (seenReferences.has(reference)) continue
     const digest = insightDigest(result)
-    if (seenReferences.has(reference) || seenDigests.has(digest)) continue
+    if (seenDigests.has(digest)) continue
     const remainingContent = totalContentLimit - contentCharacters
     if (remainingContent <= 0) break
     const content = clip(result.content, Math.min(contentLimit, remainingContent))
@@ -136,6 +225,7 @@ function boundedModelInsights(results: readonly RecallInsight[], admission: Mode
     contentCharacters += content.length
     if (tier === 'medium') mediumCount += 1
     if (tier === 'unknown') unknownCount += 1
+    digests.push(content === result.content ? digest : insightDigest({ content }))
     admitted.push({
       id: result.id,
       content,
@@ -154,41 +244,79 @@ function boundedModelInsights(results: readonly RecallInsight[], admission: Mode
       ...(result.externalUri === undefined ? {} : { externalUri: clip(result.externalUri, 2_000) }),
     })
   }
-  return { results: admitted }
+  return { results: admitted, digests }
 }
 
 class ThreeTierTurn implements MemoryStrategyTurn {
   private readonly state: TurnRetrievalState = { recallAttempts: [], evidenceDigests: new Set(), evidenceReferences: new Set() }
+  private grantsCache: { ref: ComposableMemoryView['readGrants']; map: Map<string, MemoryReadGrant> } | undefined
+  private readonly authorities = new WeakMap<MemoryReadGrant, RecallAuthority>()
+
   constructor(private readonly view: ComposableMemoryView) {}
+
+  private findGrant(sourceInstanceKey: string, readGrantId: string): MemoryReadGrant | undefined {
+    const readGrants = this.view.readGrants
+    if (this.grantsCache === undefined || this.grantsCache.ref !== readGrants) {
+      const map = new Map<string, MemoryReadGrant>()
+      for (let i = 0; i < readGrants.length; i++) {
+        const grant = readGrants[i]!
+        const key = `${grant.sourceInstanceKey}\u0000${grant.id}`
+        if (!map.has(key)) map.set(key, grant)
+      }
+      this.grantsCache = { ref: readGrants, map }
+    }
+    return this.grantsCache.map.get(`${sourceInstanceKey}\u0000${readGrantId}`)
+  }
+
+  private resolveAuthority(grant: MemoryReadGrant, sourceInstanceKey: string): RecallAuthority {
+    const cached = this.authorities.get(grant)
+    if (cached !== undefined) return cached
+    const value = object(grant.value, 'Memory Spaces grant')
+    if (!Array.isArray(value.memoryBodyIds) || value.memoryBodyIds.some(id => typeof id !== 'string')) {
+      throw new Error('Invalid Memory Spaces read scope')
+    }
+    const memoryBodyIdSet = new Set<string>(value.memoryBodyIds as string[])
+    const authority: RecallAuthority = {
+      viewId: this.view.id,
+      sourceInstanceKey,
+      memoryBodyIds: [...memoryBodyIdSet],
+      memoryBodyIdSet,
+    }
+    this.authorities.set(grant, authority)
+    return authority
+  }
+
   async query(request: MemoryStrategyReadRequest, read: MemoryStrategyRead): Promise<MemoryEvidence> {
-    const grant = this.view.readGrants.find(grant => grant.id === request.route.readGrantId && grant.sourceInstanceKey === request.route.sourceInstanceKey)
+    const grant = this.findGrant(request.route.sourceInstanceKey, request.route.readGrantId)
     if (grant === undefined) return read(request.input)
     const input = object(request.input, 'three-tier read')
     if (grant.schema === 'dsh-mnemon.documents/v1' && request.route.sourceRouteId === 'search') return this.documents(request, read)
-    if (grant.schema !== 'dsh-mnemon.memory-spaces/v1' || !['recall', 'related', 'inspect'].includes(request.route.sourceRouteId)) return read(request.input)
+    if (grant.schema !== 'dsh-mnemon.memory-spaces/v1' || (request.route.sourceRouteId !== 'recall' && request.route.sourceRouteId !== 'related' && request.route.sourceRouteId !== 'inspect')) {
+      return read(request.input)
+    }
     if (request.route.sourceRouteId === 'inspect') {
       const evidence = await read(request.input)
       return evidence.items.length === 1 ? { ...evidence, output: JSON.parse(evidence.items[0]!.text) as MemoryJsonValue } : evidence
     }
-    const value = object(grant.value, 'Memory Spaces grant')
-    if (!Array.isArray(value.memoryBodyIds) || value.memoryBodyIds.some(id => typeof id !== 'string')) throw new Error('Invalid Memory Spaces read scope')
-    const authority = { viewId: this.view.id, sourceInstanceKey: request.route.sourceInstanceKey, memoryBodyIds: [...new Set(value.memoryBodyIds as string[])] }
+    const authority = this.resolveAuthority(grant, request.route.sourceInstanceKey)
     const signal = request.signal ?? new AbortController().signal
     const result = request.route.sourceRouteId === 'recall'
       ? await this.recall(input as unknown as SearchRequest, read, signal, authority)
       : await this.related(input.id as string, input.memoryBodyId as string | undefined, read, signal, authority, input)
     const { memoryEvidence, ...output } = result
     const items = result.results.map(({ id, content, score, ...provenance }) => ({
-      id, text: content, provenance: json(provenance), ...(score === undefined ? {} : { score }),
+      id, text: content, provenance: cleanJson(provenance), ...(score === undefined ? {} : { score }),
     }))
     return { ...this.empty(request), ...memoryEvidence, items,
-      output: json({ ...output, ...(memoryEvidence?.unavailable === undefined ? {} : { unavailable: memoryEvidence.unavailable }) }),
+      output: cleanJson({ ...output, ...(memoryEvidence?.unavailable === undefined ? {} : { unavailable: memoryEvidence.unavailable }) }),
     }
   }
+
   private empty(request: MemoryStrategyReadRequest): MemoryEvidence {
     return { id: 'evidence:' + randomUUID(), viewId: this.view.id, routeId: request.route.id,
       sourceInstanceKey: request.route.sourceInstanceKey, observedAt: new Date().toISOString(), items: [], truncated: false }
   }
+
   private async documents(request: MemoryStrategyReadRequest, read: MemoryStrategyRead): Promise<MemoryEvidence> {
     const input = object(request.input, 'Documents search')
     const query = String(input.query).trim()
@@ -215,23 +343,33 @@ class ThreeTierTurn implements MemoryStrategyTurn {
       if (this.state.documentSearchPending === pending) delete this.state.documentSearchPending
     }
     const metadata = optionalObject(evidence.metadata) ?? {}
-    const results = evidence.items.filter(item => optionalObject(item.provenance)?.kind !== 'suggestion').map(item => {
+    const results: Array<Record<string, unknown>> = []
+    const suggestions: Array<Record<string, unknown>> = []
+    for (let i = 0; i < evidence.items.length; i++) {
+      const item = evidence.items[i]!
       const record = optionalObject(item.provenance) ?? {}
-      return { id: item.id, title: clip(String(record.title ?? ''), 200), description: clip(String(record.description ?? ''), 500),
-        status: record.status, relativePath: clip(String(record.relativePath ?? ''), 500),
-        sourcePaths: Array.isArray(record.sourcePaths) ? record.sourcePaths.slice(0, 8).map(path => clip(String(path), 500)) : [],
-        score: item.score, content: item.text }
-    })
-    const suggestions = evidence.items.filter(item => optionalObject(item.provenance)?.kind === 'suggestion').map(item => {
-      const record = optionalObject(item.provenance) ?? {}
-      return { id: item.id, title: record.title, description: record.description, status: record.status, excerpt: item.text }
-    })
-    return { ...evidence, output: json({ query, includeArchived, total: metadata.total ?? results.length, results,
+      if (record.kind === 'suggestion') {
+        suggestions.push({ id: item.id, title: record.title, description: record.description, status: record.status, excerpt: item.text })
+      } else {
+        results.push({
+          id: item.id,
+          title: clip(String(record.title ?? ''), 200),
+          description: clip(String(record.description ?? ''), 500),
+          status: record.status,
+          relativePath: clip(String(record.relativePath ?? ''), 500),
+          sourcePaths: Array.isArray(record.sourcePaths) ? record.sourcePaths.slice(0, 8).map(path => clip(String(path), 500)) : [],
+          score: item.score,
+          content: item.text,
+        })
+      }
+    }
+    return { ...evidence, output: cleanJson({ query, includeArchived, total: metadata.total ?? results.length, results,
       hint: 'Document evidence is bounded. Use it, then one focused mnemon_recall only if exact durable history is still missing; do not repeat Document search this turn.',
       ...(suggestions.length === 0 ? {} : { suggestions, suggestionHint: 'No exact match. Use one focused mnemon_recall rather than repeating Document search.' }),
       ...(evidence.unavailable === undefined ? {} : { unavailable: evidence.unavailable }),
     }) }
   }
+
   async recall(request: SearchRequest, read: MemoryStrategyRead, signal: AbortSignal, authority: RecallAuthority): Promise<RecallResult> {
     signal.throwIfAborted()
     const limited: SearchRequest = {
@@ -243,7 +381,14 @@ class ThreeTierTurn implements MemoryStrategyTurn {
     const scoped = scopeRecall(limited, authority)
     const digest = recallQueryDigest(scoped, authority.sourceInstanceKey)
     const retrieval = this.state
-    const repeated = retrieval.recallAttempts.find(attempt => attempt.queryDigest === digest)
+    let repeated: RecallAttempt | undefined
+    for (let i = 0; i < retrieval.recallAttempts.length; i++) {
+      const candidate = retrieval.recallAttempts[i]!
+      if (candidate.queryDigest === digest) {
+        repeated = candidate
+        break
+      }
+    }
     if (repeated !== undefined) {
       const previous = repeated.result ?? await repeated.pending
       return {
@@ -278,16 +423,22 @@ class ThreeTierTurn implements MemoryStrategyTurn {
     const operation = (async (): Promise<RecallResult> => {
       if (predecessor !== undefined) await predecessor
       signal.throwIfAborted()
-      const evidence = await read(json(scoped))
+      const evidence = await read(cleanJson(scoped))
       const result = { query: scoped.query, mode: scoped.mode ?? 'smart', results: evidenceInsights(evidence) }
-      const priorAttempts = retrieval.recallAttempts.slice(0, attemptIndex)
-      const priorResults = priorAttempts.flatMap(entry => entry.result?.results ?? [])
-      const priorContentCharacters = priorResults.reduce((total, insight) => total + insight.content.length, 0)
+      let priorResultCount = 0
+      let priorContentCharacters = 0
+      for (let i = 0; i < attemptIndex; i++) {
+        const prior = retrieval.recallAttempts[i]?.result?.results
+        if (prior !== undefined) {
+          priorResultCount += prior.length
+          for (let r = 0; r < prior.length; r++) priorContentCharacters += prior[r]!.content.length
+        }
+      }
       const requestedLimit = Math.min(limited.limit ?? MODEL_RECALL_RESULT_LIMIT, MODEL_RECALL_RESULT_LIMIT)
       const envelope = boundedModelInsights(result.results, {
         resultLimit: Math.min(requestedLimit, attemptIndex === 0
           ? MODEL_RECALL_INITIAL_RESULT_LIMIT
-          : Math.max(0, MODEL_RECALL_RESULT_LIMIT - priorResults.length)),
+          : Math.max(0, MODEL_RECALL_RESULT_LIMIT - priorResultCount)),
         totalContentLimit: attemptIndex === 0
           ? MODEL_RECALL_INITIAL_TOTAL_CONTENT_LIMIT
           : Math.max(0, MODEL_RECALL_TOTAL_CONTENT_LIMIT - priorContentCharacters),
@@ -310,8 +461,9 @@ class ThreeTierTurn implements MemoryStrategyTurn {
             : 'Recall refinement is complete. The turn Recall budget is closed; stop retrieval and answer from the admitted evidence. Use Related only when graph context is materially required.',
       }
       attempt.result = structuredClone(response)
-      for (const insight of results) {
-        retrieval.evidenceDigests.add(insightDigest(insight))
+      for (let i = 0; i < results.length; i++) {
+        const insight = results[i]!
+        retrieval.evidenceDigests.add(envelope.digests[i]!)
         retrieval.evidenceReferences.add(`${authority.sourceInstanceKey}/${insight.memoryBodyId ?? ''}/${insight.id}`)
       }
       return response
@@ -344,13 +496,7 @@ class ThreeTierTurn implements MemoryStrategyTurn {
         hint: 'Related traversal requires an insight admitted by the current turn\'s direct Recall. No Provider query was made.',
       }
     }
-    const digest = sha256(JSON.stringify({
-      sourceInstanceKey: authority.sourceInstanceKey,
-      id,
-      memoryBodyId: selected,
-      depth: options.depth ?? 2,
-      edge: options.edge ?? '',
-    }))
+    const digest = `${framedToken(authority.sourceInstanceKey)}|${framedToken(id)}|${framedToken(selected)}|${String(options.depth ?? 2)}|${framedToken(options.edge ?? '')}`
     if (retrieval.relatedDigest !== undefined) {
       if (retrieval.relatedDigest !== digest) {
         if (retrieval.relatedPending !== undefined) {
@@ -379,7 +525,7 @@ class ThreeTierTurn implements MemoryStrategyTurn {
     retrieval.relatedDigest = digest
     const operation = (async (): Promise<RecallResult> => {
       const request = { id, ...(options.depth === undefined ? {} : { depth: options.depth }), ...(options.edge === undefined ? {} : { edge: options.edge }), memoryBodyId: selected }
-      const evidence = await read(json(request))
+      const evidence = await read(cleanJson(request))
       const results = evidenceInsights(evidence)
       const admitted = boundedModelInsights(results, {
         resultLimit: 4,
@@ -388,8 +534,9 @@ class ThreeTierTurn implements MemoryStrategyTurn {
         unknownLimit: 4,
         excludeDigests: retrieval.evidenceDigests,
       })
-      for (const insight of admitted.results) {
-        retrieval.evidenceDigests.add(insightDigest(insight))
+      for (let i = 0; i < admitted.results.length; i++) {
+        const insight = admitted.results[i]!
+        retrieval.evidenceDigests.add(admitted.digests[i]!)
         retrieval.evidenceReferences.add(`${authority.sourceInstanceKey}/${insight.memoryBodyId ?? ''}/${insight.id}`)
       }
       const response: RecallResult = {
@@ -417,7 +564,6 @@ class ThreeTierTurn implements MemoryStrategyTurn {
       if (retrieval.relatedPending === operation) delete retrieval.relatedPending
     }
   }
-
 }
 
 export const createThreeTierTurn = (view: ComposableMemoryView): MemoryStrategyTurn => new ThreeTierTurn(view)

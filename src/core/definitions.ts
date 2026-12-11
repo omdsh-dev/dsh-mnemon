@@ -5,6 +5,56 @@ const ID = /^[a-z][a-z0-9-]{0,127}$/u
 const PACKAGE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u
 const CAPABILITIES = new Set<string>(MEMORY_CAPABILITIES)
 const PLUGIN_CAPABILITY = /^[a-z][a-z0-9.-]{0,127}$/u
+const MAX_JSON_DEPTH = 48
+
+const VALIDATED_FROZEN_SPAN = new WeakMap<object, number>()
+const CANONICAL_CACHE = new WeakMap<object, string>()
+const DEFINED_PLUGINS = new WeakSet<MemoryPluginDescriptor>()
+const DEFINED_SOURCES = new WeakSet<MemorySourceDefinition>()
+const DEFINED_STRATEGIES = new WeakSet<MemoryStrategyDefinition>()
+const DEFINED_EXTENSIONS = new WeakSet<MemoryStrategyExtensionDefinition>()
+
+interface KeyOrderEntry {
+  readonly index: number
+  readonly prefix: string
+}
+
+const KEY_ORDER_CACHE = new Map<string, readonly KeyOrderEntry[]>()
+
+function orderedObjectKeys(keys: readonly string[]): readonly KeyOrderEntry[] {
+  let cacheable = keys.length <= 16
+  if (cacheable) {
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i]!.includes('\u0000')) {
+        cacheable = false
+        break
+      }
+    }
+  }
+  const signature = cacheable ? keys.join('\u0000') : ''
+  if (cacheable) {
+    const cached = KEY_ORDER_CACHE.get(signature)
+    if (cached !== undefined) return cached
+  }
+  const entries = keys.map((key, index) => ({ key, index, prefix: `${JSON.stringify(key)}:` }))
+  entries.sort((left, right) => left.key.localeCompare(right.key))
+  const resolved: readonly KeyOrderEntry[] = entries.map(({ index, prefix }) => ({ index, prefix }))
+  if (cacheable) {
+    if (KEY_ORDER_CACHE.size >= 512) KEY_ORDER_CACHE.clear()
+    KEY_ORDER_CACHE.set(signature, resolved)
+  }
+  return resolved
+}
+
+export function markValidatedFrozenJson<T extends object>(value: T, span: number): T {
+  Object.freeze(value)
+  VALIDATED_FROZEN_SPAN.set(value, span)
+  return value
+}
+
+export function validatedFrozenSpan(value: unknown): number | undefined {
+  return typeof value === 'object' && value !== null ? VALIDATED_FROZEN_SPAN.get(value) : undefined
+}
 
 export function requiredText(value: unknown, label: string, maximum = 500): string {
   if (typeof value !== 'string') throw new Error(`${label} must be a string`)
@@ -40,25 +90,69 @@ export function positiveInteger(value: unknown, label: string, maximum = 1_000_0
   return value as number
 }
 
-export function canonicalMemoryJson(value: unknown, label = 'memory value', ancestors = new Set<object>(), depth = 0): string {
-  if (depth > 48) throw new Error(`${label} is nested too deeply`)
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') return JSON.stringify(value)
+export function canonicalMemoryJson(value: unknown, label = 'memory value', ancestors?: Set<object>, depth = 0): string {
+  if (depth > MAX_JSON_DEPTH) throw new Error(`${label} is nested too deeply`)
+  if (value === null) return 'null'
+  if (typeof value === 'boolean') return value ? 'true' : 'false'
+  if (typeof value === 'string') return JSON.stringify(value)
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new Error(`${label} contains a non-finite number`)
-    return JSON.stringify(value)
+    return Object.is(value, -0) ? '0' : String(value)
   }
   if (typeof value !== 'object') throw new Error(`${label} contains a non-JSON value`)
-  if (ancestors.has(value)) throw new Error(`${label} contains a cycle`)
-  ancestors.add(value)
-  try {
-    if (Array.isArray(value)) return `[${value.map(item => canonicalMemoryJson(item, label, ancestors, depth + 1)).join(',')}]`
-    const prototype = Object.getPrototypeOf(value)
-    if (prototype !== Object.prototype && prototype !== null) throw new Error(`${label} contains a non-JSON object`)
-    const entries = Object.entries(value as Record<string, unknown>).sort(([left], [right]) => left.localeCompare(right))
-    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalMemoryJson(item, label, ancestors, depth + 1)}`).join(',')}}`
-  } finally {
-    ancestors.delete(value)
+
+  const frozenSpan = VALIDATED_FROZEN_SPAN.get(value)
+  if (frozenSpan !== undefined) {
+    if (depth + frozenSpan > MAX_JSON_DEPTH) throw new Error(`${label} is nested too deeply`)
+    const cached = CANONICAL_CACHE.get(value)
+    if (cached !== undefined) return cached
+    const computed = serializeObjectOrArray(value, label, undefined, depth)
+    CANONICAL_CACHE.set(value, computed)
+    return computed
   }
+
+  const activeAncestors = ancestors ?? new Set<object>()
+  if (activeAncestors.has(value)) throw new Error(`${label} contains a cycle`)
+  activeAncestors.add(value)
+  try {
+    return serializeObjectOrArray(value, label, activeAncestors, depth)
+  } finally {
+    activeAncestors.delete(value)
+  }
+}
+
+function serializeObjectOrArray(value: object, label: string, ancestors: Set<object> | undefined, depth: number): string {
+  if (Array.isArray(value)) {
+    const length = value.length
+    if (length === 0) return '[]'
+    let out = '['
+    for (let i = 0; i < length; i++) {
+      if (i > 0) out += ','
+      out += canonicalMemoryJson(value[i], label, ancestors, depth + 1)
+    }
+    return `${out}]`
+  }
+  const prototype = Object.getPrototypeOf(value)
+  if (prototype !== Object.prototype && prototype !== null) throw new Error(`${label} contains a non-JSON object`)
+  const record = value as Record<string, unknown>
+  const keys = Object.keys(record)
+  const count = keys.length
+  if (count === 0) return '{}'
+  if (count === 1) {
+    const key = keys[0]!
+    const item = record[key]
+    return `{${JSON.stringify(key)}:${canonicalMemoryJson(item, label, ancestors, depth + 1)}}`
+  }
+  const rawValues = new Array<unknown>(count)
+  for (let i = 0; i < count; i++) rawValues[i] = record[keys[i]!]
+  const order = orderedObjectKeys(keys)
+  let out = '{'
+  for (let i = 0; i < count; i++) {
+    if (i > 0) out += ','
+    const entry = order[i]!
+    out += entry.prefix + canonicalMemoryJson(rawValues[entry.index], label, ancestors, depth + 1)
+  }
+  return `${out}}`
 }
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -78,36 +172,167 @@ export function deepFreeze<T>(value: T): T {
   return Object.freeze(value)
 }
 
-function assertMemoryJson(value: unknown, label: string, ancestors = new Set<object>(), depth = 0): void {
-  if (depth > 48) throw new Error(`${label} is nested too deeply`)
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') return
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error(`${label} contains a non-finite number`)
-    return
+interface ClonedNode {
+  readonly value: unknown
+  readonly span: number
+}
+
+function trivialChildSpan(value: unknown, childDepth: number): number | undefined {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return childDepth <= MAX_JSON_DEPTH ? 0 : undefined
+  if (typeof value === 'number') return Number.isFinite(value) && childDepth <= MAX_JSON_DEPTH ? 0 : undefined
+  if (typeof value === 'object') {
+    const span = VALIDATED_FROZEN_SPAN.get(value)
+    if (span !== undefined && childDepth + span <= MAX_JSON_DEPTH) return span
   }
-  if (typeof value !== 'object') throw new Error(`${label} contains a non-JSON value`)
-  if (ancestors.has(value)) throw new Error(`${label} contains a cycle`)
-  ancestors.add(value)
+  return undefined
+}
+
+function cloneJsonNode(
+  node: unknown,
+  label: string,
+  ancestors: Set<object>,
+  clones: Map<object, ClonedNode>,
+  depth: number,
+): ClonedNode {
+  if (depth > MAX_JSON_DEPTH) throw new Error(`${label} is nested too deeply`)
+  if (node === null || typeof node === 'boolean' || typeof node === 'string') return { value: node, span: 0 }
+  if (typeof node === 'number') {
+    if (!Number.isFinite(node)) throw new Error(`${label} contains a non-finite number`)
+    return { value: node, span: 0 }
+  }
+  if (typeof node !== 'object') throw new Error(`${label} contains a non-JSON value`)
+
+  const frozenSpan = VALIDATED_FROZEN_SPAN.get(node)
+  if (frozenSpan !== undefined) {
+    if (depth + frozenSpan > MAX_JSON_DEPTH) throw new Error(`${label} is nested too deeply`)
+    return { value: node, span: frozenSpan }
+  }
+
+  if (ancestors.has(node)) throw new Error(`${label} contains a cycle`)
+  const existing = clones.get(node)
+  if (existing !== undefined) {
+    if (depth + existing.span > MAX_JSON_DEPTH) throw new Error(`${label} is nested too deeply`)
+    return existing
+  }
+
+  ancestors.add(node)
   try {
-    if (Array.isArray(value)) {
-      const length = value.length
+    if (Array.isArray(node)) {
+      const length = node.length
+      const copy = new Array<unknown>(length)
+      let maxChildSpan = -1
+      const nextDepth = depth + 1
       for (let index = 0; index < length; index++) {
-        if (index in value) assertMemoryJson(value[index], label, ancestors, depth + 1)
+        if (index in node) {
+          const element = node[index]
+          const trivial = trivialChildSpan(element, nextDepth)
+          if (trivial !== undefined) {
+            copy[index] = element
+            if (trivial > maxChildSpan) maxChildSpan = trivial
+          } else {
+            const child = cloneJsonNode(element, label, ancestors, clones, nextDepth)
+            copy[index] = child.value
+            if (child.span > maxChildSpan) maxChildSpan = child.span
+          }
+        }
       }
-      return
+      const span = maxChildSpan < 0 ? 0 : 1 + maxChildSpan
+      markValidatedFrozenJson(copy, span)
+      const result: ClonedNode = { value: copy, span }
+      clones.set(node, result)
+      return result
     }
-    const prototype = Object.getPrototypeOf(value)
+
+    const prototype = Object.getPrototypeOf(node)
     if (prototype !== Object.prototype && prototype !== null) throw new Error(`${label} contains a non-JSON object`)
-    const entries = Object.entries(value).sort(([left], [right]) => left.localeCompare(right))
-    for (const [, item] of entries) assertMemoryJson(item, label, ancestors, depth + 1)
+    const record = node as Record<string, unknown>
+    const keys = Object.keys(record)
+    const count = keys.length
+    const copy: Record<string, unknown> = prototype === null ? Object.create(null) as Record<string, unknown> : {}
+    if (count === 0) {
+      markValidatedFrozenJson(copy, 0)
+      const emptyResult: ClonedNode = { value: copy, span: 0 }
+      clones.set(node, emptyResult)
+      return emptyResult
+    }
+
+    const nextDepth = depth + 1
+    let maxChildSpan = -1
+    if (count === 1) {
+      const key = keys[0]!
+      const raw = record[key]
+      const trivial = trivialChildSpan(raw, nextDepth)
+      let resolvedValue: unknown
+      if (trivial !== undefined) {
+        resolvedValue = raw
+        maxChildSpan = trivial
+      } else {
+        const child = cloneJsonNode(raw, label, ancestors, clones, nextDepth)
+        resolvedValue = child.value
+        maxChildSpan = child.span
+      }
+      setOwnDataProperty(copy, key, resolvedValue)
+    } else {
+      const rawValues = new Array<unknown>(count)
+      let nonTrivialCount = 0
+      let singleNonTrivialIndex = -1
+      for (let i = 0; i < count; i++) {
+        const raw = record[keys[i]!]
+        rawValues[i] = raw
+        const trivial = trivialChildSpan(raw, nextDepth)
+        if (trivial !== undefined) {
+          if (trivial > maxChildSpan) maxChildSpan = trivial
+        } else {
+          nonTrivialCount += 1
+          singleNonTrivialIndex = i
+        }
+      }
+      if (nonTrivialCount === 1) {
+        const child = cloneJsonNode(rawValues[singleNonTrivialIndex], label, ancestors, clones, nextDepth)
+        rawValues[singleNonTrivialIndex] = child.value
+        if (child.span > maxChildSpan) maxChildSpan = child.span
+      } else if (nonTrivialCount > 1) {
+        const nonTrivialIndices: number[] = []
+        for (let i = 0; i < count; i++) {
+          if (trivialChildSpan(rawValues[i], nextDepth) === undefined) nonTrivialIndices.push(i)
+        }
+        nonTrivialIndices.sort((left, right) => keys[left]!.localeCompare(keys[right]!))
+        for (let i = 0; i < nonTrivialIndices.length; i++) {
+          const idx = nonTrivialIndices[i]!
+          const child = cloneJsonNode(rawValues[idx], label, ancestors, clones, nextDepth)
+          rawValues[idx] = child.value
+          if (child.span > maxChildSpan) maxChildSpan = child.span
+        }
+      }
+      for (let i = 0; i < count; i++) setOwnDataProperty(copy, keys[i]!, rawValues[i])
+    }
+
+    const span = 1 + maxChildSpan
+    markValidatedFrozenJson(copy, span)
+    const result: ClonedNode = { value: copy, span }
+    clones.set(node, result)
+    return result
   } finally {
-    ancestors.delete(value)
+    ancestors.delete(node)
+  }
+}
+
+function setOwnDataProperty(target: Record<string, unknown>, key: string, value: unknown): void {
+  if (key === '__proto__') {
+    Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true })
+  } else {
+    target[key] = value
   }
 }
 
 export function jsonClone<T>(value: T, label: string): T {
-  assertMemoryJson(value, label)
-  return deepFreeze(structuredClone(value))
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return value
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error(`${label} contains a non-finite number`)
+    return value
+  }
+  if (typeof value === 'object' && VALIDATED_FROZEN_SPAN.has(value)) return value
+  return cloneJsonNode(value, label, new Set<object>(), new Map<object, ClonedNode>(), 0).value as T
 }
 
 export function uniqueIds(values: readonly string[], label: string): string[] {
@@ -128,7 +353,7 @@ export function validateProvenance(value: MemoryPackageProvenance, expectedPacka
   if (packageName !== expectedPackage) throw new Error(`memory package provenance does not match manifest: ${packageName} != ${expectedPackage}`)
   const entryId = requiredText(value.entryId, 'memory Entry id', 300)
   const artifactDigest = value.artifactDigest === undefined ? undefined : requiredText(value.artifactDigest, 'memory artifact digest', 500)
-  return deepFreeze({ packageName, entryId, ...(artifactDigest === undefined ? {} : { artifactDigest }) })
+  return markValidatedFrozenJson({ packageName, entryId, ...(artifactDigest === undefined ? {} : { artifactDigest }) }, 1)
 }
 
 export function validateCapabilities(values: readonly string[], label: string): MemorySourceManifest['capabilities'] {
@@ -151,7 +376,7 @@ function localizedText(value: MemoryPluginLocalizedText, label: string): MemoryP
     const translation = entry.trim()
     if (translation.length > 0 && translation.length <= 4_000) result[key] = translation
   }
-  return deepFreeze(result as unknown as MemoryPluginLocalizedText)
+  return markValidatedFrozenJson(result as unknown as MemoryPluginLocalizedText, 1)
 }
 
 function pluginCapabilities(values: readonly string[], label: string): string[] {
@@ -168,55 +393,64 @@ function pluginCapabilities(values: readonly string[], label: string): string[] 
 }
 
 export function defineMemoryPlugin(value: Omit<MemoryPluginDescriptor, 'apiVersion'> | MemoryPluginDescriptor): MemoryPluginDescriptor {
+  if (DEFINED_PLUGINS.has(value as MemoryPluginDescriptor)) return value as MemoryPluginDescriptor
   if ('apiVersion' in value && value.apiVersion !== MEMORY_PLUGIN_API_VERSION) throw new Error(`unsupported memory plugin API: ${String(value.apiVersion)}`)
   const packageName = requiredText(value.packageName, 'memory plugin packageName', 214)
   if (!PACKAGE.test(packageName)) throw new Error(`invalid memory plugin packageName: ${packageName}`)
-  const roles = uniqueIds(value.roles, 'memory plugin role') as MemoryPluginDescriptor['roles']
+  const roles = markValidatedFrozenJson(uniqueIds(value.roles, 'memory plugin role') as MemoryPluginDescriptor['roles'], 1)
   if (roles.length === 0 || roles.some(role => !['source', 'strategy', 'strategy-extension'].includes(role))) throw new Error('memory plugin must declare at least one supported contribution role')
   const providedIds = pluginCapabilities(value.provides.map(capability => capability.id), 'memory plugin provided capability')
-  const provides = value.provides.map((capability, index) => deepFreeze({ id: providedIds[index]!, ...(capability.exclusive === true ? { exclusive: true as const } : {}) }))
+  const provides = markValidatedFrozenJson(value.provides.map((capability, index) => markValidatedFrozenJson({ id: providedIds[index]!, ...(capability.exclusive === true ? { exclusive: true as const } : {}) }, 1)), 2)
   if (provides.length === 0) throw new Error('memory plugin must provide at least one capability')
   const requires = pluginCapabilities(value.requires ?? [], 'memory plugin required capability')
   const selfProvided = new Set(providedIds)
   for (const requirement of requires) if (selfProvided.has(requirement)) throw new Error(`memory plugin cannot require its own capability: ${requirement}`)
-  return deepFreeze({
+  const frozenRequires = requires.length === 0 ? undefined : markValidatedFrozenJson(requires, 1)
+  const descriptor = markValidatedFrozenJson({
     apiVersion: MEMORY_PLUGIN_API_VERSION,
     packageName,
     label: localizedText(value.label, 'memory plugin label'),
     description: localizedText(value.description, 'memory plugin description'),
     roles,
     provides,
-    ...(requires.length === 0 ? {} : { requires }),
-  })
+    ...(frozenRequires === undefined ? {} : { requires: frozenRequires }),
+  }, 3)
+  DEFINED_PLUGINS.add(descriptor)
+  return descriptor
 }
 
 function validateRoute(route: MemorySourceRouteManifest): MemorySourceRouteManifest {
-  const normalized = {
+  const inputSchema = jsonClone(route.inputSchema, 'memory Source route input schema')
+  const schemaSpan = validatedFrozenSpan(inputSchema) ?? 0
+  const normalized: MemorySourceRouteManifest = {
     id: id(route.id, 'memory Source route id'),
     description: requiredText(route.description, 'memory Source route description', 2_000),
     capability: id(route.capability, 'memory Source route capability') as MemorySourceRouteManifest['capability'],
-    inputSchema: jsonClone(route.inputSchema, 'memory Source route input schema'),
+    inputSchema,
     maxCalls: positiveInteger(route.maxCalls, 'memory Source route maxCalls', 100),
     ...(route.maxResults === undefined ? {} : { maxResults: positiveInteger(route.maxResults, 'memory Source route maxResults', 10_000) }),
     ...(route.maxCharacters === undefined ? {} : { maxCharacters: positiveInteger(route.maxCharacters, 'memory Source route maxCharacters', 10_000_000) }),
   }
   if (!CAPABILITIES.has(normalized.capability)) throw new Error(`unsupported memory Source route capability: ${normalized.capability}`)
-  return deepFreeze(normalized)
+  return markValidatedFrozenJson(normalized, 1 + schemaSpan)
 }
 
 function validateAction(action: MemorySourceActionManifest): MemorySourceActionManifest {
-  const normalized = {
+  const inputSchema = jsonClone(action.inputSchema, 'memory Source action input schema')
+  const schemaSpan = validatedFrozenSpan(inputSchema) ?? 0
+  const normalized: MemorySourceActionManifest = {
     id: id(action.id, 'memory Source action id'),
     description: requiredText(action.description, 'memory Source action description', 2_000),
     capability: id(action.capability, 'memory Source action capability') as MemorySourceActionManifest['capability'],
-    inputSchema: jsonClone(action.inputSchema, 'memory Source action input schema'),
+    inputSchema,
     ...(action.authority === undefined ? {} : { authority: requiredText(action.authority, 'memory Source action authority', 300) }),
   }
   if (!CAPABILITIES.has(normalized.capability)) throw new Error(`unsupported memory Source action capability: ${normalized.capability}`)
-  return deepFreeze(normalized)
+  return markValidatedFrozenJson(normalized, 1 + schemaSpan)
 }
 
 export function defineMemorySource<T extends MemorySourceDefinition>(definition: T): T {
+  if (DEFINED_SOURCES.has(definition)) return definition
   const manifest = definition.manifest
   if (manifest.apiVersion !== COMPOSABLE_MEMORY_API_VERSION) throw new Error(`unsupported memory Source API: ${String(manifest.apiVersion)}`)
   if (manifest.kind !== 'source') throw new Error('memory Source manifest kind must be source')
@@ -241,10 +475,13 @@ export function defineMemorySource<T extends MemorySourceDefinition>(definition:
     routes,
     actions,
   }, 'memory Source manifest')
-  return Object.freeze({ manifest: normalizedManifest, create: definition.create }) as T
+  const defined = Object.freeze({ manifest: normalizedManifest, create: definition.create }) as T
+  DEFINED_SOURCES.add(defined)
+  return defined
 }
 
 export function defineMemoryStrategy<T extends MemoryStrategyDefinition>(definition: T): T {
+  if (DEFINED_STRATEGIES.has(definition)) return definition
   const manifest = definition.manifest
   if (manifest.apiVersion !== COMPOSABLE_MEMORY_API_VERSION) throw new Error(`unsupported memory Strategy API: ${String(manifest.apiVersion)}`)
   if (manifest.kind !== 'strategy') throw new Error('memory Strategy manifest kind must be strategy')
@@ -266,12 +503,15 @@ export function defineMemoryStrategy<T extends MemoryStrategyDefinition>(definit
     ...(manifest.extensionSlots === undefined ? {} : { extensionSlots: uniqueIds(manifest.extensionSlots, 'memory Strategy extension slot') }),
     ...(manifest.workflows === undefined ? {} : { workflows: uniqueIds(manifest.workflows, 'memory Strategy workflow') as MemoryStrategyWorkflow[] }),
   }, 'memory Strategy manifest')
-  return Object.freeze({ manifest: normalizedManifest, compose: definition.compose,
+  const defined = Object.freeze({ manifest: normalizedManifest, compose: definition.compose,
     ...(definition.createTurn === undefined ? {} : { createTurn: definition.createTurn }),
   }) as T
+  DEFINED_STRATEGIES.add(defined)
+  return defined
 }
 
 export function defineMemoryStrategyExtension<T extends MemoryStrategyExtensionDefinition>(definition: T): T {
+  if (DEFINED_EXTENSIONS.has(definition)) return definition
   const manifest = definition.manifest
   if (manifest.apiVersion !== COMPOSABLE_MEMORY_API_VERSION) throw new Error(`unsupported memory Strategy extension API: ${String(manifest.apiVersion)}`)
   if (manifest.kind !== 'strategy-extension') throw new Error('memory Strategy extension kind must be strategy-extension')
@@ -279,7 +519,7 @@ export function defineMemoryStrategyExtension<T extends MemoryStrategyExtensionD
   if (!PACKAGE.test(packageName)) throw new Error(`invalid memory Strategy extension packageName: ${packageName}`)
   if (manifest.deterministic !== true) throw new Error('memory Strategy extension must declare deterministic: true')
   if (typeof definition.contribute !== 'function') throw new Error('memory Strategy extension contribute() is required')
-  return Object.freeze({
+  const defined = Object.freeze({
     manifest: jsonClone({
       ...manifest, packageName,
       typeId: id(manifest.typeId, 'memory Strategy extension typeId'),
@@ -288,4 +528,6 @@ export function defineMemoryStrategyExtension<T extends MemoryStrategyExtensionD
     }, 'memory Strategy extension manifest'),
     contribute: definition.contribute,
   }) as T
+  DEFINED_EXTENSIONS.add(defined)
+  return defined
 }

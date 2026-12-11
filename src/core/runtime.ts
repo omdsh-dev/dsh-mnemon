@@ -64,9 +64,9 @@ export class MemoryRuntime {
     const release = this.contributions.install(value)
     this.notifyCommitted()
     return () => {
-      const revision = this.contributions.snapshot().revision
+      const revision = this.contributions.currentRevision()
       release()
-      if (this.contributions.snapshot().revision !== revision) this.notifyCommitted()
+      if (this.contributions.currentRevision() !== revision) this.notifyCommitted()
     }
   }
 
@@ -90,6 +90,7 @@ export class MemoryRuntime {
   private notifyCommitted(): void {
     if (this.closed) return
     if (this.batchDepth) { this.contributionsPending = true; return }
+    if (this.committedListeners.size === 0) return
     const snapshot = this.contributions.snapshot()
     for (const listener of [...this.committedListeners]) {
       try {
@@ -145,7 +146,6 @@ export class MemoryRuntime {
     })
     return this.disposal
   }
-
 }
 
 export interface MemoryGenerationAttachment {
