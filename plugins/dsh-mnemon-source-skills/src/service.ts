@@ -16,7 +16,7 @@ import {
   type SkillResolution, type SkillResourceFile, type SkillRootKind, type SkillSuggestion, type SkillSummary, type SkillVersion, type SkillVersionReason, type SkillsOverview,
   type Trajectory, type TrajectorySummary, type TrashEntry, type TrashRestoreInput, type TrashRestorePreview,
 } from './contracts.ts'
-import { activeSkill, catalogFingerprint, findSkill, linkedSkill, readCatalog, readSkillDocument, requireWritableRoot, requireWritableSkill, rootPath, sha256, type SkillRootOptions } from './catalog.ts'
+import { activeSkill, catalogFingerprint, findSkill, linkedSkill, readCatalog, readSkillDocument, requireNoDiscoveryLinks, requireWritableRoot, requireWritableSkill, rootPath, sha256, type SkillRootOptions } from './catalog.ts'
 import { snapshotResourcePreview, snapshotBundleFiles, changedBundleSnapshot, restoreBundleFiles, applyBundleFileChanges, extractConcreteBundleReferences, prepareDraftFileChanges, readBundleResourceState } from './bundle-files.ts'
 import { legacySuggestionWorkspace, sameSuggestionSkill, skillOrigin, validOrigin } from './identity.ts'
 import { isSkillName, setFrontmatterKey, skillTemplate, validateSkillContent, withInvocation } from './frontmatter.ts'
@@ -541,6 +541,7 @@ export class SkillsService {
     if (linkedSkill(skill.rootPath, skill.path)) throw new Error('Linked skills cannot be renamed; rename the original skill in its source repository or use a local copy.')
     if (skill.readOnly === true) throw new Error('Read-only skills cannot be renamed.')
     requireWritableRoot(skill.rootPath)
+    requireNoDiscoveryLinks(catalog, skill)
     if (newName === skill.name) throw new Error('Choose a different name; this skill already has the same name.')
     const toEntry = skill.layout === 'bundle' ? join(skill.rootPath, newName) : join(skill.rootPath, `${newName}.md`)
     const toPath = skill.layout === 'bundle' ? join(toEntry, 'SKILL.md') : toEntry
@@ -656,7 +657,7 @@ export class SkillsService {
         wroteSkill = true
         this.invalidateCatalog()
 
-        versionMigration = this.store.migrateVersionFiles(plan.versions, skill.key, toKey)
+        versionMigration = this.store.migrateVersionFiles(plan.versions, skill.key, toKey, plan.runs)
         for (const version of plan.versions) {
           version.archivedName ??= skill.name
           version.skillKey = toKey
@@ -750,6 +751,7 @@ export class SkillsService {
       if (linkedSkill(item.rootPath, item.path)) throw new Error(`Linked skill "${item.name}" cannot be merged; merge local skills only.`)
       if (item.readOnly === true) throw new Error(`Read-only skill "${item.name}" cannot be merged.`)
       requireWritableRoot(item.rootPath)
+      if (item !== target) requireNoDiscoveryLinks(catalog, item)
       if (ledger.installs.some(install => install.skillKey === item.key)) {
         throw new Error(`Market-installed skill "${item.name}" cannot be merged; merge local skills only.`)
       }
@@ -889,7 +891,7 @@ export class SkillsService {
         for (const source of sources) {
           const list = plan.versionsBySource.get(source.key) ?? []
           if (list.length === 0) continue
-          versionMigrations.push(this.store.migrateVersionFiles(list, source.key, target.key))
+          versionMigrations.push(this.store.migrateVersionFiles(list, source.key, target.key, plan.migratedRuns))
           for (const version of list) {
             version.archivedName ??= source.name
             version.skillKey = target.key

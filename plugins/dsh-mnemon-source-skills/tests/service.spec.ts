@@ -1828,6 +1828,36 @@ describe('skill consolidation: rename and merge (#709)', () => {
     })).rejects.toThrow('Market-installed')
   })
 
+  it('keeps discovery links intact when a custom skill would move during consolidation', async () => {
+    const skills = new SkillsService(data, {
+      dshHome: home, agentsHome: agents,
+      skillRoots: { customRoot: join(root, 'shared-skills'), customLinks: ['user-dsh'], create: ['custom'], default: 'custom' },
+    }, () => now)
+    const linked = await skills.createSkill(workspace, { name: 'daily-flow', description: 'Daily.' })
+    const target = await skills.createSkill(workspace, { name: 'all-flows', description: 'All.' })
+    expect(() => skills.previewRenameSkill(workspace, { key: linked.key, newName: 'new-flow' })).toThrow('discovery link')
+    await expect(skills.mergeSkills(workspace, {
+      targetKey: target.key, sourceKeys: [linked.key], expectedHashes: { [target.key]: target.hash, [linked.key]: linked.hash },
+    })).rejects.toThrow('discovery link')
+    expect(readFileSync(join(home, 'skills', 'daily-flow', 'SKILL.md'), 'utf8')).toContain('Daily.')
+  })
+
+  it('keeps a backtest linked to its own archived version when two roots have identical version ids', async () => {
+    const skills = service()
+    const target = await skills.createSkill(workspace, { name: 'common-flow', description: 'Steps.' })
+    const source = await skills.createSkill(workspace, { name: 'common-flow', description: 'Steps.', root: 'user-agents' })
+    const version = skills.versions(source.key)[0]!
+    expect(version.id).toBe(skills.versions(target.key)[0]!.id)
+    const entry = await skills.saveCase({ skillName: source.name, title: 'Check', prompt: 'Run', checks: [{ text: 'Pass', must: true }] })
+    const run = await skills.startRun({ skillName: source.name, target: { kind: 'version', skillKey: source.key, versionId: version.id }, caseIds: [entry.id] })
+    await skills.finishRun({ id: run.id, status: 'completed' })
+    await skills.mergeSkills(workspace, { targetKey: target.key, sourceKeys: [source.key], expectedHashes: { [target.key]: target.hash, [source.key]: source.hash } })
+    const migrated = skills.runs(target.name)[0]!.target
+    expect(migrated.skillKey).toBe(target.key)
+    expect(migrated.versionId).not.toBe(version.id)
+    expect(skills.version(target.key, migrated.versionId!).version.note).toBe(source.name)
+  })
+
   it('restores archived content under the current name after rename and merge without rewriting history', async () => {
     const skills = service()
     const source = await skills.createSkill(workspace, { name: 'old-flow', description: 'Archived steps.' })

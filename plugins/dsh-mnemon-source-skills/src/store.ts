@@ -377,7 +377,7 @@ export class SkillsStore {
     rmSync(this.path(join('versions', keyDirectory(version.skillKey), `${version.id}.files.json`)), { force: true })
   }
 
-  migrateVersionFiles(versions: SkillVersion[], fromKey: string, toKey: string): { rollback(): void } {
+  migrateVersionFiles(versions: SkillVersion[], fromKey: string, toKey: string, runs: BacktestRun[]): { rollback(): void } {
     const fromHash = keyDirectory(fromKey)
     const toHash = keyDirectory(toKey)
     if (fromHash === toHash || versions.length === 0) return { rollback: () => {} }
@@ -437,6 +437,11 @@ export class SkillsStore {
       try {
         if (existsSync(fromDir) && readdirSync(fromDir).length === 0) rmSync(fromDir, { recursive: true, force: true })
       } catch { }
+      for (const run of runs) {
+        if (run.target.skillKey !== fromKey || run.target.versionId === undefined) continue
+        const movedVersion = renamedIds.find(item => item.previousId === run.target.versionId)
+        if (movedVersion !== undefined) run.target.versionId = movedVersion.version.id
+      }
       return { rollback }
     } catch (error) {
       rollback()
