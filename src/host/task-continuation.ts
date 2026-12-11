@@ -24,17 +24,24 @@ interface Assembly {
 
 const CONTINUATION_GUIDANCE = 'This is a new user request in a completed Mnemon task conversation. The previous task stays completed. Use the current memory View and ordinary memory tools for this request; require receipts for changes. Do not repeat the previous task or submit its expired completion request.'
 
+const AGENT_RELAY_PREFIX = /^Agent .+ sent a message: $/u
+
 export function isLegacyMemoryTask(agent: HostAgent): boolean {
   if (agent.session.header?.origin !== 'subagent') return false
   const descriptor = findSessionEvent(agent.session, event => event.type === 'subagent/descriptor', agent.session.inheritedEventCount ?? 0)
   if (descriptor === undefined || typeof descriptor.event.data.label !== 'string' || !descriptor.event.data.label.startsWith('Mnemon ')) return false
   const textOf = (value: unknown): string => {
-    const message = value as { content?: Array<{ type?: string; text?: string }> } | undefined
-    return message?.content?.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n') ?? ''
+    const message = value as { source?: { kind?: string }; content?: Array<{ type?: string; text?: string }> } | undefined
+    const blocks = message?.content?.filter(block => block.type === 'text').map(block => block.text ?? '') ?? []
+    const relevant = message?.source?.kind === 'agent-message' && blocks.length > 1 && AGENT_RELAY_PREFIX.test(blocks[0]!)
+      ? blocks.slice(1)
+      : blocks
+    return relevant.join('\n')
   }
   let prompt = false, instructions = false
   for (const event of sessionEvents(agent.session, descriptor.seq + 1)) {
-    if (!prompt && event.type === 'user/message' && ((event.data.message ?? event.data) as { source?: { kind?: string } }).source?.kind === 'user') {
+    const kind = event.type === 'user/message' ? ((event.data.message ?? event.data) as { source?: { kind?: string } }).source?.kind : undefined
+    if (!prompt && (kind === 'user' || kind === 'agent-message')) {
       if (!/^\[dsh-mnemon:delegated [a-z-]+\](?:\n|$)/u.test(textOf(event.data.message ?? event.data))) return false
       prompt = true
     }

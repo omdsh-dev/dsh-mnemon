@@ -47,7 +47,7 @@ function deniedByAgentGuards(
   tools: HostTools, agent: HostAgent, signal: AbortSignal, callId: string,
   args: { requestId: string; result: Record<string, never> }, codeMode: boolean,
 ): boolean {
-  const check = (name: string, input: Record<string, unknown>, parent?: symbol): boolean => tools.checkGuards?.(Object.freeze({
+  const check = (name: string, input: Record<string, unknown>, parent?: ToolExecution['parent']): boolean => tools.checkGuards?.(Object.freeze({
     token: Symbol('mnemon-review-admission'),
     callId,
     rootCallId: callId,
@@ -58,8 +58,9 @@ function deniedByAgentGuards(
     ...(parent === undefined ? {} : { parent }),
   })) !== undefined
   if (!codeMode) return check(RESULT_TOOL, args)
+  const parentToken = Symbol('mnemon-review-admission-parent')
   return check(RUN_CODE_TOOL, { description: PROBE_DESCRIPTION, code: probeCode(args) })
-    || check(RESULT_TOOL, args, Symbol('mnemon-review-admission-parent'))
+    || check(RESULT_TOOL, args, usesRootToolRegistry(tools) ? Object.freeze({ token: parentToken }) : parentToken)
 }
 
 export class AutomaticReviewAdmission {

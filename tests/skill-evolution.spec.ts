@@ -992,14 +992,15 @@ describe('skill evolution in the Host', () => {
   })
 
   it.each([
-    'Unexpected non-whitespace character after JSON at position 24198 (line 1 column 24199)',
-    'Unexpected end of JSON input',
-  ])('reports the adapter JSON error without guessing the token budget cause: %s (#772)', async detail => {
+    ['MALFORMED_RESPONSE', 'Unexpected non-whitespace character after JSON at position 24198 (line 1 column 24199)'],
+    ['INVALID_TOOL_ARGUMENTS', 'Unexpected non-whitespace character after JSON at position 24198 (line 1 column 24199)'],
+    ['MALFORMED_RESPONSE', 'Unexpected end of JSON input'],
+  ])('reports the adapter JSON error (%s) without guessing the token budget cause: %s (#772)', async (code, detail) => {
     const { skills, host, runTask } = evolution([
       () => new SubagentStoppedError(
         'error',
         32_768,
-        `MALFORMED_RESPONSE: Tool call "mnemon_subagent_result": ${detail}`,
+        `${code}: Tool call "mnemon_subagent_result": ${detail}`,
       ),
     ])
     await skills.draft(source, undefined, { skill: 'release-notes' })

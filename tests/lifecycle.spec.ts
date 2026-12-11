@@ -12,6 +12,7 @@ import type {
 import { MnemonLifecycle, taskRoute } from '../src/host/lifecycle.ts'
 import { MemoryCompositionUnavailableError } from '../src/core/generation.ts'
 import { IdleReviewError, type IsolatedReviewRunner } from '../src/host/subagent.ts'
+import { createEphemeralSession } from './helpers/installed-dsh.ts'
 import {
   LAYERED,
   cleanupLifecycleDirectories,
@@ -70,9 +71,9 @@ describe('Mnemon DSH lifecycle integration', () => {
     const sessionApi = await import(requireDsh.resolve('@deepseek-ai/dsh-session'))
     const format = await import(requireDsh.resolve('@deepseek-ai/dsh-session-format-v3-to-v4'))
     const sessionId = sessionApi.SessionId('mnemon-source-contract-fixture')
-    const session = sessionApi.Session.create(sessionId, undefined, {
-      version: 4, id: sessionId, createdAt: 0, isSeeded: false, delegationDepth: 0,
-    })
+    const session = createEphemeralSession('mnemon-source-contract-fixture', undefined, {
+      header: { version: 4, id: sessionId, createdAt: 0, isSeeded: false, delegationDepth: 0 },
+    }) as { header: unknown; append(type: string, data: unknown, options: unknown): { data: { source: unknown } }; snapshotEvents(): Array<Record<string, unknown>> }
     const value = fixture()
     const decision = await value.preStep([userMessage()], 1)
     if (decision.kind !== 'enter') throw new Error('unexpected rejection')

@@ -3,19 +3,19 @@ import { join } from 'node:path'
 import { evaluatePluginCompatibility } from '@deepseek-ai/dsh-app-boot'
 import { describe, expect, it } from 'vitest'
 
-/**
- * The supported hosts: DSH 0.2.0 from 0.2.0-rc.2 and 0.2.x from 0.2.1-rc.1, finals included.
- * 0.2.1-rc.5 is the development baseline; installed-host CI also checks the published 0.2.2 RC. Alpha versions are not support targets.
- */
-const SUPPORTED_DSH_RUNTIMES = ['0.2.0-rc.2', '0.2.0', '0.2.1-rc.1', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.1', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.5', '0.2.2']
-/** Hosts the Starter no longer supports: DSH 0.1.7, 0.2.0-rc.1, the 0.2.1 alphas and DSH 0.3. */
-const UNSUPPORTED_DSH_RUNTIMES = ['0.1.7-rc.2', '0.2.0-rc.1', '0.2.1-alpha.3', '0.2.1-alpha.5', '0.3.0-rc.1']
+const SUPPORTED_DSH_RUNTIMES = ['0.2.0-rc.2', '0.2.0', '0.2.1-rc.1', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.1', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.5', '0.2.2', '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0']
+const UNSUPPORTED_DSH_RUNTIMES = ['0.1.7-rc.2', '0.2.0-rc.1', '0.2.1-alpha.3', '0.2.1-alpha.5', '0.4.0-alpha.1', '0.4.0-rc.1']
 
 const root = join(import.meta.dirname, '..')
 const manifests = [
   join(root, 'package.json'),
   ...readdirSync(join(root, 'plugins')).map(name => join(root, 'plugins', name, 'package.json')),
-].map(path => JSON.parse(readFileSync(path, 'utf8')) as { name: string; version: string })
+].map(path => JSON.parse(readFileSync(path, 'utf8')) as {
+  name: string
+  version: string
+  peerDependencies?: Record<string, string>
+  dsh?: { client?: unknown }
+})
 const starter = manifests[0]!
 
 describe('DSH host compatibility', () => {
@@ -31,6 +31,23 @@ describe('DSH host compatibility', () => {
   it('refuses the Starter on hosts it no longer supports', () => {
     for (const runtime of UNSUPPORTED_DSH_RUNTIMES) {
       expect(evaluatePluginCompatibility(starter, {}, runtime), `dsh-mnemon on DSH ${runtime}`).toMatchObject({ name: 'dsh-mnemon', runtimeVersion: runtime })
+    }
+  })
+
+  it('declares React 18 and React 19 peer compatibility on every client plugin package', () => {
+    for (const manifest of manifests) {
+      if (manifest.dsh?.client === undefined) continue
+      expect(manifest.peerDependencies?.react, `${manifest.name} peerDependencies.react`).toBe('^18.2.0 || ^19.0.0')
+      if (manifest.peerDependencies?.['react-dom'] !== undefined) {
+        expect(manifest.peerDependencies['react-dom'], `${manifest.name} peerDependencies.react-dom`).toBe('^18.2.0 || ^19.0.0')
+      }
+    }
+  })
+
+  it('declares Cordis 4.0.x and 4.2.0-alpha compatibility on every workspace package', () => {
+    for (const manifest of manifests) {
+      expect(manifest.peerDependencies?.['@deepseek-ai/cordis'], `${manifest.name} peerDependencies.@deepseek-ai/cordis`)
+        .toMatch(/^\^4\.0\.\d+ \|\| >=4\.2\.0-alpha\.1 <5\.0\.0-0$/u)
     }
   })
 })

@@ -69,19 +69,26 @@ describe('memory tool table', () => {
     expect(parameters.properties.action?.description).toContain('requires old_text')
     expect(parameters.properties.content?.description).toContain('Required for action=add and action=replace')
     expect(parameters.properties.old_text?.description).toContain('Required for action=replace and action=remove')
-    const codeMode: Pick<typeof dshTools, 'renderToolsSdk' | 'renderToolsSdkPy'> = typeof dshTools.renderToolsSdk === 'function'
+    const codeMode: { renderToolsSdk: typeof dshTools.renderToolsSdk; renderToolsSdkPy?: typeof dshTools.renderToolsSdkPy } = typeof dshTools.renderToolsSdk === 'function'
       ? dshTools
-      : await import(requireDsh.resolve('@deepseek-ai/dsh-tool-executor-ptc'))
+      : await (async () => {
+        for (const pkg of ['@deepseek-ai/dsh-tool-registry-ptc', '@deepseek-ai/dsh-tool-executor-ptc']) {
+          try { return await import(requireDsh.resolve(pkg)) } catch {}
+        }
+        throw new Error('Could not resolve PTC tools SDK generator from installed DSH')
+      })()
     const sdkEntry = modelVisible(tool)
     const tsSdk = codeMode.renderToolsSdk([sdkEntry])
-    const pySdk = codeMode.renderToolsSdkPy([sdkEntry])
     expect(tsSdk).toContain('mnemon_runtime_memory: {')
     expect(tsSdk).toContain('content?: string;')
     expect(tsSdk).toContain('old_text?: string;')
     expect(tsSdk).not.toContain('mnemon_runtime_memory: unknown;')
-    expect(pySdk).toContain('class MnemonRuntimeMemoryArgs(TypedDict):')
-    expect(pySdk).toContain('content: NotRequired[str]')
-    expect(pySdk).toContain('old_text: NotRequired[str]')
+    if (typeof codeMode.renderToolsSdkPy === 'function') {
+      const pySdk = codeMode.renderToolsSdkPy([sdkEntry])
+      expect(pySdk).toContain('class MnemonRuntimeMemoryArgs(TypedDict):')
+      expect(pySdk).toContain('content: NotRequired[str]')
+      expect(pySdk).toContain('old_text: NotRequired[str]')
+    }
   })
 
   it('has a row for every memory tool the Host registers, in registration order, and for nothing else', () => {

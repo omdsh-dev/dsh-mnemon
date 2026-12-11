@@ -234,7 +234,13 @@ try {
   })
   assertSuccess('running Headless with the Mnemon Starter disabled', disabledExecution)
   if (!disabledExecution.stdout.includes(marker)) throw new Error('Mnemon-disabled Headless output did not contain the model marker')
-  const pendingEntries = disabledExecution.stderr.split(/\r?\n/u).filter(line => line.includes('waiting for service:'))
+  const disabledServices = new Set(['subprocess'])
+  const pendingEntries = disabledExecution.stderr.split(/\r?\n/u).filter(line => {
+    const match = /waiting for service:\s*([a-zA-Z0-9._-]+)/u.exec(line)
+    if (match === null) return false
+    if (line.includes('mnemon')) return true
+    return !disabledServices.has(match[1])
+  })
   if (pendingEntries.length > 0) throw new Error(`Mnemon-disabled Headless left dependent Entries pending:\n${pendingEntries.join('\n')}`)
   const disabledToolNames = new Set(requests.flatMap(request => Array.isArray(request.tools)
     ? request.tools.map(tool => tool?.name).filter(name => typeof name === 'string')

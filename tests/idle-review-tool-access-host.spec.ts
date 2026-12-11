@@ -4,14 +4,13 @@ import { runInNewContext } from 'node:vm'
 import { Context } from '@deepseek-ai/cordis'
 import * as cordis from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
-import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import * as store from '@deepseek-ai/dsh-client-store'
 import type { ConversationNodeAssembler, ConversationNodeDefinition, ConversationViewDefinition, ConversationViewNode } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
 import * as slots from '@deepseek-ai/dsh-client-ui-slots'
 import LlmRuntime, { LlmAdapter, createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -30,7 +29,7 @@ import { registerTools } from '../src/host/tools.ts'
 import { compositionFixture } from './fixtures/composition.ts'
 import { ReviewAdapter, type ReviewReply } from './helpers/review-adapter.ts'
 import { JsonlSessionPersistence } from './helpers/dsh-plugins.ts'
-import { dsh021, executeTool, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
+import { dsh021, executeTool, loadAgentLoop, loadSessionStore, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
 
 const spawn = await import(requireDsh.resolve('@deepseek-ai/dsh-subagent-spawn-in-process'))
 const fork = await import(requireDsh.resolve('@deepseek-ai/dsh-subagent-fork-in-process'))
@@ -87,7 +86,7 @@ async function fixture(provider: 'spawn' | 'fork' = 'spawn', persistWatermark = 
       if (String(options.sessionId) === 'parent-denied' && foregroundCall) {
         foregroundCall = false
         const name = codeMode ? 'run_code' : 'fixture_echo'
-        const args = JSON.stringify(codeMode ? { code: 'return await tools.fixture_echo({})', description: 'Synthetic foreground action' } : {})
+        const args = JSON.stringify(codeMode ? { code: 'await tools.fixture_echo({})', description: 'Synthetic foreground action' } : {})
         const id = `foreground-${modelCalls.length}` as Extract<StreamChunk, { type: 'tool-call-delta' }>['id']
         yield { type: 'block-start', index: 0, blockType: 'tool-call' }
         yield { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: args }
@@ -124,7 +123,7 @@ async function fixture(provider: 'spawn' | 'fork' = 'spawn', persistWatermark = 
     }
   }
   await ctx.plugin(LlmRuntime)
-  await ctx.plugin(SessionStore)
+  await loadSessionStore(ctx)
   await ctx.plugin(JsonlSessionPersistence, { root: join(f.root, 'sessions'), compression: 'none' })
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
@@ -136,7 +135,7 @@ async function fixture(provider: 'spawn' | 'fork' = 'spawn', persistWatermark = 
   }
   const selectPtc = await loadTools(ctx)
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await loadAgentLoop(ctx)
   await loadWorkingDirectory(ctx)
   await ctx.plugin(SubagentRuntime)
   await ctx.plugin(spawn, { providerName: 'spawn' })
@@ -477,7 +476,15 @@ it.each(guardedCases)('does no model work under a session guard, then recovers (
     const guard = (exec: { name: string }) => denied && exec.name.startsWith('mnemon_') ? 'Synthetic policy response without permission keywords.' : undefined
     f.parent.ctx.tools.guard(guard)
     f.ctx.on('agent/created', ({ agent }) => { agent.ctx.tools.guard(guard); return undefined })
-    expect(f.parent.ctx.tools.get('mnemon_subagent_result', f.parent)).toBeDefined()
+    const tools = f.parent.ctx.tools as unknown as {
+      get(name: string, scope?: unknown): unknown
+      registered?(name: string, scope?: unknown): unknown
+      setRoot?: unknown
+    }
+    const visibleResultTool = codeMode && typeof tools.setRoot === 'function' && typeof tools.registered === 'function'
+      ? tools.registered('mnemon_subagent_result', f.parent)
+      : tools.get('mnemon_subagent_result', f.parent)
+    expect(visibleResultTool).toBeDefined()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     for (let i = 0; i < 4; i++) {
       await f.turn(); await vi.advanceTimersByTimeAsync(5_000)
@@ -668,7 +675,7 @@ describe('review evidence host', () => {
     let providerReturned = false
     try {
       await ctx.plugin(LlmRuntime)
-      await ctx.plugin(SessionStore)
+      await loadSessionStore(ctx)
       await ctx.plugin(JsonlSessionPersistence, { root: join(f.root, 'sessions'), compression: 'none' })
       await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(SystemPrompt)
@@ -680,7 +687,7 @@ describe('review evidence host', () => {
       }
       const selectPtc = await loadTools(ctx, mode === 'ptc' && !dsh021 ? 'both' : 'native')
       await ctx.plugin(AgentRegistry)
-      await ctx.plugin(AgentLoop, { agents: [] })
+      await loadAgentLoop(ctx)
       await loadWorkingDirectory(ctx)
       await ctx.plugin(SubagentRuntime)
       await ctx.plugin(fork, { providerName: 'fork' })
@@ -694,7 +701,7 @@ describe('review evidence host', () => {
         const requestId = system.match(/requestId `([^`]+)`/u)?.[1]
         if (!terminal) throw new Error('review completion capability is missing')
         const call = (name: string, args: Record<string, unknown>): ReviewReply => mode === 'native' ? { name, args } : {
-          name: 'run_code', args: { description: 'Exercise the review boundary through Code Mode.', code: `return await tools[${JSON.stringify(name)}](${JSON.stringify(args)})` },
+          name: 'run_code', args: { description: 'Exercise the review boundary through Code Mode.', code: `await tools[${JSON.stringify(name)}](${JSON.stringify(args)})` },
         }
         const step = childCalls++
         if (step === 0) {
@@ -783,7 +790,8 @@ describe('review evidence host', () => {
 describe('retired memory snapshot client projection', () => {
   const dependencies: Record<string, unknown> = {
     '@deepseek-ai/cordis': cordis, '@deepseek-ai/dsh-client-store': store,
-    '@deepseek-ai/dsh-client-ui-slots': slots, '@deepseek-ai/dsh-client-ui-primitives': primitives,
+    '@deepseek-ai/dsh-client-ui-slots': slots, '@deepseek-ai/dsh-client-ui-slots/client': slots,
+    '@deepseek-ai/dsh-client-ui-primitives': primitives, '@deepseek-ai/dsh-client-ui-primitives/client': primitives,
     react, 'react/jsx-runtime': jsx, 'react-dom': reactDom, zod,
   }
   let conversation!: typeof import('@deepseek-ai/dsh-client-ui-conversation/client')

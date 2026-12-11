@@ -1,9 +1,8 @@
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
-import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LlmRuntime, { LlmAdapter, createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -21,7 +20,7 @@ import { registerTools } from '../src/host/tools.ts'
 import { compositionFixture } from './fixtures/composition.ts'
 import { registerMemoryWriteApproval } from '../src/host/write-approval.ts'
 import { JsonlSessionPersistence } from './helpers/dsh-plugins.ts'
-import { loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
+import { loadAgentLoop, loadSessionStore, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
 
 const spawn = await import(requireDsh.resolve('@deepseek-ai/dsh-subagent-spawn-in-process'))
 const fork = await import(requireDsh.resolve('@deepseek-ai/dsh-subagent-fork-in-process'))
@@ -65,7 +64,7 @@ async function harness(respond: Respond, configure?: (f: Awaited<ReturnType<type
   try {
     await configure?.(f)
     await ctx.plugin(LlmRuntime)
-    await ctx.plugin(SessionStore)
+    await loadSessionStore(ctx)
     await ctx.plugin(JsonlSessionPersistence, { root: join(f.root, 'sessions'), compression: 'none' })
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
@@ -77,7 +76,7 @@ async function harness(respond: Respond, configure?: (f: Awaited<ReturnType<type
     }
     const selectPtc = await loadTools(ctx)
     await ctx.plugin(AgentRegistry)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await loadAgentLoop(ctx)
     await loadWorkingDirectory(ctx)
     await ctx.plugin(SubagentRuntime)
     await ctx.plugin(spawn, { providerName: 'spawn' })
@@ -320,7 +319,7 @@ it.each([false, true])('keeps the View tool list consistent with scoped visibili
     if (calls++ % 2 === 1) return 'Synthetic tool check complete.'
     if (codeMode) return { name: 'run_code', args: {
       description: 'Check SDK visibility and write allowed synthetic Runtime context.',
-      code: `await tools.mnemon_runtime_memory({action:'add',target:'memory',content:${JSON.stringify(content)}}); return 'sdk:' + typeof tools.mnemon_remember + '|' + typeof tools.mnemon_runtime_memory;`,
+      code: `await tools.mnemon_runtime_memory({action:'add',target:'memory',content:${JSON.stringify(content)}}); console.log('sdk:' + typeof tools.mnemon_remember + '|' + typeof tools.mnemon_runtime_memory);`,
     } }
     return { name: 'mnemon_runtime_memory', args: { action: 'add', target: 'memory', content } }
   }, async f => { await f.memorySpace() }, codeMode)

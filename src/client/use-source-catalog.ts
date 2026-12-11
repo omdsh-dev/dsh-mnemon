@@ -82,7 +82,7 @@ export function useSourceCatalog(
 } {
   const [sourceCatalogState, setSourceCatalogState] = useState<{ contextKey: string; value: MemorySourceManagementCatalog | null; error: string | null }>(() => ({ contextKey: scopeContextKey, value: null, error: null }))
 
-  const current = useRef<{ client: MnemonClient; viewContextKey: string; active: boolean; revision: number; epoch: number }>()
+  const current = useRef<{ client: MnemonClient; viewContextKey: string; active: boolean; revision: number; epoch: number } | undefined>(undefined)
   const previousRead = current.current
   const changed = previousRead?.client !== client || previousRead.viewContextKey !== viewContextKey || previousRead.active !== active || previousRead.revision !== revision
   current.current = { client, viewContextKey, active, revision, epoch: (previousRead?.epoch ?? 0) + Number(changed) }
@@ -102,7 +102,7 @@ export function useSourceCatalog(
 
   const sourceCatalog = sourceCatalogState.contextKey === scopeContextKey ? sourceCatalogState.value : null
   const sourceInstances = sourceCatalog?.sources ?? []
-  const bindings = useRef<{ client: MnemonClient; taskClient: MnemonClient; context: string; generation?: string; values: Map<string, { signature: string; management: MnemonSourceManagementClient }> }>()
+  const bindings = useRef<{ client: MnemonClient; taskClient: MnemonClient; context: string; generation?: string; values: Map<string, { signature: string; management: MnemonSourceManagementClient }> } | undefined>(undefined)
   const sourceManagementClients = useMemo(() => {
     const previous = bindings.current
     const reusable = previous?.client === client && previous.taskClient === taskClient && previous.context === viewContextKey && previous.generation === sourceCatalog?.generationId

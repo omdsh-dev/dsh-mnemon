@@ -125,11 +125,13 @@ function stripReceivedArguments(value: string): string {
   return index < 0 ? value : value.slice(0, index)
 }
 
+const GENERIC_SUBAGENT_ERROR_DIAGNOSTIC = /^Subagent failure \(code: [^)]+\)$/u
+
 export function subagentFailureDetail(run: HostSubagentRun | undefined, result: HostSubagentResult): string | undefined {
-  if (typeof result.diagnostic === 'string') {
-    const diagnostic = safeFailureDetail(stripReceivedArguments(result.diagnostic))
-    if (diagnostic !== '') return diagnostic
-  }
+  const diagnostic = typeof result.diagnostic === 'string'
+    ? safeFailureDetail(stripReceivedArguments(result.diagnostic))
+    : ''
+  if (diagnostic !== '' && !GENERIC_SUBAGENT_ERROR_DIAGNOSTIC.test(diagnostic)) return diagnostic
   const events = run?.localAgent === undefined ? [] : reverseSessionEvents(run.localAgent.session)
   for (const { event } of events) {
     if (event?.type !== 'turn/end') continue
@@ -139,10 +141,11 @@ export function subagentFailureDetail(run: HostSubagentRun | undefined, result: 
     if (typeof error !== 'object' || error === null || Array.isArray(error)) continue
     const code = typeof (error as Record<string, unknown>).code === 'string' ? String((error as Record<string, unknown>).code) : ''
     const message = typeof (error as Record<string, unknown>).message === 'string' ? stripReceivedArguments(String((error as Record<string, unknown>).message)) : ''
+    if (diagnostic !== '' && message.trim() === '') return diagnostic
     const detail = safeFailureDetail([code, message].filter(Boolean).join(': '))
     if (detail !== '') return detail
   }
-  return undefined
+  return diagnostic !== '' ? diagnostic : undefined
 }
 
 export function optionalObject(value: unknown): Record<string, unknown> | undefined {

@@ -170,9 +170,10 @@ describe('dsh-mnemon plugin composition', () => {
     } })
     for (const name of ['tools', 'commands', 'settings', 'agents', 'subagents'] as const) root.provide(name, stub.ctx[name])
     root.provide('webRuntime', {})
+    root.provide('connection.authentication', { isAuthenticated: () => true })
     // Official Web profile scopes Connection to webRuntime; Mnemon must be
     // installable after this fiber has already started, without restarting it.
-    await root.plugin({ inject: ['webRuntime'], apply: ctx => { new HostConnectionService(ctx, [], { isAuthenticated: () => true } as never) } })
+    await root.plugin({ inject: ['webRuntime', 'connection.authentication'], apply: ctx => { new HostConnectionService(ctx, [], { isAuthenticated: () => true } as never) } })
     const host = await root.plugin({ inject, apply: ctx => apply(ctx, { dataDir: dataDir() }) })
     const connectionFiber = [...root.registry.values()].flatMap(runtime => [...runtime.fibers])
       .find(fiber => fiber.parent === host.ctx && Object.hasOwn(fiber.inject, 'connection'))

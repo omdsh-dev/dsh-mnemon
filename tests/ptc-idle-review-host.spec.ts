@@ -1,9 +1,8 @@
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
-import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -14,7 +13,7 @@ import { MnemonSubagentCoordinator } from '../src/host/subagent.ts'
 import { registerTools } from '../src/host/tools.ts'
 import { compositionFixture } from './fixtures/composition.ts'
 import { JsonlSessionPersistence } from './helpers/dsh-plugins.ts'
-import { dsh021, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
+import { dsh021, loadAgentLoop, loadSessionStore, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
 import { ReviewAdapter } from './helpers/review-adapter.ts'
 
 const spawn = await import(requireDsh.resolve('@deepseek-ai/dsh-subagent-spawn-in-process'))
@@ -35,12 +34,7 @@ describe('PTC idle review on installed DSH', () => {
     let sawDirectCallRecovery = false
     try {
       await ctx.plugin(LlmRuntime)
-      if (SessionStore !== undefined) {
-        await ctx.plugin(SessionStore)
-      } else {
-        await ctx.plugin((await import(requireDsh.resolve('@deepseek-ai/dsh-session-store'))).default)
-        await ctx.plugin((await import(requireDsh.resolve('@deepseek-ai/dsh-session-data-persisted'))).default)
-      }
+      await loadSessionStore(ctx)
       await ctx.plugin(JsonlSessionPersistence, { root: join(f.root, 'sessions'), compression: 'none' })
       await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(SystemPrompt)
@@ -50,7 +44,7 @@ describe('PTC idle review on installed DSH', () => {
       await ctx.plugin(ptc.default)
       const selectPtc = await loadTools(ctx, !dsh021 ? 'both' : 'native')
       await ctx.plugin(AgentRegistry)
-      await ctx.plugin(AgentLoop, { agents: [] })
+      await loadAgentLoop(ctx)
       await loadWorkingDirectory(ctx)
       await ctx.plugin(SubagentRuntime)
       await ctx.plugin(spawn, { providerName: 'spawn' })
@@ -132,12 +126,7 @@ describe('PTC idle review on installed DSH', () => {
     let sawResultRecovery = false
     try {
       await ctx.plugin(LlmRuntime)
-      if (SessionStore !== undefined) {
-        await ctx.plugin(SessionStore)
-      } else {
-        await ctx.plugin((await import(requireDsh.resolve('@deepseek-ai/dsh-session-store'))).default)
-        await ctx.plugin((await import(requireDsh.resolve('@deepseek-ai/dsh-session-data-persisted'))).default)
-      }
+      await loadSessionStore(ctx)
       await ctx.plugin(JsonlSessionPersistence, { root: join(f.root, 'sessions'), compression: 'none' })
       await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(SystemPrompt)
@@ -147,7 +136,7 @@ describe('PTC idle review on installed DSH', () => {
       const selectPtc = await loadTools(ctx, !dsh021 ? 'both' : 'native')
       await ctx.plugin(ptc.default)
       await ctx.plugin(AgentRegistry)
-      await ctx.plugin(AgentLoop, { agents: [] })
+      await loadAgentLoop(ctx)
       await loadWorkingDirectory(ctx)
       await ctx.plugin(SubagentRuntime)
       await ctx.plugin(spawn, { providerName: 'spawn' })

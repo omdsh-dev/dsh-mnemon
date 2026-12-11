@@ -3,9 +3,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
-import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LlmRuntime, { LlmAdapter, ToolCallId, createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -23,7 +22,7 @@ import { resolveConfig } from '../src/host/config.ts'
 import type { RuntimeMemoryConfig } from '../src/host/protocol.ts'
 import { compositionFixture } from './fixtures/composition.ts'
 import { JsonlSessionPersistence } from './helpers/dsh-plugins.ts'
-import { dsh021, dshVersion, executeTool, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
+import { dsh021, dshVersion, executeTool, loadAgentLoop, loadSessionStore, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
 
 type Mode = 'native' | 'ptc'
 type Reply = string | { name: string; args: Record<string, unknown> }
@@ -67,7 +66,7 @@ async function fixture(mode: Mode, start = true, runtimeMemory?: RuntimeMemoryCo
   const close = async () => { stop?.(); stopTools?.(); coordinator?.dispose(); await ctx.fiber.dispose(); await f.dispose() }
   try {
     await ctx.plugin(LlmRuntime)
-    await ctx.plugin(SessionStore)
+    await loadSessionStore(ctx)
     await ctx.plugin(JsonlSessionPersistence, { root: join(f.root, 'sessions'), compression: 'none' })
     await ctx.plugin(SessionProjectionRegistry)
     if (snapshotCompaction) {
@@ -84,7 +83,7 @@ async function fixture(mode: Mode, start = true, runtimeMemory?: RuntimeMemoryCo
     }
     const selectPtc = await loadTools(ctx, mode === 'ptc' && !dsh021 ? 'both' : 'native')
     await ctx.plugin(AgentRegistry)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await loadAgentLoop(ctx)
     await loadWorkingDirectory(ctx)
     await ctx.plugin(SubagentRuntime)
     const host = ctx as unknown as HostContextShape
@@ -112,7 +111,7 @@ async function fixture(mode: Mode, start = true, runtimeMemory?: RuntimeMemoryCo
       const name = step === 0 ? 'mnemon_status' : 'mnemon_document_search'
       const args = step === 0 ? {} : { query: 'synthetic' }
       return mode === 'native' ? { name, args } : { name: 'run_code', args: {
-        description: 'Read synthetic memory through the current turn.', code: `return await tools.${name}(${JSON.stringify(args)})`,
+        description: 'Read synthetic memory through the current turn.', code: `await tools.${name}(${JSON.stringify(args)})`,
       } }
     }))
     ctx.on('tools/result', (execution, result) => {

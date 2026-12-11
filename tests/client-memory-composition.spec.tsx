@@ -13,6 +13,7 @@ import { useViewFeedback } from '../src/client/view-feedback.tsx'
 import { useViewStore } from '../src/client/view-store.ts'
 import type { ClientConnectionHandle, Config, MemoryCompositionStatus, MemoryPluginEntryView, MemoryViewConfigurationRequest, MemoryViewDashboard, MnemonSyncGitHubStatus } from '../src/host/protocol.ts'
 import { liveSettingsScope, settingsScope } from './helpers/settings-scope.ts'
+import { hoverTooltip, unhoverTooltip } from './helpers/tooltip-hover.ts'
 
 afterEach(cleanup)
 
@@ -225,14 +226,14 @@ describe('memory composition board', () => {
     await waitFor(() => expect(within(row('Memory Spaces')).getByText('Running')).toBeTruthy())
     const spacesChip = within(row('Memory Spaces')).getByRole('button', { name: 'Active capture' })
     expect(spacesChip.getAttribute('title')).toBeNull()
-    fireEvent.mouseEnter(spacesChip)
+    hoverTooltip(spacesChip)
     expect(screen.getByRole('tooltip').textContent).toBe('“Active capture” depends on it')
-    fireEvent.mouseLeave(spacesChip)
+    unhoverTooltip(spacesChip)
     const captureChip = within(row('Active capture')).getByRole('button', { name: 'Memory Spaces' })
     expect(captureChip.getAttribute('title')).toBeNull()
-    fireEvent.mouseEnter(captureChip)
+    hoverTooltip(captureChip)
     expect(screen.getByRole('tooltip').textContent).toBe('Needs “Memory Spaces”')
-    fireEvent.mouseLeave(captureChip)
+    unhoverTooltip(captureChip)
     expect(within(row('Runtime Memory')).queryByRole('button', { name: /Active capture|Memory Spaces/u })).toBeNull()
     const spaces = openDetails('Memory Spaces')
     expect(within(spaces).getByText('Shipped')).toBeTruthy()

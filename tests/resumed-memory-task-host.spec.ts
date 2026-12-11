@@ -1,9 +1,8 @@
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
-import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LlmRuntime, { LlmAdapter, createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -14,7 +13,7 @@ import { MnemonSubagentCoordinator } from '../src/host/subagent.ts'
 import { registerTools } from '../src/host/tools.ts'
 import { compositionFixture } from './fixtures/composition.ts'
 import { JsonlSessionPersistence } from './helpers/dsh-plugins.ts'
-import { dsh021, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
+import { dsh021, loadAgentLoop, loadSessionStore, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
 
 // DSH 0.2.1 lists every local child among its conversation's subagents and resumes a finished one
 // from its saved state when a message reaches it, with the conversation's tools and instructions
@@ -66,7 +65,7 @@ it.skipIf(!dsh021)('refuses memory tools to a USER.md compaction child its conve
   const resumedResults: string[] = []
   try {
     await ctx.plugin(LlmRuntime)
-    await ctx.plugin(SessionStore)
+    await loadSessionStore(ctx)
     await ctx.plugin(JsonlSessionPersistence, { root: join(f.root, 'sessions'), compression: 'none' })
     await ctx.plugin(SessionProjectionRegistry)
     // Resuming a finished child reads its Session through Session query, as in a profile.
@@ -74,7 +73,7 @@ it.skipIf(!dsh021)('refuses memory tools to a USER.md compaction child its conve
     await ctx.plugin(SystemPrompt)
     await loadTools(ctx)
     await ctx.plugin(AgentRegistry)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await loadAgentLoop(ctx)
     await loadWorkingDirectory(ctx)
     await ctx.plugin(SubagentRuntime)
     await ctx.plugin(spawn, { providerName: 'spawn' })
@@ -83,9 +82,18 @@ it.skipIf(!dsh021)('refuses memory tools to a USER.md compaction child its conve
         const content = [...profile, pending][parentCalls++]
         return content === undefined ? 'Noted.' : { name: 'mnemon_runtime_memory', args: { action: 'add', target: 'user', content } }
       }
-      const system = options.system ?? JSON.stringify(options.messages.filter(message => message.role === 'system'))
+      const systemMessages = options.messages.filter(message => message.role === 'system')
+      const system = options.system ?? JSON.stringify(systemMessages)
+      const mnemonInstructions = options.system !== undefined
+        ? options.system.includes('Completion protocol')
+        : systemMessages.reduce((active, message) => {
+          const rendered = JSON.stringify(message)
+          if (rendered.includes('Completion protocol')) return true
+          if (rendered.includes('earlier instructions from deployment:persona-prefix no longer apply')) return false
+          return active
+        }, false)
       const resumedAt = options.messages.findLastIndex(message => message.role === 'user' && text(message).includes(RESUME))
-      requests.push({ resumed: resumedAt >= 0, tools: (options.tools ?? []).map(tool => tool.name).sort(), mnemonInstructions: system.includes('Completion protocol') })
+      requests.push({ resumed: resumedAt >= 0, tools: (options.tools ?? []).map(tool => tool.name).sort(), mnemonInstructions })
       if (resumedAt >= 0) {
         // Resumed, the child tries to change USER.md once more, then replies with what it read.
         const answered = options.messages.slice(resumedAt + 1).filter(message => message.role === 'tool').map(text)

@@ -1,7 +1,8 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
+import { createEphemeralSession } from './helpers/installed-dsh.ts'
 import { renderContextSnapshot } from '@deepseek-ai/dsh-system-prompt'
 import * as runtime from 'dsh-mnemon-source-runtime'
 import type { RuntimeMemorySnapshot } from 'dsh-mnemon-source-runtime/contracts'
@@ -25,7 +26,7 @@ describe('memory snapshot surface updates', () => {
   const current = 'Full current View: {{model}}, $HOME, 中文 and <quoted-memory> are literal.\n' + 'Retain every character. '.repeat(600)
 
   function fixture() {
-    const session = Session.create(SessionId('snapshot-projection'))
+    const session = createEphemeralSession('snapshot-projection') as Session
     const append = (text: string, source: HostMessageSource) => session.append('user/message', createUserMessage({
       content: [{ type: 'text', text }], source: source as never,
     }), { surfaceOp: 'append' })
@@ -271,7 +272,7 @@ describe('memory snapshot surface updates', () => {
       expect(f.session.surface.contentGeneration).toBe(0)
     }
 
-    const restored = Session.create(SessionId('snapshot-projection'), f.session.snapshotEvents())
+    const restored = createEphemeralSession('snapshot-projection', f.session.snapshotEvents()) as Session
     const resumed = prepareMemorySnapshot(restored as unknown as HostSession, 'After resume edit', { ...initialState, entries: ['1'.repeat(64)] }, { freeze: true })
     expect(resumed.message).toBeUndefined()
     resumed.retire(2, 1)
@@ -334,7 +335,7 @@ describe('memory snapshot surface updates', () => {
     f.commit(f.plan('old format', state()))
     expect(f.session.snapshotEvents().filter(event => event.type === 'developer/message')).toHaveLength(1)
     for (const text of ['second', 'third']) f.commit(f.plan(text, state()))
-    const restored = Session.create(SessionId('snapshot-projection'), f.session.snapshotEvents())
+    const restored = createEphemeralSession('snapshot-projection', f.session.snapshotEvents()) as Session
     const before = restored.snapshotEvents()
     const same = prepareMemorySnapshot(restored as unknown as HostSession, 'third', state())
     expect(same.message).toBeUndefined()
@@ -386,7 +387,7 @@ describe('memory snapshot surface updates', () => {
     f.commit(update)
     expect(f.session.deriveMessages()).toEqual([newest.data])
     expect(f.session.eventAt(first.seq)).toBe(first)
-    const restored = Session.create(SessionId('snapshot-projection'), f.session.snapshotEvents())
+    const restored = createEphemeralSession('snapshot-projection', f.session.snapshotEvents()) as Session
     const resume = prepareMemorySnapshot(restored as unknown as HostSession, current)
     const before = restored.snapshotEvents()
     expect(resume.message).toBeUndefined()

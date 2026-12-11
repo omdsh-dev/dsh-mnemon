@@ -3,9 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
-import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LlmRuntime, { LlmAdapter, LlmError, createUserMessage, type ContentBlock, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionQueryEngine from '@deepseek-ai/dsh-session-query'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
@@ -28,7 +27,7 @@ import { createRuntimeGraph, LiveMnemonRuntime } from '../src/host/runtime.ts'
 import { resolveConfig } from '../src/host/config.ts'
 import { compositionFixture } from './fixtures/composition.ts'
 import { JsonlSessionPersistence } from './helpers/dsh-plugins.ts'
-import { executeTool, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
+import { executeTool, loadAgentLoop, loadSessionStore, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
 import { memoryGraphFixture } from './helpers/memory-graph.ts'
 
 // The released Host hides detached task sessions (#435). Activation-owned master requires
@@ -134,14 +133,14 @@ async function host(reply?: (project: string) => Record<string, unknown>, follow
     return { name: terminal, args: { requestId, result: { summary: 'Saved the release checklist.', action: 'stored', memoryBodyIds: [project] } } }
   })
   await ctx.plugin(LlmRuntime)
-  await ctx.plugin(SessionStore)
+  await loadSessionStore(ctx)
   await ctx.plugin(JsonlSessionPersistence, { root: join(f.root, 'sessions'), compression: 'none' })
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(sessionQuery.default)
   await ctx.plugin(SystemPrompt)
   await loadTools(ctx)
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await loadAgentLoop(ctx)
   if (activationTrees) await ctx.plugin((await import(requireDsh.resolve('@deepseek-ai/dsh-session-title'))).default, { fallbackMaxWords: 12, fallbackMaxBytes: 120, maxTitleBytes: 512 })
   await loadWorkingDirectory(ctx)
   await ctx.plugin(SubagentRuntime)
@@ -397,6 +396,11 @@ it.each(['cancel', 'prepare failure'] as const)('releases continuation authority
     }
     await task.agent.whenIdle()
     expect(h.f.live.forAgent(task.agent as unknown as HostAgent).composableTurns.activeTurn(target)).toBeUndefined()
+    expect(JSON.stringify((await h.f.graph.source('runtime').read<RuntimeMemorySnapshot>('snapshot')).entries)).not.toContain('RECOVER_FAILED_REQUEST')
+    if (fault === 'prepare failure') {
+      const inbox = (task.agent as { inbox?: { clear?(): void } }).inbox
+      inbox?.clear?.()
+    }
     task.agent.followup(createPluginMessage('RECOVER_AUTO_REQUEST', 'instructions') as never)
     await task.agent.whenIdle()
     task.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'RECOVER_NEW_USER_REQUEST' }], source: { kind: 'user' } }))
@@ -1070,13 +1074,13 @@ describe('agent ownership host', () => {
       }
     }
     await ctx.plugin(LlmRuntime)
-    await ctx.plugin(SessionStore)
+    await loadSessionStore(ctx)
     await ctx.plugin(JsonlSessionPersistence, { root: directory, compression: 'none' })
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await loadTools(ctx)
     await ctx.plugin(AgentRegistry)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await loadAgentLoop(ctx)
     await loadWorkingDirectory(ctx)
     await ctx.plugin(SubagentRuntime)
     const providerFiber = await ctx.plugin(await import(requireDsh.resolve(`@deepseek-ai/dsh-subagent-${provider}-in-process`)), { providerName })
@@ -1311,14 +1315,14 @@ describe('asynchronous Recall with the real DSH host', () => {
       }
     })
     await ctx.plugin(LlmRuntime)
-    await ctx.plugin(SessionStore)
+    await loadSessionStore(ctx)
     await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SessionReads)
     await ctx.plugin(SystemPrompt)
     await loadTools(ctx)
     await ctx.plugin(AgentRegistry)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await loadAgentLoop(ctx)
     await loadWorkingDirectory(ctx)
     await ctx.plugin(SubagentRuntime)
     await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
@@ -1485,14 +1489,14 @@ describe('remember target host (#387)', () => {
       return { name: terminal, args: { requestId, result: { summary: 'Saved the batch 3 finding.', action: 'stored', memoryBodyIds: [plan.at(-1)!] } } }
     })
     await ctx.plugin(LlmRuntime)
-    await ctx.plugin(SessionStore)
+    await loadSessionStore(ctx)
     await ctx.plugin(JsonlSessionPersistence, { root: join(f.root, 'sessions'), compression: 'none' })
     await ctx.plugin(SessionProjectionRegistry)
     if (options.query === true) await ctx.plugin(sessionQuery.default)
     await ctx.plugin(SystemPrompt)
     await loadTools(ctx)
     await ctx.plugin(AgentRegistry)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await loadAgentLoop(ctx)
     await loadWorkingDirectory(ctx)
     await ctx.plugin(SubagentRuntime)
     await ctx.plugin(spawn, { providerName: 'spawn' })
@@ -1607,13 +1611,13 @@ describe('malformed completion result host (#772)', () => {
       }
     }
     await ctx.plugin(LlmRuntime)
-    await ctx.plugin(SessionStore)
+    await loadSessionStore(ctx)
     await ctx.plugin(JsonlSessionPersistence, { root: join(f.root, 'sessions'), compression: 'none' })
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await loadTools(ctx)
     await ctx.plugin(AgentRegistry)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await loadAgentLoop(ctx)
     await loadWorkingDirectory(ctx)
     await ctx.plugin(SubagentRuntime)
     await ctx.plugin(spawn, { providerName: 'spawn' })
