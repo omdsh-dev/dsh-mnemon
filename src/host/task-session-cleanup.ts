@@ -118,40 +118,12 @@ function isMnemonTitle(title: unknown): boolean {
   return typeof title === 'string' && title.startsWith('Mnemon ')
 }
 
-function hasCustomUserTitle(events: readonly HostSessionEvent[], allowed: (title: unknown) => boolean): boolean {
-  let titled = false
-  for (const event of events) {
-    if (event.type !== 'session/title') continue
-    if ((event.data.source as { kind?: string } | undefined)?.kind === 'user' && (titled || !allowed(event.data.title))) return true
-    titled = true
-  }
-  return false
-}
-
-function hasAssistantMessage(events: readonly HostSessionEvent[]): boolean {
-  return events.some(event => event.type === 'assistant/message')
-}
-
-function turnState(events: readonly HostSessionEvent[]): { starts: number; ends: number; interruptedTurn: boolean } {
-  let starts = 0
-  let ends = 0
-  let lastReason: unknown
-  for (const event of events) {
-    if (event.type === 'turn/start') starts += 1
-    else if (event.type === 'turn/end') {
-      ends += 1
-      lastReason = event.data.reason
-    }
-  }
+function interruptedTurnReason(lastReason: unknown): boolean {
   const reason = typeof lastReason === 'object' && lastReason !== null
     ? lastReason as { kind?: unknown; reason?: { kind?: unknown } }
     : undefined
   const abortKind = reason?.kind === 'aborted' ? reason.reason?.kind : undefined
-  return {
-    starts,
-    ends,
-    interruptedTurn: reason?.kind === 'interrupted' || abortKind === 'disposed' || abortKind === 'parent',
-  }
+  return reason?.kind === 'interrupted' || abortKind === 'disposed' || abortKind === 'parent'
 }
 
 function delegatedOperationOf(message: UserMessageRecord | undefined): string | undefined {
@@ -165,17 +137,88 @@ function delegatedOperationOf(message: UserMessageRecord | undefined): string | 
   return delegatedPrompt.exec(relayed.text)?.[1]
 }
 
-function catalogChildIds(events: readonly HostSessionEvent[]): string[] {
-  const ids: string[] = []
-  for (const event of events) {
-    if (event.type === 'subagent/catalog' && typeof event.data.childId === 'string') ids.push(event.data.childId)
-  }
-  return ids
+interface FoldedLogSummary {
+  customUserTitle: boolean
+  messageCount: number
+  soleMessage: UserMessageRecord | undefined
+  starts: number
+  ends: number
+  interruptedTurn: boolean
+  assistantMessage: boolean
+  foreignChild: boolean
+  childIds: string[]
 }
 
-function catalogHasForeignChild(events: readonly HostSessionEvent[], valid: (id: string) => boolean): boolean {
-  return events.some(event => event.type === 'subagent/catalog'
-    && (typeof event.data.childId !== 'string' || !valid(event.data.childId)))
+function foldSessionEvents(
+  events: readonly HostSessionEvent[],
+  fromIndex: number,
+  allowedTitle: (title: unknown) => boolean,
+  readMessage: (event: HostSessionEvent) => UserMessageRecord | undefined,
+  validChild?: (id: string) => boolean,
+  collectChildren = false,
+): FoldedLogSummary {
+  let titled = false
+  let customUserTitle = false
+  let messageCount = 0
+  let soleMessage: UserMessageRecord | undefined
+  let starts = 0
+  let ends = 0
+  let lastReason: unknown
+  let assistantMessage = false
+  let foreignChild = false
+  const childIds: string[] = []
+
+  for (let index = fromIndex; index < events.length; index += 1) {
+    const event = events[index]!
+    switch (event.type) {
+      case 'session/title': {
+        if ((event.data.source as { kind?: string } | undefined)?.kind === 'user' && (titled || !allowedTitle(event.data.title))) {
+          customUserTitle = true
+          return { customUserTitle, messageCount, soleMessage, starts, ends, interruptedTurn: false, assistantMessage, foreignChild, childIds }
+        }
+        titled = true
+        break
+      }
+      case 'user/message': {
+        const message = readMessage(event)
+        if (message !== undefined) {
+          messageCount += 1
+          soleMessage = messageCount === 1 ? message : undefined
+        }
+        break
+      }
+      case 'turn/start':
+        starts += 1
+        break
+      case 'turn/end':
+        ends += 1
+        lastReason = event.data.reason
+        break
+      case 'assistant/message':
+        assistantMessage = true
+        break
+      case 'subagent/catalog': {
+        const childId = event.data.childId
+        if (validChild !== undefined && (typeof childId !== 'string' || !validChild(childId))) {
+          foreignChild = true
+        } else if (collectChildren && typeof childId === 'string') {
+          childIds.push(childId)
+        }
+        break
+      }
+    }
+  }
+  return {
+    customUserTitle,
+    messageCount,
+    soleMessage,
+    starts,
+    ends,
+    interruptedTurn: interruptedTurnReason(lastReason),
+    assistantMessage,
+    foreignChild,
+    childIds,
+  }
 }
 
 type SessionLog = { session: SessionHeader; inheritedEventCount: number; events: readonly HostSessionEvent[] }
@@ -208,17 +251,99 @@ export async function withObservedSessionLog<T>(
 function inspectRunLog(log: SessionLog, expectedId: string): { operation?: string; interrupted: boolean } | undefined {
   if (log.session.id !== expectedId || !runSession.test(log.session.id)) return undefined
   if (!Number.isSafeInteger(log.inheritedEventCount) || log.inheritedEventCount < 0 || log.inheritedEventCount > log.events.length) return undefined
-  const ownEvents = log.events.slice(log.inheritedEventCount)
-  if (hasCustomUserTitle(ownEvents, isMnemonTitle)) return undefined
-  const messages = ownEvents.flatMap(event => runPromptMessage(event) ?? [])
-  const turns = turnState(ownEvents)
-  const blankStub = messages.length === 0 && turns.starts === 0 && turns.ends === 0 && !hasAssistantMessage(ownEvents)
-  const operation = messages.length === 1 ? delegatedOperationOf(messages[0]) : undefined
+  const folded = foldSessionEvents(log.events, log.inheritedEventCount, isMnemonTitle, runPromptMessage)
+  if (folded.customUserTitle) return undefined
+  const blankStub = folded.messageCount === 0 && folded.starts === 0 && folded.ends === 0 && !folded.assistantMessage
+  const operation = folded.messageCount === 1 ? delegatedOperationOf(folded.soleMessage) : undefined
   if (!blankStub && operation === undefined) return undefined
   return {
     ...(operation === undefined ? {} : { operation }),
-    interrupted: blankStub || turns.starts === 0 || turns.ends < turns.starts || turns.interruptedTurn,
+    interrupted: blankStub || folded.starts === 0 || folded.ends < folded.starts || folded.interruptedTurn,
   }
+}
+
+interface EpochIdIndex {
+  epoch: number
+  source: readonly string[] | undefined
+  length: number
+  first: string | undefined
+  last: string | undefined
+  set: Set<string>
+}
+
+interface EpochWorkspaceIndex {
+  epoch: number
+  sources: Array<{ ref: readonly string[] | undefined; length: number }>
+  set: Set<string>
+}
+
+function refreshIdIndex(index: EpochIdIndex, epoch: number, readList: () => readonly string[] | undefined): Set<string> {
+  if (index.epoch === epoch) return index.set
+  index.epoch = epoch
+  const list = readList()
+  if (list === undefined || list.length === 0) {
+    index.source = list
+    index.length = 0
+    index.first = undefined
+    index.last = undefined
+    if (index.set.size > 0) index.set = new Set()
+    return index.set
+  }
+  const canAppendTail = list.length >= index.length
+    && (index.source === list || index.length === 0 || (list[0] === index.first && list[index.length - 1] === index.last))
+  if (canAppendTail) {
+    if (index.length === 0) index.first = list[0]
+    for (let offset = index.length; offset < list.length; offset += 1) {
+      const item = list[offset]!
+      index.set.add(item)
+      index.last = item
+    }
+    index.source = list
+    index.length = list.length
+    return index.set
+  }
+  const set = new Set<string>()
+  for (let offset = 0; offset < list.length; offset += 1) set.add(list[offset]!)
+  index.source = list
+  index.length = list.length
+  index.first = list[0]
+  index.last = list[list.length - 1]
+  index.set = set
+  return set
+}
+
+function refreshWorkspaceIndex(
+  index: EpochWorkspaceIndex,
+  epoch: number,
+  listWorkspaces: (() => ReadonlyArray<{ sessionIds?: readonly string[] }>) | undefined,
+): Set<string> {
+  if (index.epoch === epoch || listWorkspaces === undefined) return index.set
+  index.epoch = epoch
+  const workspaces = listWorkspaces()
+  if (workspaces.length === index.sources.length) {
+    let unchanged = true
+    for (let i = 0; i < workspaces.length; i += 1) {
+      const ids = workspaces[i]!.sessionIds
+      const prev = index.sources[i]!
+      if (prev.ref !== ids || prev.length !== (ids?.length ?? 0)) {
+        unchanged = false
+        break
+      }
+    }
+    if (unchanged) return index.set
+  }
+  const set = new Set<string>()
+  const sources = new Array<{ ref: readonly string[] | undefined; length: number }>(workspaces.length)
+  for (let i = 0; i < workspaces.length; i += 1) {
+    const ids = workspaces[i]!.sessionIds
+    sources[i] = { ref: ids, length: ids?.length ?? 0 }
+    if (ids !== undefined) {
+      for (let j = 0; j < ids.length; j += 1) set.add(ids[j]!)
+    }
+  }
+  index.sources = sources
+  index.set = set
+  return set
 }
 
 export async function archiveOrphanedIdleReviews(
@@ -232,16 +357,41 @@ export async function archiveOrphanedIdleReviews(
   }) | undefined
   if (typeof registry?.archiveSession !== 'function' || typeof query?.listSessions !== 'function'
     || (typeof query.observeSession !== 'function' && typeof query.readSession !== 'function')) return
-  const archiveSession = registry.archiveSession.bind(registry)
+  const rawArchive = registry.archiveSession.bind(registry)
   const listSessions = query.listSessions.bind(query)
-  const inspectPersisted = <T>(id: string, inspect: (log: SessionLog) => T): Promise<T | undefined> =>
-    withObservedSessionLog(query, id, (log, source) => source === 'live' ? undefined : inspect(log), signal)
+  const listWorkspaces = typeof registry.list === 'function' ? registry.list.bind(registry) : undefined
+  let epoch = 0
+  const pinnedIndex: EpochIdIndex = { epoch: -1, source: undefined, length: 0, first: undefined, last: undefined, set: new Set() }
+  const archivedIndex: EpochIdIndex = { epoch: -1, source: undefined, length: 0, first: undefined, last: undefined, set: new Set() }
+  const workspaceIndex: EpochWorkspaceIndex = { epoch: -1, sources: [], set: new Set() }
+  const locallyArchived = new Set<string>()
+
+  const archiveSession = async (id: string): Promise<void> => {
+    epoch += 1
+    await rawArchive(id)
+    locallyArchived.add(id)
+    epoch += 1
+  }
+  const inspectPersisted = async <T>(id: string, inspect: (log: SessionLog) => T): Promise<T | undefined> => {
+    epoch += 1
+    const result = await withObservedSessionLog(query, id, (log, source) => {
+      epoch += 1
+      return source === 'live' ? undefined : inspect(log)
+    }, signal)
+    epoch += 1
+    return result
+  }
   const includeIdleReviews = options.includeIdleReviews ?? (() => true)
   const agents = liveAgentLookup(host)
-  const isBlocked = (id: string): boolean => Boolean(registry.pinnedSessionIds?.includes(id)
-    || registry.list?.().some(workspace => workspace.sessionIds?.includes(id)) || agents?.get?.(id) !== undefined)
-  const userOwned = (id: string): boolean => Boolean(registry.archivedSessionIds?.includes(id) || isBlocked(id))
+  const isArchived = (id: string): boolean => locallyArchived.has(id) || refreshIdIndex(archivedIndex, epoch, () => registry.archivedSessionIds).has(id)
+  const isBlocked = (id: string): boolean => Boolean(
+    refreshIdIndex(pinnedIndex, epoch, () => registry.pinnedSessionIds).has(id)
+    || refreshWorkspaceIndex(workspaceIndex, epoch, listWorkspaces).has(id)
+    || agents?.get?.(id) !== undefined,
+  )
+  const userOwned = (id: string): boolean => isArchived(id) || isBlocked(id)
   const listed = await listSessions(signal)
+  epoch += 1
   if (signal.aborted) return
   const entryById = new Map(listed.map(entry => [entry.header.id, entry]))
   const archivedInterruptedRuns = new Set<string>()
@@ -255,15 +405,21 @@ export async function archiveOrphanedIdleReviews(
       if (!includeIdleReviews() || userOwned(header.id)) continue
       try {
         const owned = await inspectPersisted(header.id, log => {
-          if (!includeIdleReviews() || log.session.id !== header.id || !isReviewCandidate(log.session) || log.inheritedEventCount !== 0 || userOwned(header.id)) return false
-          if (hasCustomUserTitle(log.events, title => title === IDLE_REVIEW_TITLE)) return false
-          const messages = log.events.flatMap(event => (isIdleReviewOwner(header.id) ? userMessage(event) : runPromptMessage(event)) ?? [])
-          const turns = turnState(log.events)
-          const blankStub = messages.length === 0 && turns.starts === 0 && turns.ends === 0 && !hasAssistantMessage(log.events)
-          return isIdleReviewOwner(header.id)
-            ? blankStub && !catalogHasForeignChild(log.events, id => reviewSession.test(id))
-            : blankStub || (messages.length === 1 && delegatedOperationOf(messages[0]) === 'review'
-              && (isManagedReviewHeader(log.session) || reviewPrompt.test(messages[0]?.id ?? '')))
+          if (!includeIdleReviews() || log.session.id !== header.id || !isReviewCandidate(log.session) || log.inheritedEventCount !== 0) return false
+          const ownerMode = isIdleReviewOwner(header.id)
+          const folded = foldSessionEvents(
+            log.events,
+            0,
+            title => title === IDLE_REVIEW_TITLE,
+            ownerMode ? userMessage : runPromptMessage,
+            ownerMode ? id => reviewSession.test(id) : undefined,
+          )
+          if (folded.customUserTitle) return false
+          const blankStub = folded.messageCount === 0 && folded.starts === 0 && folded.ends === 0 && !folded.assistantMessage
+          return ownerMode
+            ? blankStub && !folded.foreignChild
+            : blankStub || (folded.messageCount === 1 && delegatedOperationOf(folded.soleMessage) === 'review'
+              && (isManagedReviewHeader(log.session) || reviewPrompt.test(folded.soleMessage?.id ?? '')))
         })
         if (signal.aborted) return
         if (owned === true && includeIdleReviews() && !userOwned(header.id)) await archiveSession(header.id)
@@ -274,7 +430,6 @@ export async function archiveOrphanedIdleReviews(
       if (userOwned(header.id)) continue
       try {
         const verdict = await inspectPersisted(header.id, log => {
-          if (userOwned(header.id)) return undefined
           const inspected = inspectRunLog(log, header.id)
           if (inspected === undefined) return undefined
           if (inspected.operation === 'review' && !includeIdleReviews()) return undefined
@@ -296,7 +451,7 @@ export async function archiveOrphanedIdleReviews(
     if (archivedInterruptedRuns.has(childId)) return true
     const cached = archivedChildResults.get(childId)
     if (cached !== undefined) return cached
-    if (!registry.archivedSessionIds?.includes(childId) || isBlocked(childId)) return false
+    if (!isArchived(childId) || isBlocked(childId)) return false
     const entry = entryById.get(childId)
     if (entry === undefined || entry.live || !entry.persisted) return false
     try {
@@ -317,12 +472,10 @@ export async function archiveOrphanedIdleReviews(
     try {
       const children = await inspectPersisted(header.id, log => {
         if (log.session.id !== header.id || !isTaskRootHeader(log.session) || log.inheritedEventCount !== 0 || userOwned(header.id)) return undefined
-        if (hasCustomUserTitle(log.events, isMnemonTitle)) return undefined
-        const messages = log.events.flatMap(event => userMessage(event) ?? [])
-        const turns = turnState(log.events)
-        if (messages.length !== 0 || turns.starts !== 0 || turns.ends !== 0 || hasAssistantMessage(log.events)) return undefined
-        if (catalogHasForeignChild(log.events, id => runSession.test(id))) return undefined
-        return catalogChildIds(log.events)
+        const folded = foldSessionEvents(log.events, 0, isMnemonTitle, userMessage, id => runSession.test(id), true)
+        if (folded.customUserTitle) return undefined
+        if (folded.messageCount !== 0 || folded.starts !== 0 || folded.ends !== 0 || folded.assistantMessage || folded.foreignChild) return undefined
+        return folded.childIds
       })
       if (signal.aborted) return
       if (children === undefined) continue

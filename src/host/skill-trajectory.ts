@@ -7,6 +7,8 @@ import type { ReviewActivityScore, TurnSkillUse } from './protocol.ts'
 export const TRAJECTORY_STEP_CHARACTERS = 600
 export const TRAJECTORY_INPUT_CHARACTERS = 300
 export const TRAJECTORY_MAX_STEPS = 160
+const TRAJECTORY_COMPACT_THRESHOLD = TRAJECTORY_MAX_STEPS * 2
+const TRAILING_NEWLINE_SPACES = /\s+\n/gu
 
 const SECRET_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   [/\b(sk-[A-Za-z0-9]{4})[A-Za-z0-9_-]+/gu, '$1***'],
@@ -18,11 +20,13 @@ const SECRET_PATTERNS: ReadonlyArray<[RegExp, string]> = [
 ]
 
 export function redact(text: string): string {
-  return SECRET_PATTERNS.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), text)
+  let value = text
+  for (const [pattern, replacement] of SECRET_PATTERNS) value = value.replace(pattern, replacement)
+  return value
 }
 
 function clip(text: string, maximum: number): string {
-  const value = redact(text.replace(/\s+\n/gu, '\n').trim())
+  const value = redact(text.replace(TRAILING_NEWLINE_SPACES, '\n').trim())
   return value.length <= maximum ? value : value.slice(0, maximum - 1) + '…'
 }
 
@@ -33,12 +37,16 @@ function record(value: unknown): Record<string, unknown> {
 function blocksText(content: unknown): string {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
-  return content.map(block => {
+  const parts: string[] = []
+  for (const block of content) {
     const value = record(block)
-    if (value.type === 'text' && typeof value.text === 'string') return value.text
-    if (value.type === 'tool-result') return blocksText(value.content)
-    return ''
-  }).filter(Boolean).join('\n')
+    if (value.type === 'text' && typeof value.text === 'string' && value.text !== '') parts.push(value.text)
+    else if (value.type === 'tool-result') {
+      const nested = blocksText(value.content)
+      if (nested !== '') parts.push(nested)
+    }
+  }
+  return parts.join('\n')
 }
 
 function skillArgument(raw: unknown): string | undefined {
@@ -75,9 +83,10 @@ export function captureTurn(events: Iterable<HostSessionEvent>, turn: number): C
   let userCharacters = 0
   let toolCalls = 0
   let toolFailures = 0
-  const at = (event: HostSessionEvent) => typeof event.time === 'number' ? new Date(event.time).toISOString() : undefined
+  const eventTimestamp = (event: HostSessionEvent): string | undefined =>
+    typeof event.time === 'number' ? new Date(event.time).toISOString() : undefined
   for (const event of events) {
-    if (steps.length > TRAJECTORY_MAX_STEPS) steps.splice(0, steps.length - TRAJECTORY_MAX_STEPS)
+    if (steps.length >= TRAJECTORY_COMPACT_THRESHOLD) steps.splice(0, steps.length - TRAJECTORY_MAX_STEPS)
     if (event.type === 'turn/start' && event.data.turn === turn) {
       started = true; end = undefined
       steps.length = 0; calls.clear(); skills.clear(); toolNames.clear()
@@ -90,32 +99,37 @@ export function captureTurn(events: Iterable<HostSessionEvent>, turn: number): C
       const source = record(event.data.source)
       if (source.kind === 'skill-invocation' && typeof source.name === 'string') {
         skills.add(source.name)
-        steps.push({ turn, kind: 'skill', text: source.name, skill: { name: source.name, by: 'user' }, ...(at(event) === undefined ? {} : { at: at(event)! }) })
+        const at = eventTimestamp(event)
+        steps.push({ turn, kind: 'skill', text: source.name, skill: { name: source.name, by: 'user' }, ...(at === undefined ? {} : { at }) })
         continue
       }
       if (source.kind !== 'user') continue
       const text = blocksText(event.data.content).trim()
       if (text === '') continue
       userCharacters += text.length
-      steps.push({ turn, kind: 'user', text: clip(text, TRAJECTORY_STEP_CHARACTERS), ...(at(event) === undefined ? {} : { at: at(event)! }) })
+      const at = eventTimestamp(event)
+      steps.push({ turn, kind: 'user', text: clip(text, TRAJECTORY_STEP_CHARACTERS), ...(at === undefined ? {} : { at }) })
       continue
     }
     if (event.type === 'tool/call' && typeof event.data.callId === 'string' && typeof event.data.name === 'string') {
       const name = event.data.name
       const skill = name === 'skill' ? skillArgument(event.data.arguments) : undefined
-      calls.set(event.data.callId, { name, input: argumentsText(event.data.arguments), ...(skill === undefined ? {} : { skill }), ...(at(event) === undefined ? {} : { at: at(event)! }) })
+      const at = eventTimestamp(event)
+      calls.set(event.data.callId, { name, input: argumentsText(event.data.arguments), ...(skill === undefined ? {} : { skill }), ...(at === undefined ? {} : { at }) })
       continue
     }
     if (event.type === 'tool/result') {
       const message = record(event.data.message)
-      const callId = typeof record(message.source).callId === 'string' ? String(record(message.source).callId) : typeof message.toolCallId === 'string' ? message.toolCallId : undefined
+      const messageSource = record(message.source)
+      const callId = typeof messageSource.callId === 'string' ? messageSource.callId : typeof message.toolCallId === 'string' ? message.toolCallId : undefined
       const call = callId === undefined ? undefined : calls.get(callId)
       if (call === undefined) continue
       calls.delete(callId!)
       toolCalls++
       toolNames.add(call.name)
+      const errorDetails = record(event.data.error)
       const error = event.data.error === undefined && message.isError !== true ? undefined
-        : clip(typeof record(event.data.error).reason === 'string' ? String(record(event.data.error).reason) : blocksText(message.content) || 'failed', 300)
+        : clip(typeof errorDetails.reason === 'string' ? errorDetails.reason : blocksText(message.content) || 'failed', 300)
       if (error !== undefined) toolFailures++
       if (call.skill !== undefined && error === undefined) {
         skills.add(call.skill)
@@ -133,7 +147,8 @@ export function captureTurn(events: Iterable<HostSessionEvent>, turn: number): C
     if (event.type === 'assistant/message') {
       const text = blocksText(record(event.data.message).content).trim()
       if (text === '') continue
-      steps.push({ turn, kind: 'assistant', text: clip(text, TRAJECTORY_STEP_CHARACTERS), ...(at(event) === undefined ? {} : { at: at(event)! }) })
+      const at = eventTimestamp(event)
+      steps.push({ turn, kind: 'assistant', text: clip(text, TRAJECTORY_STEP_CHARACTERS), ...(at === undefined ? {} : { at }) })
     }
   }
   if (!started) return undefined
@@ -144,12 +159,23 @@ export function captureTurn(events: Iterable<HostSessionEvent>, turn: number): C
 
 function skillUseAccumulator() {
   const turns = new Map<number, TurnSkillUse[]>()
+  const seenByTurn = new Map<number, Set<string>>()
   const calls = new Map<string, { turn: number; name: string }>()
   let turn: number | undefined
   const use = (at: number, skill: TurnSkillUse): void => {
-    const list = turns.get(at) ?? []
-    if (!list.some(existing => existing.name === skill.name)) list.push(skill)
-    turns.set(at, list)
+    let seen = seenByTurn.get(at)
+    if (seen === undefined) {
+      seen = new Set()
+      seenByTurn.set(at, seen)
+    }
+    if (seen.has(skill.name)) return
+    seen.add(skill.name)
+    let list = turns.get(at)
+    if (list === undefined) {
+      list = []
+      turns.set(at, list)
+    }
+    list.push(skill)
   }
   return {
     consume(event: HostSessionEvent): void {
@@ -168,14 +194,15 @@ function skillUseAccumulator() {
       }
       if (event.type === 'tool/result') {
         const message = record(event.data.message)
-        const callId = typeof record(message.source).callId === 'string' ? String(record(message.source).callId) : typeof message.toolCallId === 'string' ? message.toolCallId : undefined
+        const messageSource = record(message.source)
+        const callId = typeof messageSource.callId === 'string' ? messageSource.callId : typeof message.toolCallId === 'string' ? message.toolCallId : undefined
         const call = callId === undefined ? undefined : calls.get(callId)
         if (call === undefined) return
         calls.delete(callId!)
         if (event.data.error === undefined && message.isError !== true) use(call.turn, { name: call.name, by: 'model' })
       }
     },
-    reset(): void { turns.clear(); calls.clear(); turn = undefined },
+    reset(): void { turns.clear(); seenByTurn.clear(); calls.clear(); turn = undefined },
     result(): Array<{ turn: number; skills: TurnSkillUse[] }> {
       return [...turns].map(([number, skills]) => ({ turn: number, skills: skills.map(skill => ({ ...skill })) }))
     },
@@ -208,14 +235,27 @@ export function sessionTitle(events: readonly HostSessionEvent[]): string | unde
 
 export class TrajectoryWindow {
   private turns: CapturedTurn[] = []
+  private readonly seenTurns = new Set<number>()
   private readonly toolNames = new Set<string>()
+  private readonly skillNames = new Set<string>()
+  private maxTurn: number | undefined
+  private totalUserCharacters = 0
+  private totalToolCalls = 0
+  private totalToolFailures = 0
   startedAt: string | undefined
 
   add(turn: CapturedTurn, now: Date): void {
-    if (this.turns.some(existing => existing.turn === turn.turn)) return
+    const id = turn.turn
+    if (this.seenTurns.has(id)) return
+    this.seenTurns.add(id)
     this.turns.push(turn)
     this.startedAt ??= now.toISOString()
+    if (this.maxTurn === undefined || id > this.maxTurn) this.maxTurn = id
+    this.totalUserCharacters += turn.userCharacters
+    this.totalToolCalls += turn.toolCalls
+    this.totalToolFailures += turn.toolFailures
     for (const name of turn.toolNames) this.toolNames.add(name)
+    for (const skill of turn.skills) this.skillNames.add(skill)
   }
 
   get size(): number {
@@ -223,7 +263,7 @@ export class TrajectoryWindow {
   }
 
   get lastTurn(): number | undefined {
-    return this.turns.length === 0 ? undefined : Math.max(...this.turns.map(turn => turn.turn))
+    return this.maxTurn
   }
 
   captured(): readonly CapturedTurn[] {
@@ -232,32 +272,61 @@ export class TrajectoryWindow {
 
   score(): ReviewActivityScore {
     return scoreReviewActivity({
-      totalUserTextLength: this.turns.reduce((sum, turn) => sum + turn.userCharacters, 0),
+      totalUserTextLength: this.totalUserCharacters,
       turnCount: this.turns.length,
-      toolCallCount: this.turns.reduce((sum, turn) => sum + turn.toolCalls, 0),
+      toolCallCount: this.totalToolCalls,
       uniqueToolCount: this.toolNames.size,
     })
   }
 
   steps(): TrajectoryStep[] {
-    const all = this.turns.flatMap(turn => turn.steps)
-    return all.slice(-TRAJECTORY_MAX_STEPS).map((step, offset) => ({ ...step, index: offset + 1 }))
+    let remaining = TRAJECTORY_MAX_STEPS
+    let firstTurnIndex = this.turns.length
+    let firstStepOffset = 0
+    while (firstTurnIndex > 0 && remaining > 0) {
+      firstTurnIndex -= 1
+      const turnSteps = this.turns[firstTurnIndex]!.steps
+      if (turnSteps.length <= remaining) {
+        remaining -= turnSteps.length
+        firstStepOffset = 0
+      } else {
+        firstStepOffset = turnSteps.length - remaining
+        remaining = 0
+      }
+    }
+    const selected: TrajectoryStep[] = []
+    let index = 1
+    for (let turnIndex = firstTurnIndex; turnIndex < this.turns.length; turnIndex += 1) {
+      const turnSteps = this.turns[turnIndex]!.steps
+      const start = turnIndex === firstTurnIndex ? firstStepOffset : 0
+      for (let stepIndex = start; stepIndex < turnSteps.length; stepIndex += 1) {
+        selected.push({ ...turnSteps[stepIndex]!, index })
+        index += 1
+      }
+    }
+    return selected
   }
 
   stats(): TrajectoryStats {
     return {
       turns: this.turns.length,
-      userCharacters: this.turns.reduce((sum, turn) => sum + turn.userCharacters, 0),
-      toolCalls: this.turns.reduce((sum, turn) => sum + turn.toolCalls, 0),
-      toolFailures: this.turns.reduce((sum, turn) => sum + turn.toolFailures, 0),
+      userCharacters: this.totalUserCharacters,
+      toolCalls: this.totalToolCalls,
+      toolFailures: this.totalToolFailures,
       uniqueTools: this.toolNames.size,
-      skills: [...new Set(this.turns.flatMap(turn => turn.skills))],
+      skills: [...this.skillNames],
     }
   }
 
   reset(): void {
     this.turns = []
+    this.seenTurns.clear()
     this.toolNames.clear()
+    this.skillNames.clear()
+    this.maxTurn = undefined
+    this.totalUserCharacters = 0
+    this.totalToolCalls = 0
+    this.totalToolFailures = 0
     this.startedAt = undefined
   }
 }

@@ -50,7 +50,9 @@ export function createViewHandler(runtime: LiveMnemonRuntime, engine: MemoryRunt
         const current = sessionId === undefined || !aligned ? undefined : lifecycle?.memoryView(sessionId, workspaceId)
         const activity = current?.turn === undefined || sessionId === undefined
           ? undefined
-          : lifecycle?.turnActivities(sessionId).activities.find(candidate => candidate.turn === current.turn)
+          : typeof lifecycle?.turnActivity === 'function'
+            ? lifecycle.turnActivity(sessionId, current.turn)
+            : lifecycle?.turnActivities(sessionId).activities.find(candidate => candidate.turn === current.turn)
         const snapshot = engine.contributionSnapshot()
         const value: MemoryViewDashboard = { ...catalog, strategyTypeId: mainStrategyTypeId(config),
           ...(current === undefined ? { currentUnavailable: sessionId === undefined ? 'no-session' as const : !aligned ? 'unaligned' as const : 'not-generated' as const } : { current }),

@@ -32,7 +32,7 @@ import { MemorySpaceIdentity } from 'dsh-mnemon-source-memory-spaces/space-ident
 import {
   RUNTIME_ARCHIVE_DIRECTORY, RUNTIME_DIRECTORY, RUNTIME_ENTRY_MAX_BYTES, RUNTIME_LOCK_FILE, RUNTIME_LOCK_STALE_MS, RUNTIME_MEMORIES_FILE,
   RUNTIME_MEMORY_LIMITS, RUNTIME_MEMORY_VERSION, RUNTIME_PROJECTION_FILES,
-  parseRuntimeBranches, runtimeBytes, runtimeProjection, assertRuntimePinnedBudget, type RuntimeMemoryEntry, type RuntimeMemoryLimits, type RuntimeMemoryTarget,
+  parseRuntimeBranches, runtimeProjection, assertRuntimePinnedBudget, type RuntimeMemoryEntry, type RuntimeMemoryLimits, type RuntimeMemoryTarget,
 } from 'dsh-mnemon-source-runtime/contracts'
 import { MNEMON_PACK_COMPONENTS, type MnemonEntryOrigin, type MnemonMachineIdentity, type MnemonPackComponent, type MnemonPackComponentSummary, type MnemonPackExport, type MnemonPackImportMode, type MnemonPackImportResult, type MnemonPackManifest, type MnemonPackPreview, type MnemonPackScope, type MnemonPackTarget, type MnemonRuntimeMergeReport, type MnemonTombstone, type MnemonTombstoneFile } from "./protocol.ts"
 import { MnemonMachineStore } from './machine-identity.ts'
@@ -40,8 +40,8 @@ import { pluginPackageVersion } from './version-updates.ts'
 
 export type { MnemonPackComponent, MnemonPackComponentSummary, MnemonPackExport, MnemonPackImportMode, MnemonPackImportResult, MnemonPackManifest, MnemonPackPreview, MnemonPackScope } from "./protocol.ts"
 
-export type { StoredRuntimeEntry, RuntimeFile, DocumentIndex }
-export { entryKey, tombstoneCovers, tombstoneKey }
+export type { StoredRuntimeEntry, RuntimeFile, DocumentIndex, TombstoneIndex }
+export { createTombstoneIndex, entryKey, entryTombstoneKey, tombstoneCovers, tombstoneCoversTimestamp, tombstoneKey }
 
 export const MNEMON_PACK_FORMAT = 'mnemonpack'
 export const MNEMON_PACK_VERSION = 1
@@ -65,6 +65,10 @@ const MEMORY_SPACE_REGISTRY_PATH = `payload/${MEMORY_SPACES_DIRECTORY}/${MEMORY_
 const STATE_TOMBSTONE_FILE = 'tombstones.json'
 const STATE_RUNTIME_INDEX_FILE = 'runtime-index.json'
 const COMPONENT_ORDER = MNEMON_PACK_COMPONENTS
+const COMPONENT_SET = new Set<string>(COMPONENT_ORDER)
+const IMPORTANCE_RANK = { critical: 2, normal: 1, low: 0 } as const
+const DELIMITER_UTF8_BYTES = 4
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
 const CONTENT_HASH = /^[a-f0-9]{64}$/u
 const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'binary')
 
@@ -93,7 +97,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 function utf8(bytes: Uint8Array, label: string): string {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return UTF8_DECODER.decode(bytes)
   } catch {
     throw new Error(`${label} is not valid UTF-8`)
   }
@@ -149,7 +153,7 @@ function allowedPayloadPath(path: string): boolean {
 
 function componentsForScope(scope: MnemonPackScope): MnemonPackComponent[] {
   if (scope === 'full') return [...COMPONENT_ORDER]
-  if (!COMPONENT_ORDER.includes(scope)) throw new Error('Mnemon Pack scope must be full, runtime, documents, or memory-spaces')
+  if (!COMPONENT_SET.has(scope)) throw new Error('Mnemon Pack scope must be full, runtime, documents, or memory-spaces')
   return [scope]
 }
 
@@ -251,23 +255,41 @@ function parseArchive(base64: string, runtimeLimits: RuntimeMemoryLimits = RUNTI
     const expected = checksumFiles[path]
     if (typeof expected !== 'string' || expected !== sha256(files[path]!)) throw new Error(`Mnemon Pack checksum mismatch: ${path}`)
   }
-  validatePackPayload(files, manifest.components, runtimeLimits)
-  const actualSummary = summaryFor(manifest.components, files, runtimeLimits)
+  const validatedItems = validatePackPayload(files, manifest.components, runtimeLimits)
+  const actualSummary = summaryFor(manifest.components, files, runtimeLimits, validatedItems)
   return { archiveBytes: archive.length, expandedBytes, files, manifest: { ...manifest, summary: actualSummary } }
+}
+
+function targetUtf8Bytes(entries: readonly Pick<RuntimeMemoryEntry, 'target' | 'content'>[], target: RuntimeMemoryTarget): number {
+  let bytes = 0
+  let count = 0
+  for (const entry of entries) {
+    if (entry.target !== target) continue
+    if (count > 0) bytes += DELIMITER_UTF8_BYTES
+    bytes += Buffer.byteLength(entry.content, 'utf8')
+    count += 1
+  }
+  return bytes
 }
 
 export function parseRuntime(value: unknown, limits: RuntimeMemoryLimits = RUNTIME_MEMORY_LIMITS): RuntimeFile {
   const source = record(value)
   if (source?.version !== RUNTIME_MEMORY_VERSION || !Array.isArray(source.entries)) throw new Error('runtime memories.json is invalid')
+  const usedBytes: Record<RuntimeMemoryTarget, number> = { user: 0, memory: 0 }
+  const counts: Record<RuntimeMemoryTarget, number> = { user: 0, memory: 0 }
   const entries = source.entries.map((raw): RuntimeMemoryEntry => {
     const entry = record(raw)
-    if (typeof entry?.content !== 'string' || (entry.target !== 'memory' && entry.target !== 'user') || !['critical', 'normal', 'low'].includes(String(entry.importance))) {
+    if (typeof entry?.content !== 'string' || (entry.target !== 'memory' && entry.target !== 'user') || !(String(entry.importance) in IMPORTANCE_RANK)) {
       throw new Error('runtime memories.json contains an invalid entry')
     }
     if (typeof entry.created_at !== 'string' || typeof entry.updated_at !== 'string') throw new Error('runtime memories.json contains invalid timestamps')
     if (entry.pinned !== undefined && typeof entry.pinned !== 'boolean') throw new Error('runtime memories.json contains invalid pin state')
     const content = entry.content.trim().replace(/\s+/gu, ' ')
-    if (content === '' || content.includes('§') || Buffer.byteLength(content, 'utf8') > RUNTIME_ENTRY_MAX_BYTES) throw new Error('runtime memories.json contains invalid content')
+    const contentBytes = Buffer.byteLength(content, 'utf8')
+    if (content === '' || content.includes('§') || contentBytes > RUNTIME_ENTRY_MAX_BYTES) throw new Error('runtime memories.json contains invalid content')
+    if (counts[entry.target] > 0) usedBytes[entry.target] += DELIMITER_UTF8_BYTES
+    usedBytes[entry.target] += contentBytes
+    counts[entry.target] += 1
     const branches = entry.target === 'memory' ? parseRuntimeBranches(entry.branches) : undefined
     const origin = parseEntryOrigin(entry.origin)
     return {
@@ -280,7 +302,7 @@ export function parseRuntime(value: unknown, limits: RuntimeMemoryLimits = RUNTI
   })
   assertRuntimePinnedBudget(entries)
   for (const target of ['user', 'memory'] as const) {
-    const used = runtimeBytes(entries, target)
+    const used = usedBytes[target]
     if (used > limits[target]) throw new Error(`runtime ${target} memory holds ${used} bytes and exceeds its ${limits[target]} byte limit`)
   }
   return { version: 1, entries }
@@ -323,8 +345,15 @@ function assertDocumentPayload(document: DocumentRecord, bytes: Uint8Array): voi
   if (sha256(body) !== document.contentHash) throw new Error(`Documents payload content hash does not match ${document.relativePath}`)
 }
 
-function validatePackPayload(files: Record<string, Uint8Array>, components: MnemonPackComponent[], runtimeLimits: RuntimeMemoryLimits): void {
-  if (components.includes('runtime')) parseRuntime(json(files[RUNTIME_MEMORIES_PATH] ?? new Uint8Array(), RUNTIME_MEMORIES_PATH), runtimeLimits)
+function validatePackPayload(
+  files: Record<string, Uint8Array>,
+  components: MnemonPackComponent[],
+  runtimeLimits: RuntimeMemoryLimits,
+): Partial<Record<MnemonPackComponent, number>> {
+  const items: Partial<Record<MnemonPackComponent, number>> = {}
+  if (components.includes('runtime')) {
+    items.runtime = parseRuntime(json(files[RUNTIME_MEMORIES_PATH] ?? new Uint8Array(), RUNTIME_MEMORIES_PATH), runtimeLimits).entries.length
+  }
   if (components.includes('documents')) {
     const index = parseDocumentIndex(json(files[DOCUMENTS_INDEX_PATH] ?? new Uint8Array(), DOCUMENTS_INDEX_PATH))
     for (const document of index.documents) {
@@ -332,6 +361,7 @@ function validatePackPayload(files: Record<string, Uint8Array>, components: Mnem
       if (bytes === undefined) throw new Error(`Documents payload is missing ${document.relativePath}`)
       assertDocumentPayload(document, bytes)
     }
+    items.documents = index.documents.length
   }
   if (components.includes('memory-spaces')) {
     const registry = parseMemorySpaceRegistry(json(files[MEMORY_SPACE_REGISTRY_PATH] ?? new Uint8Array(), MEMORY_SPACE_REGISTRY_PATH))
@@ -341,12 +371,15 @@ function validatePackPayload(files: Record<string, Uint8Array>, components: Mnem
       if (database === undefined) throw new Error(`Memory Space payload is missing ${body.id}/${MEMORY_SPACE_DATABASE_FILE}`)
       validDatabase(database, path)
     }
-    const databases = Object.keys(files).filter(path => {
+    let databaseCount = 0
+    for (const path of Object.keys(files)) {
       const segments = payloadSegments(path, 'memory-spaces')
-      return segments?.length === 2 && segments[0] !== '' && segments[1] === MEMORY_SPACE_DATABASE_FILE
-    })
-    if (databases.length !== registry.bodies.length) throw new Error('Memory Space registry does not match the database payload')
+      if (segments?.length === 2 && segments[0] !== '' && segments[1] === MEMORY_SPACE_DATABASE_FILE) databaseCount += 1
+    }
+    if (databaseCount !== registry.bodies.length) throw new Error('Memory Space registry does not match the database payload')
+    items['memory-spaces'] = registry.bodies.length
   }
+  return items
 }
 
 function tryAcquireLockSync(path: string, staleMs: number): (() => void) | undefined {
@@ -465,19 +498,55 @@ function archiveRuntimeOverflow(stagedRuntime: string, entries: RuntimeMemoryEnt
 }
 
 function fitMergedRuntime(entries: RuntimeMemoryEntry[], limits: RuntimeMemoryLimits): { entries: RuntimeMemoryEntry[]; archived: RuntimeMemoryEntry[] } {
-  if (runtimeBytes(entries.filter(entry => entry.pinned === true), 'memory') > limits.memory) throw new Error('Pinned runtime entries exceed the merge capacity. Unpin entries or increase the capacity; no data was changed.')
-  if (runtimeBytes(entries, 'memory') <= limits.memory) return { entries, archived: [] }
-  const importance = { critical: 2, normal: 1, low: 0 }
-  const compare = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
-  const ranked = entries.filter(entry => entry.target === 'memory').sort((left, right) =>
-    Number(right.pinned === true) - Number(left.pinned === true) || importance[right.importance] - importance[left.importance] || compare(right.updated_at, left.updated_at) || compare(entryKey(left), entryKey(right)))
-  const kept: RuntimeMemoryEntry[] = []
-  const archived: RuntimeMemoryEntry[] = []
-  for (const entry of ranked) {
-    if (runtimeBytes([...kept, entry], 'memory') <= limits.memory) kept.push(entry)
-    else archived.push(entry)
+  interface RankedMemoryEntry {
+    readonly entry: RuntimeMemoryEntry
+    readonly bytes: number
+    readonly key: string
+    readonly pinnedRank: number
+    readonly importanceRank: number
   }
-  const selected = new Set(kept)
+  const ranked: RankedMemoryEntry[] = []
+  let pinnedBytes = 0
+  let pinnedCount = 0
+  let totalBytes = 0
+  for (const entry of entries) {
+    if (entry.target !== 'memory') continue
+    const bytes = Buffer.byteLength(entry.content, 'utf8')
+    if (ranked.length > 0) totalBytes += DELIMITER_UTF8_BYTES
+    totalBytes += bytes
+    if (entry.pinned === true) {
+      if (pinnedCount > 0) pinnedBytes += DELIMITER_UTF8_BYTES
+      pinnedBytes += bytes
+      pinnedCount += 1
+    }
+    ranked.push({
+      entry,
+      bytes,
+      key: entryKey(entry),
+      pinnedRank: entry.pinned === true ? 1 : 0,
+      importanceRank: IMPORTANCE_RANK[entry.importance],
+    })
+  }
+  if (pinnedBytes > limits.memory) throw new Error('Pinned runtime entries exceed the merge capacity. Unpin entries or increase the capacity; no data was changed.')
+  if (totalBytes <= limits.memory) return { entries, archived: [] }
+  const compare = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
+  ranked.sort((left, right) =>
+    right.pinnedRank - left.pinnedRank
+    || right.importanceRank - left.importanceRank
+    || compare(right.entry.updated_at, left.entry.updated_at)
+    || compare(left.key, right.key))
+  const selected = new Set<RuntimeMemoryEntry>()
+  const archived: RuntimeMemoryEntry[] = []
+  let keptBytes = 0
+  for (const item of ranked) {
+    const candidateBytes = selected.size === 0 ? item.bytes : keptBytes + DELIMITER_UTF8_BYTES + item.bytes
+    if (candidateBytes <= limits.memory) {
+      selected.add(item.entry)
+      keptBytes = candidateBytes
+    } else {
+      archived.push(item.entry)
+    }
+  }
   return { entries: entries.filter(entry => entry.target === 'user' || selected.has(entry)), archived }
 }
 
@@ -571,16 +640,36 @@ function componentItems(component: MnemonPackComponent, files: Record<string, Ui
   return parseMemorySpaceRegistry(json(files[MEMORY_SPACE_REGISTRY_PATH]!, MEMORY_SPACE_REGISTRY_PATH)).bodies.length
 }
 
-function summaryFor(components: MnemonPackComponent[], files: Record<string, Uint8Array>, runtimeLimits: RuntimeMemoryLimits = RUNTIME_MEMORY_LIMITS): MnemonPackComponentSummary[] {
-  return components.map(component => {
-    const prefix = payloadPrefix(component)
-    const entries = Object.entries(files).filter(([path]) => path.startsWith(prefix))
-    return { component, files: entries.length, bytes: entries.reduce((sum, [, value]) => sum + value.length, 0), items: componentItems(component, files, runtimeLimits) }
-  })
+function summaryFor(
+  components: MnemonPackComponent[],
+  files: Record<string, Uint8Array>,
+  runtimeLimits: RuntimeMemoryLimits = RUNTIME_MEMORY_LIMITS,
+  knownItems?: Partial<Record<MnemonPackComponent, number>>,
+): MnemonPackComponentSummary[] {
+  const fileCounts: Record<MnemonPackComponent, number> = { runtime: 0, documents: 0, 'memory-spaces': 0 }
+  const byteCounts: Record<MnemonPackComponent, number> = { runtime: 0, documents: 0, 'memory-spaces': 0 }
+  for (const [path, bytes] of Object.entries(files)) {
+    const component = payloadComponent(path)
+    if (component === undefined) continue
+    fileCounts[component] += 1
+    byteCounts[component] += bytes.length
+  }
+  return components.map(component => ({
+    component,
+    files: fileCounts[component],
+    bytes: byteCounts[component],
+    items: knownItems?.[component] ?? componentItems(component, files, runtimeLimits),
+  }))
 }
 
-function collectExport(root: string, components: MnemonPackComponent[], runtimeLimits: RuntimeMemoryLimits = RUNTIME_MEMORY_LIMITS, stamp?: { machine: MnemonMachineIdentity; at: string }): Record<string, Uint8Array> {
+function collectExport(
+  root: string,
+  components: MnemonPackComponent[],
+  runtimeLimits: RuntimeMemoryLimits = RUNTIME_MEMORY_LIMITS,
+  stamp?: { machine: MnemonMachineIdentity; at: string },
+): { files: Record<string, Uint8Array>; items: Partial<Record<MnemonPackComponent, number>> } {
   const files: Record<string, Uint8Array> = {}
+  const items: Partial<Record<MnemonPackComponent, number>> = {}
   if (components.includes('runtime')) {
     const runtime = readCurrentRuntime(root, runtimeLimits)
     const entries = stamp === undefined ? runtime.entries : stampedEntries(runtime.entries, stamp.machine)
@@ -588,18 +677,21 @@ function collectExport(root: string, components: MnemonPackComponent[], runtimeL
     files[RUNTIME_MEMORIES_PATH] = strToU8(`${JSON.stringify({ ...runtime, entries }, null, 2)}\n`)
     files[RUNTIME_PROJECTION_PATHS.user] = strToU8(runtimeProjection(entries, 'user'))
     files[RUNTIME_PROJECTION_PATHS.memory] = strToU8(runtimeProjection(entries, 'memory'))
+    items.runtime = entries.length
   }
   if (components.includes('documents')) {
     const current = readCurrentDocuments(root)
     files[DOCUMENTS_INDEX_PATH] = strToU8(`${JSON.stringify(current.index, null, 2)}\n`)
     for (const document of current.index.documents) files[`payload/${document.relativePath}`] = current.files.get(document.id)!
+    items.documents = current.index.documents.length
   }
   if (components.includes('memory-spaces')) {
     const current = readCurrentRegistry(root)
     files[MEMORY_SPACE_REGISTRY_PATH] = strToU8(`${JSON.stringify(current.registry, null, 2)}\n`)
     for (const body of current.registry.bodies) files[databasePayloadPath(body.id)] = current.databases.get(body.id)!
+    items['memory-spaces'] = current.registry.bodies.length
   }
-  return files
+  return { files, items }
 }
 
 function readCurrentTombstones(root: string): MnemonTombstoneFile {
@@ -671,16 +763,51 @@ function tombstoneHash(entry: { target: RuntimeMemoryTarget; content: string }):
   return sha256(`${entry.target}\0${entry.content}`)
 }
 
+function entryTombstoneKey(entry: { target: RuntimeMemoryTarget; content: string }): string {
+  return `${entry.target}\0${tombstoneHash(entry)}`
+}
+
 function tombstoneKey(tombstone: MnemonTombstone): string {
   return `${tombstone.target}\0${tombstone.contentHash}`
 }
 
+function tombstoneCoversTimestamp(deletedAtText: string, updatedAtText: string): boolean {
+  const deletedAt = Date.parse(deletedAtText)
+  const updatedAt = Date.parse(updatedAtText)
+  if (Number.isNaN(deletedAt) || Number.isNaN(updatedAt)) return deletedAtText >= updatedAtText
+  return deletedAt >= updatedAt
+}
+
 function tombstoneCovers(tombstone: MnemonTombstone, entry: StoredRuntimeEntry): boolean {
   if (tombstone.target !== entry.target || tombstone.contentHash !== tombstoneHash(entry)) return false
-  const deletedAt = Date.parse(tombstone.deletedAt)
-  const updatedAt = Date.parse(entry.updated_at)
-  if (Number.isNaN(deletedAt) || Number.isNaN(updatedAt)) return tombstone.deletedAt >= entry.updated_at
-  return deletedAt >= updatedAt
+  return tombstoneCoversTimestamp(tombstone.deletedAt, entry.updated_at)
+}
+
+interface TombstoneIndex {
+  covers(entry: StoredRuntimeEntry): boolean
+  matching(entry: StoredRuntimeEntry): MnemonTombstone[]
+}
+
+function createTombstoneIndex(tombstones: readonly MnemonTombstone[]): TombstoneIndex {
+  const byKey = new Map<string, MnemonTombstone[]>()
+  for (const tombstone of tombstones) {
+    const key = tombstoneKey(tombstone)
+    const bucket = byKey.get(key)
+    if (bucket === undefined) byKey.set(key, [tombstone])
+    else bucket.push(tombstone)
+  }
+  return {
+    covers(entry) {
+      if (byKey.size === 0) return false
+      const bucket = byKey.get(entryTombstoneKey(entry))
+      return bucket !== undefined && bucket.some(tombstone => tombstoneCoversTimestamp(tombstone.deletedAt, entry.updated_at))
+    },
+    matching(entry) {
+      if (byKey.size === 0) return []
+      const bucket = byKey.get(entryTombstoneKey(entry))
+      return bucket === undefined ? [] : bucket.filter(tombstone => tombstoneCoversTimestamp(tombstone.deletedAt, entry.updated_at))
+    },
+  }
 }
 
 function stampedEntries(entries: StoredRuntimeEntry[], machine: MnemonMachineIdentity | undefined): StoredRuntimeEntry[] {
@@ -696,37 +823,54 @@ function mergeRuntime(root: string, pack: ParsedPack, runtimeLimits: RuntimeMemo
   const current = readCurrentRuntime(root, runtimeLimits)
   const incoming = parseRuntime(json(pack.files[RUNTIME_MEMORIES_PATH]!, RUNTIME_MEMORIES_PATH), runtimeLimits)
   const tombstones = options.tombstones === undefined ? undefined : mergeTombstoneFiles(readCurrentTombstones(root), options.tombstones).tombstones
-  const entries = tombstones === undefined ? [...current.entries] : current.entries.filter(entry => !tombstones.some(tombstone => tombstoneCovers(tombstone, entry)))
-  const keys = new Set(entries.map(entryKey))
+  const tombstoneIndex = tombstones === undefined ? undefined : createTombstoneIndex(tombstones)
+  const entries = tombstoneIndex === undefined ? [...current.entries] : current.entries.filter(entry => !tombstoneIndex.covers(entry))
+  const entriesByKey = new Map<string, StoredRuntimeEntry>()
+  for (const entry of entries) entriesByKey.set(entryKey(entry), entry)
   const report: RuntimeMergeReport = { added: 0, held: 0 }
   const incomingKeys = new Set<string>()
+  const revivedSet = new Set<MnemonTombstone>()
   const revived: MnemonTombstone[] = []
   for (const entry of incoming.entries) {
     const key = entryKey(entry)
-    const hidden = tombstones === undefined ? [] : tombstones.filter(tombstone => tombstoneCovers(tombstone, entry))
+    const hidden = tombstoneIndex === undefined ? [] : tombstoneIndex.matching(entry)
     if (hidden.length > 0) {
       if (options.revive !== true) { report.held += 1; continue }
-      for (const tombstone of hidden) if (!revived.includes(tombstone)) revived.push(tombstone)
+      for (const tombstone of hidden) {
+        if (!revivedSet.has(tombstone)) {
+          revivedSet.add(tombstone)
+          revived.push(tombstone)
+        }
+      }
     }
-    if (keys.has(key)) {
-      const existing = entries.find(candidate => entryKey(candidate) === key)!
+    const existing = entriesByKey.get(key)
+    if (existing !== undefined) {
       if (entry.pinned !== undefined && (existing.pinned === undefined || entry.updated_at > existing.updated_at)) {
         existing.pinned = entry.pinned
         if (entry.updated_at > existing.updated_at) existing.updated_at = entry.updated_at
       }
       continue
     }
-    keys.add(key)
+    entriesByKey.set(key, entry)
     entries.push(entry)
     incomingKeys.add(key)
   }
   const fitted = fitMergedRuntime(entries, runtimeLimits)
-  report.added = fitted.entries.filter(entry => incomingKeys.has(entryKey(entry))).length
+  assertRuntimePinnedBudget(fitted.entries)
+  for (const target of ['user', 'memory'] as const) {
+    const used = targetUtf8Bytes(fitted.entries, target)
+    if (used > runtimeLimits[target]) throw new Error(`runtime ${target} memory holds ${used} bytes and exceeds its ${runtimeLimits[target]} byte limit`)
+  }
+  let addedCount = 0
+  for (const entry of fitted.entries) {
+    if (incomingKeys.has(entryKey(entry))) addedCount += 1
+  }
+  report.added = addedCount
   return {
-    runtime: parseRuntime({ version: 1, entries: fitted.entries }, runtimeLimits),
+    runtime: { version: 1, entries: fitted.entries },
     archived: fitted.archived,
     report,
-    revived: mergeTombstoneFiles({ version: 1, tombstones: revived }, { version: 1, tombstones: [] }).tombstones,
+    revived: revived.length === 0 ? [] : mergeTombstoneFiles({ version: 1, tombstones: revived }, { version: 1, tombstones: [] }).tombstones,
   }
 }
 
@@ -772,11 +916,49 @@ export function documentVersions(files: Readonly<Record<string, Uint8Array>>): R
 function mergeDocuments(root: string, pack: ParsedPack, base?: Readonly<Record<string, string>>): { index: DocumentIndex; files: Map<string, Uint8Array> } {
   const current = readCurrentDocuments(root)
   const incoming = archiveDocuments(pack)
-  const ids = new Map(current.index.documents.map(document => [document.id, document]))
+  const ids = new Map<string, DocumentRecord>()
+  const indexById = new Map<string, number>()
+  const byContentHash = new Map<string, Set<DocumentRecord>>()
+  const trackHash = (document: DocumentRecord): void => {
+    let bucket = byContentHash.get(document.contentHash)
+    if (bucket === undefined) {
+      bucket = new Set()
+      byContentHash.set(document.contentHash, bucket)
+    }
+    bucket.add(document)
+  }
+  const untrackHash = (document: DocumentRecord): void => {
+    const bucket = byContentHash.get(document.contentHash)
+    if (bucket === undefined) return
+    bucket.delete(document)
+    if (bucket.size === 0) byContentHash.delete(document.contentHash)
+  }
+  for (let index = 0; index < current.index.documents.length; index += 1) {
+    const document = current.index.documents[index]!
+    ids.set(document.id, document)
+    indexById.set(document.id, index)
+    trackHash(document)
+  }
   const add = (document: DocumentRecord, bytes: Uint8Array): void => {
+    indexById.set(document.id, current.index.documents.length)
     current.index.documents.push(document)
     current.files.set(document.id, bytes)
     ids.set(document.id, document)
+    trackHash(document)
+  }
+  const replaceAt = (at: number, previous: DocumentRecord, next: DocumentRecord): void => {
+    untrackHash(previous)
+    current.index.documents[at] = next
+    ids.set(next.id, next)
+    trackHash(next)
+  }
+  const hasSameDocument = (target: DocumentRecord): boolean => {
+    const bucket = byContentHash.get(target.contentHash)
+    if (bucket === undefined) return false
+    for (const candidate of bucket) {
+      if (sameDocument(candidate, target)) return true
+    }
+    return false
   }
   const copy = (source: DocumentRecord): void => {
     const remapped = remapDocument(source, incoming.files.get(source.id)!, randomUUID())
@@ -785,30 +967,33 @@ function mergeDocuments(root: string, pack: ParsedPack, base?: Readonly<Record<s
   for (const source of incoming.index.documents) {
     const existing = ids.get(source.id)
     const recorded = existing !== undefined && base !== undefined && Object.hasOwn(base, source.id) ? base[source.id] : undefined
-    const agreed = recorded !== undefined && documentVersion(source) === recorded && source.revision > existing!.revision ? undefined : recorded
+    let sourceVersion: string | undefined
+    const versionOfSource = (): string => (sourceVersion ??= documentVersion(source))
+    const agreed = recorded !== undefined && versionOfSource() === recorded && source.revision > existing!.revision ? undefined : recorded
     if (existing !== undefined && agreed !== undefined) {
-      if (documentVersion(source) === agreed) continue
-      const at = current.index.documents.indexOf(existing)
+      if (versionOfSource() === agreed) continue
+      const at = indexById.get(existing.id)!
       if (documentVersion(existing) !== agreed) {
         const kept = { ...existing, revision: Math.max(existing.revision, source.revision) + 1 }
-        current.index.documents[at] = kept
-        ids.set(source.id, kept)
-        if (!current.index.documents.some(document => sameDocument(document, source))) copy(source)
+        replaceAt(at, existing, kept)
+        if (!hasSameDocument(source)) copy(source)
         continue
       }
       if (source.revision >= existing.revision) {
-        current.index.documents[at] = source
+        replaceAt(at, existing, source)
         current.files.set(source.id, incoming.files.get(source.id)!)
-        ids.set(source.id, source)
         continue
       }
     }
     if (existing !== undefined && existing.contentHash === source.contentHash) continue
-    if (existing !== undefined && current.index.documents.some(document => document.contentHash === source.contentHash)) continue
+    if (existing !== undefined && byContentHash.has(source.contentHash)) continue
     if (existing !== undefined) copy(source)
     else add(source, incoming.files.get(source.id)!)
   }
-  const activeBytes = current.index.documents.filter(document => document.status === 'active').reduce((sum, document) => sum + document.sizeBytes, 0)
+  let activeBytes = 0
+  for (const document of current.index.documents) {
+    if (document.status === 'active') activeBytes += document.sizeBytes
+  }
   if (activeBytes > DOCUMENTS_ACTIVE_LIMIT_BYTES) throw new Error(`merged Documents exceed the ${DOCUMENTS_ACTIVE_LIMIT_BYTES} byte active limit`)
   return current
 }
@@ -1048,9 +1233,10 @@ export class MnemonPackManager {
       await new Promise<void>(resolveReady => setImmediate(resolveReady))
       return withLocks(this.root, components, () => {
         const exportedAt = this.now().toISOString()
-        const payload = collectExport(this.root, components, this.runtimeLimits, options.stamp === true ? { machine: this.identity(), at: exportedAt } : undefined)
-        if (options.stamp === true) validatePackPayload(payload, components, this.runtimeLimits)
-        const summary = summaryFor(components, payload, this.runtimeLimits)
+        const collected = collectExport(this.root, components, this.runtimeLimits, options.stamp === true ? { machine: this.identity(), at: exportedAt } : undefined)
+        const payload = collected.files
+        const items = options.stamp === true ? validatePackPayload(payload, components, this.runtimeLimits) : collected.items
+        const summary = summaryFor(components, payload, this.runtimeLimits, items)
         const manifest: MnemonPackManifest = {
           format: MNEMON_PACK_FORMAT, version: MNEMON_PACK_VERSION, scope, exportedAt,
           source: { plugin: 'dsh-mnemon', pluginVersion: pluginPackageVersion() }, components, summary,

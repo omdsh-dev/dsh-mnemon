@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { ComposableMemoryView } from '../core/contracts/index.ts'
+import type { ComposableMemoryView, MemoryReadGrant } from '../core/contracts/index.ts'
 import { canonicalMemoryJson } from '../core/definitions.ts'
 import type { HostAgent } from './dsh.ts'
 import { ptcMemoryBindings } from './tool-execution.ts'
@@ -15,9 +15,29 @@ export interface MemorySnapshotState {
 export type RuntimeSnapshotRange = [start: number, end: number]
 
 const digest = (value: unknown): string => createHash('sha256').update(canonicalMemoryJson(value)).digest('hex')
-const hash = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value)
+const digestTripleHash = (prefix: string, hexValue: string): string =>
+  createHash('sha256').update(prefix).update(hexValue).update('"]').digest('hex')
+function hash(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length !== 64) return false
+  for (let index = 0; index < 64; index += 1) {
+    const code = value.charCodeAt(index)
+    if (!((code >= 48 && code <= 57) || (code >= 97 && code <= 102))) return false
+  }
+  return true
+}
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const stringList = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string')
+
+const snapshotStateCache = new WeakMap<ComposableMemoryView, Map<string, MemorySnapshotState>>()
+
+function cloneState(state: MemorySnapshotState): MemorySnapshotState {
+  return {
+    version: 1,
+    boundary: state.boundary,
+    entries: [...state.entries],
+    ...(state.branchVisibility === undefined ? {} : { branchVisibility: state.branchVisibility }),
+  }
+}
 
 function routedSourceType(provenance: unknown): 'documents' | 'memory-spaces' | undefined {
   if (!record(provenance)) return undefined
@@ -26,7 +46,7 @@ function routedSourceType(provenance: unknown): 'documents' | 'memory-spaces' | 
 
 function routedSourceScope(
   sourceTypeId: 'documents' | 'memory-spaces',
-  grant: ComposableMemoryView['readGrants'][number],
+  grant: MemoryReadGrant,
 ): string | undefined {
   if (grant.consistency !== 'namespace-pinned-live-read' || !record(grant.value)) return undefined
   if (sourceTypeId === 'documents') {
@@ -56,6 +76,12 @@ export function readMemorySnapshotState(value: unknown): MemorySnapshotState | u
 
 export function memorySnapshotState(view: ComposableMemoryView | undefined, refresh: RuntimeSnapshotRefreshMode = 'on-change', agent?: HostAgent): MemorySnapshotState | undefined {
   if (view === undefined) return undefined
+  const bindings = ptcMemoryBindings(agent)
+  const cacheKey = bindings === undefined ? refresh : `${refresh}\0${bindings.join('\0')}`
+  let byOption = snapshotStateCache.get(view)
+  const cached = byOption?.get(cacheKey)
+  if (cached !== undefined) return cloneState(cached)
+
   const entries: string[] = []
   const branchVisibility: string[] = []
   const runtimeScopes = new Map<string, string>()
@@ -68,11 +94,12 @@ export function memorySnapshotState(view: ComposableMemoryView | undefined, refr
       completeRuntime = false
       return fragment
     }
+    const triplePrefix = `[${JSON.stringify(fragment.sourceInstanceKey)},${JSON.stringify(fragment.id)},"`
     if (hash(snapshot.branchVisibility)) {
-      branchVisibility.push(digest([fragment.sourceInstanceKey, fragment.id, snapshot.branchVisibility]))
+      branchVisibility.push(digestTripleHash(triplePrefix, snapshot.branchVisibility))
       if (refresh === 'session-start') runtimeScopes.set(fragment.sourceInstanceKey, snapshot.scope)
     } else completeRuntime = false
-    entries.push(...snapshot.entries.map(entry => digest([fragment.sourceInstanceKey, fragment.id, entry])))
+    for (const entry of snapshot.entries) entries.push(digestTripleHash(triplePrefix, entry))
     const { text: _text, revision: _revision, ...identity } = fragment
     return { ...identity, provenance: { ...provenance, snapshot: { version: 1, scope: snapshot.scope } } }
   })
@@ -86,11 +113,17 @@ export function memorySnapshotState(view: ComposableMemoryView | undefined, refr
       else if (current === undefined) routedTypes.set(fragment.sourceInstanceKey, sourceType)
       else if (current !== sourceType) routedTypes.set(fragment.sourceInstanceKey, null)
     }
+    const uniqueGrants = new Map<string, MemoryReadGrant | null>()
+    for (const grant of view.readGrants) {
+      if (!routedTypes.has(grant.sourceInstanceKey)) continue
+      if (uniqueGrants.has(grant.sourceInstanceKey)) uniqueGrants.set(grant.sourceInstanceKey, null)
+      else uniqueGrants.set(grant.sourceInstanceKey, grant)
+    }
     for (const [sourceInstanceKey, sourceType] of routedTypes) {
       if (sourceType === null) continue
-      const matching = view.readGrants.filter(grant => grant.sourceInstanceKey === sourceInstanceKey)
-      if (matching.length !== 1) continue
-      const scope = routedSourceScope(sourceType, matching[0]!)
+      const grant = uniqueGrants.get(sourceInstanceKey)
+      if (grant === undefined || grant === null) continue
+      const scope = routedSourceScope(sourceType, grant)
       if (scope !== undefined) routedScopes.set(sourceInstanceKey, scope)
     }
   }
@@ -112,8 +145,7 @@ export function memorySnapshotState(view: ComposableMemoryView | undefined, refr
   })
   const routes = grantIds.size === 0 ? view.routes
     : view.routes.map(route => ({ ...route, readGrantId: grantIds.get(route.readGrantId) ?? route.readGrantId }))
-  const bindings = ptcMemoryBindings(agent)
-  return {
+  const computed: MemorySnapshotState = {
     version: 1,
     boundary: digest({
       generation: view.runtimeGeneration, scope: view.scope,
@@ -123,11 +155,26 @@ export function memorySnapshotState(view: ComposableMemoryView | undefined, refr
       guidance: view.guidance ?? null, diagnostics: view.diagnostics ?? [],
     }),
     entries: entries.sort(),
-    ...(completeRuntime && branchVisibility.length > 0 ? { branchVisibility: digest(branchVisibility.sort()) } : {}),
+    ...(completeRuntime && branchVisibility.length > 0
+      ? { branchVisibility: createHash('sha256').update(`[${branchVisibility.sort().map(item => `"${item}"`).join(',')}]`).digest('hex') }
+      : {}),
   }
+  if (byOption === undefined) {
+    byOption = new Map()
+    snapshotStateCache.set(view, byOption)
+  }
+  byOption.set(cacheKey, computed)
+  return cloneState(computed)
 }
 
-export function retainsSnapshotEntries(previous: readonly string[], current: readonly string[]): boolean {
+function isNonDecreasing(items: readonly string[]): boolean {
+  for (let index = 1; index < items.length; index += 1) {
+    if (items[index]! < items[index - 1]!) return false
+  }
+  return true
+}
+
+function retainsUnsortedEntries(previous: readonly string[], current: readonly string[]): boolean {
   const counts = new Map<string, number>()
   for (const entry of current) counts.set(entry, (counts.get(entry) ?? 0) + 1)
   for (const entry of previous) {
@@ -136,4 +183,27 @@ export function retainsSnapshotEntries(previous: readonly string[], current: rea
     counts.set(entry, count - 1)
   }
   return true
+}
+
+export function retainsSnapshotEntries(previous: readonly string[], current: readonly string[]): boolean {
+  if (previous.length === 0 || previous === current) return true
+  if (previous.length > current.length) return false
+  let prevIndex = 0
+  let currIndex = 0
+  while (prevIndex < previous.length && currIndex < current.length) {
+    const needed = previous[prevIndex]!
+    if (prevIndex > 0 && needed < previous[prevIndex - 1]!) return retainsUnsortedEntries(previous, current)
+    const candidate = current[currIndex]!
+    if (currIndex > 0 && candidate < current[currIndex - 1]!) return retainsUnsortedEntries(previous, current)
+    if (candidate === needed) {
+      prevIndex += 1
+      currIndex += 1
+    } else if (candidate < needed) {
+      currIndex += 1
+    } else {
+      return isNonDecreasing(previous) && isNonDecreasing(current) ? false : retainsUnsortedEntries(previous, current)
+    }
+  }
+  if (prevIndex === previous.length) return true
+  return isNonDecreasing(previous) && isNonDecreasing(current) ? false : retainsUnsortedEntries(previous, current)
 }

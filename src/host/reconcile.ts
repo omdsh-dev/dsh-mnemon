@@ -14,8 +14,12 @@ const MAX_FIELD = 4_000
 const MAX_SUMMARY = 2_000
 const MAX_TITLE = 200
 const TARGETS: readonly string[] = ['memory', 'user']
+const TARGET_SET: ReadonlySet<string> = new Set(TARGETS)
 const IMPORTANCE: readonly string[] = ['critical', 'normal', 'low']
+const IMPORTANCE_SET: ReadonlySet<string> = new Set(IMPORTANCE)
 const KINDS: readonly string[] = ['runtime-add', 'runtime-replace', 'runtime-remove', 'document-archive']
+const KIND_SET: ReadonlySet<string> = new Set(KINDS)
+const ACTION_SET: ReadonlySet<string> = new Set(['planned', 'none', 'failed'])
 
 export const RECONCILE_SCHEMA = {
   type: 'object',
@@ -80,10 +84,14 @@ export interface MnemonReconcileOpinion {
 }
 
 export function pendingOpinions(entries: readonly MnemonReviewEntry[]): MnemonReconcileOpinion[] {
-  return entries
-    .filter(entry => entry.status === 'pending')
-    .flatMap(entry => entry.opinions.map(opinion => ({ author: opinion.author, text: opinion.text, createdAt: opinion.createdAt })))
-    .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
+  const opinions: MnemonReconcileOpinion[] = []
+  for (const entry of entries) {
+    if (entry.status !== 'pending') continue
+    for (const opinion of entry.opinions) {
+      opinions.push({ author: opinion.author, text: opinion.text, createdAt: opinion.createdAt })
+    }
+  }
+  return opinions.sort((left, right) => left.createdAt.localeCompare(right.createdAt))
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -202,18 +210,60 @@ function guidanceSection(guidance: string | undefined, opinions: MnemonReconcile
   return lines
 }
 
-function addresses(entries: readonly RuntimeMemoryEntry[], target: string, oldText: string): 'ok' | 'missing' | 'ambiguous' {
-  const candidates = entries.filter(entry => entry.target === target)
-  const exact = candidates.filter(entry => entry.content === oldText)
-  if (exact.length === 1) return 'ok'
-  if (exact.length > 1) return 'ambiguous'
-  const partial = candidates.filter(entry => entry.content.includes(oldText))
-  if (partial.length === 1) return 'ok'
-  return partial.length === 0 ? 'missing' : 'ambiguous'
+interface TargetEntryIndex {
+  contents: string[]
+  exactCounts: Map<string, number>
+}
+
+interface ReconcileEvidenceIndex {
+  document(id: string): DocumentSnapshot['documents'][number] | undefined
+  addresses(scope: 'memory' | 'user', oldText: string): 'ok' | 'missing' | 'ambiguous'
+}
+
+function createEvidenceIndex(evidence: MnemonReconcileEvidence): ReconcileEvidenceIndex {
+  let documentsById: Map<string, DocumentSnapshot['documents'][number]> | undefined
+  let runtimeByTarget: Record<'memory' | 'user', TargetEntryIndex> | undefined
+
+  const ensureRuntime = (): Record<'memory' | 'user', TargetEntryIndex> => {
+    if (runtimeByTarget !== undefined) return runtimeByTarget
+    const memory: TargetEntryIndex = { contents: [], exactCounts: new Map() }
+    const user: TargetEntryIndex = { contents: [], exactCounts: new Map() }
+    for (const entry of evidence.runtime.entries) {
+      const bucket = entry.target === 'user' ? user : memory
+      bucket.contents.push(entry.content)
+      bucket.exactCounts.set(entry.content, (bucket.exactCounts.get(entry.content) ?? 0) + 1)
+    }
+    runtimeByTarget = { memory, user }
+    return runtimeByTarget
+  }
+
+  return {
+    document(id: string) {
+      if (documentsById === undefined) {
+        documentsById = new Map()
+        for (const candidate of evidence.documents.documents) documentsById.set(candidate.id, candidate)
+      }
+      return documentsById.get(id)
+    },
+    addresses(scope: 'memory' | 'user', oldText: string) {
+      const bucket = ensureRuntime()[scope]
+      const exactCount = bucket.exactCounts.get(oldText) ?? 0
+      if (exactCount === 1) return 'ok'
+      if (exactCount > 1) return 'ambiguous'
+      let matches = 0
+      for (const content of bucket.contents) {
+        if (content.includes(oldText)) {
+          matches += 1
+          if (matches > 1) return 'ambiguous'
+        }
+      }
+      return matches === 1 ? 'ok' : 'missing'
+    },
+  }
 }
 
 function target(value: unknown, index: number): 'memory' | 'user' {
-  if (typeof value !== 'string' || !TARGETS.includes(value)) throw new Error(`reconcile operation ${index} needs a target of memory or user`)
+  if (typeof value !== 'string' || !TARGET_SET.has(value)) throw new Error(`reconcile operation ${index} needs a target of memory or user`)
   return value as 'memory' | 'user'
 }
 
@@ -222,7 +272,7 @@ function importance(value: unknown, index: number, required: boolean): 'critical
     if (required) throw new Error(`reconcile operation ${index} needs an importance of critical, normal, or low`)
     return undefined
   }
-  if (typeof value !== 'string' || !IMPORTANCE.includes(value)) throw new Error(`reconcile operation ${index} needs an importance of critical, normal, or low`)
+  if (typeof value !== 'string' || !IMPORTANCE_SET.has(value)) throw new Error(`reconcile operation ${index} needs an importance of critical, normal, or low`)
   return value as 'critical' | 'normal' | 'low'
 }
 
@@ -240,17 +290,16 @@ function body(value: unknown, index: number, field: string): string {
   return text.slice(0, MAX_FIELD)
 }
 
-function parseOperation(value: unknown, index: number, evidence: MnemonReconcileEvidence): MnemonReconcileOperation {
+function parseOperation(value: unknown, index: number, lookup: ReconcileEvidenceIndex): MnemonReconcileOperation {
   const operation = record(value)
   if (operation === undefined) throw new Error(`reconcile operation ${index} must be an object`)
   const kind = stringField(operation.kind)
-  if (kind === undefined || !KINDS.includes(kind)) throw new Error(`reconcile operation ${index} has an unsupported kind: ${JSON.stringify(operation.kind)}`)
+  if (kind === undefined || !KIND_SET.has(kind)) throw new Error(`reconcile operation ${index} has an unsupported kind: ${JSON.stringify(operation.kind)}`)
   const reason = body(operation.reason, index, 'reason')
-  const entries = evidence.runtime.entries
   if (kind === 'document-archive') {
     const documentId = stringField(operation.documentId)
     if (documentId === undefined) throw new Error(`reconcile operation ${index} needs a documentId`)
-    const document = evidence.documents.documents.find(candidate => candidate.id === documentId)
+    const document = lookup.document(documentId)
     if (document === undefined) throw new Error(`reconcile operation ${index} names an unknown document: ${documentId}`)
     if (document.status !== 'active') throw new Error(`reconcile operation ${index} names a document that is not active: ${documentId}`)
     return { kind, documentId, reason }
@@ -263,7 +312,7 @@ function parseOperation(value: unknown, index: number, evidence: MnemonReconcile
     return { kind, target: scope, content, importance: level, ...(scopeBranches === undefined ? {} : { branches: scopeBranches }), reason }
   }
   const oldText = body(operation.oldText, index, 'oldText')
-  const address = addresses(entries, scope, oldText)
+  const address = lookup.addresses(scope, oldText)
   if (address === 'missing') throw new Error(`reconcile operation ${index} addresses no ${scope} entry containing ${JSON.stringify(oldText)}`)
   if (address === 'ambiguous') throw new Error(`reconcile operation ${index} addresses more than one ${scope} entry; use a unique substring`)
   if (kind === 'runtime-remove') return { kind, target: scope, oldText, reason }
@@ -288,7 +337,7 @@ export function parseReconcileResult(value: unknown, evidence: MnemonReconcileEv
   const result = record(value)
   if (result === undefined) throw new Error('memory reconciliation returned an invalid structured result')
   const action = stringField(result.action)
-  if (action === undefined || !['planned', 'none', 'failed'].includes(action)) throw new Error(`memory reconciliation returned an unsupported action: ${JSON.stringify(result.action)}`)
+  if (action === undefined || !ACTION_SET.has(action)) throw new Error(`memory reconciliation returned an unsupported action: ${JSON.stringify(result.action)}`)
   const title = typeof result.title === 'string' ? result.title.trim().replace(/\s+/gu, ' ').slice(0, MAX_TITLE) : ''
   if (title === '') throw new Error('memory reconciliation returned no title')
   const summary = typeof result.summary === 'string' ? result.summary.trim().slice(0, MAX_SUMMARY) : ''
@@ -296,7 +345,11 @@ export function parseReconcileResult(value: unknown, evidence: MnemonReconcileEv
   const raw = result.operations ?? []
   if (!Array.isArray(raw)) throw new Error('memory reconciliation returned an invalid operation list')
   if (raw.length > MAX_RECONCILE_OPERATIONS) throw new Error(`memory reconciliation proposed ${raw.length} operations; at most ${MAX_RECONCILE_OPERATIONS} are accepted at once`)
-  const operations = raw.map((entry, index) => parseOperation(entry, index + 1, evidence))
+  let operations: MnemonReconcileOperation[] = []
+  if (raw.length > 0) {
+    const lookup = createEvidenceIndex(evidence)
+    operations = raw.map((entry, index) => parseOperation(entry, index + 1, lookup))
+  }
   if (action === 'failed' && operations.length > 0) throw new Error('memory reconciliation reported a failure together with operations')
   return { title, summary, action: action as MnemonReconcileProposal['action'], operations }
 }
@@ -343,14 +396,14 @@ export function selectReconcileOperations(
   selection?: readonly number[],
 ): number[] {
   if (selection === undefined) return operations.map((_operation, index) => index)
-  const chosen: number[] = []
+  const seen = new Set<number>()
   for (const index of selection) {
     if (!Number.isInteger(index) || index < 0 || index >= operations.length) {
       throw new Error(`the review holds no operation at index ${String(index)}`)
     }
-    if (!chosen.includes(index)) chosen.push(index)
+    seen.add(index)
   }
-  return chosen.sort((left, right) => left - right)
+  return [...seen].sort((left, right) => left - right)
 }
 
 export async function applyReconcileOperations(

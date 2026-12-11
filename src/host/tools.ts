@@ -7,6 +7,7 @@ import { CATEGORIES, EDGE_TYPES, SOURCES, type Category, type EdgeType, type Sou
 import { assertParticipation } from './access.ts'
 import type { MemoryCapability, MemoryJsonValue, MemoryMutationReceipt } from '../core/contracts/index.ts'
 import { unofferedViewId } from './view-presentation.ts'
+import { generationSourceIndex, viewDispatchLookup } from './source-session.ts'
 import { agentScope, type MnemonAgentRuntimeSource, type MnemonRuntimeGraph } from './runtime.ts'
 import { isSubagent, MnemonSubagentCoordinator } from './subagent.ts'
 import { memoryReadPresentation, memoryWritePresentation, namedToolPresentation } from './activity-presentation.ts'
@@ -58,15 +59,34 @@ export function registerTools(ctx: HostContextShape, runtimeSource: MnemonAgentR
   registerDocumentTools(catalog, helpers, coordinator)
   registerRuntimeTools(catalog, helpers, coordinator)
   registerMemorySpaceWriteTools(catalog, helpers, coordinator)
+  const toolEntries = definitions.map(tool => ({ tool, sourceTypeId: memoryTool(tool.name)?.sourceTypeId }))
+  const trackedTypes = [...new Set(toolEntries.flatMap(entry => entry.sourceTypeId === undefined ? [] : [entry.sourceTypeId]))]
+  const trackedBitByType = new Map(trackedTypes.map((typeId, index) => [typeId, 1 << (index + 1)]))
+  const allTypesMask = (1 << (trackedTypes.length + 1)) - 2
   const registered = new Map<string, () => unknown>()
   const releaseTracking = typeof coordinator?.trackRegisteredTools === 'function' ? coordinator.trackRegisteredTools(registered) : undefined
   let active = true
   let ready = initialReady === undefined
+  let lastSnapshot: ReturnType<MemoryRuntime['contributionSnapshot']> | undefined
+  let lastMask = -1
   const reconcile = (snapshot: ReturnType<MemoryRuntime['contributionSnapshot']>) => {
-    const types = new Set(snapshot.sources.map(source => source.definition.manifest.typeId))
-    for (const tool of definitions) {
-      const type = memoryTool(tool.name)?.sourceTypeId
-      const available = type === undefined || (ready && types.has(type))
+    if (snapshot === lastSnapshot && ((lastMask & 1) === 1) === ready) return
+    lastSnapshot = snapshot
+    let mask = ready ? 1 : 0
+    if (ready) {
+      for (const source of snapshot.sources) {
+        const bit = trackedBitByType.get(source.definition.manifest.typeId)
+        if (bit !== undefined) {
+          mask |= bit
+          if ((mask & allTypesMask) === allTypesMask) break
+        }
+      }
+    }
+    if (mask === lastMask) return
+    lastMask = mask
+    for (const { tool, sourceTypeId } of toolEntries) {
+      const bit = sourceTypeId === undefined ? 0 : (trackedBitByType.get(sourceTypeId) ?? 0)
+      const available = sourceTypeId === undefined || (ready && (mask & bit) !== 0)
       if (!available) {
         registered.get(tool.name)?.()
         registered.delete(tool.name)
@@ -181,9 +201,9 @@ function registerViewTools(ctx: HostContextShape, { runtimeFor, config, composab
       const turn = graph.composableTurns.activeTurn(agent.id)
       const refusal = turn === undefined ? undefined : unofferedViewId(graph, turn, 'action', args.offerId, exec.agent)
       if (refusal !== undefined) throw new Error(refusal)
-      const offer = turn?.view.actionOffers.find(candidate => candidate.id === args.offerId)
-      const source = offer === undefined ? undefined : graph.memoryComposition.generation(turn!.view.runtimeGeneration)?.sourceInstances()
-        .find(candidate => candidate.sourceInstanceKey === offer.sourceInstanceKey)
+      const offer = turn === undefined ? undefined : viewDispatchLookup(turn.view).offerById(args.offerId)
+      const generation = offer === undefined ? undefined : graph.memoryComposition.generation(turn!.view.runtimeGeneration)
+      const source = offer === undefined || generation === undefined ? undefined : generationSourceIndex(generation).byKey.get(offer.sourceInstanceKey)
       const receipt = coordinator.action(agent, args.offerId, args.input, exec.signal)
       return source?.sourceTypeId === 'documents' ? receipt.then(documentActionReceipt) : receipt
     },

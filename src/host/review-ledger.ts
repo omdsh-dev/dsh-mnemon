@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { StorageRoot } from './config/index.ts'
 import { writeAtomicJsonSync } from './fs-atomic.ts'
@@ -10,11 +10,22 @@ export const MNEMON_REVIEW_FILE = 'review-ledger.json'
 const MAX_REVIEW_ENTRIES = 200
 const MAX_REVIEW_TEXT = 4_000
 const LOCK_STALE_MS = 30_000
-const STATUSES: readonly MnemonReviewStatus[] = ['pending', 'accepted', 'rejected']
+const STATUSES: ReadonlySet<string> = new Set<MnemonReviewStatus>(['pending', 'accepted', 'rejected'])
 
-interface LedgerFile {
-  version: 1
-  entries: MnemonReviewEntry[]
+interface CachedLedger {
+  ino: number
+  size: number
+  mtimeMs: number
+  ctimeMs: number
+  entries: readonly MnemonReviewEntry[]
+  byId: ReadonlyMap<string, MnemonReviewEntry>
+  pendingCount: number
+}
+
+const EMPTY_SNAPSHOT: Omit<CachedLedger, 'ino' | 'size' | 'mtimeMs' | 'ctimeMs'> = {
+  entries: [],
+  byId: new Map(),
+  pendingCount: 0,
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -26,27 +37,37 @@ function text(value: unknown, limit = MAX_REVIEW_TEXT): string {
 }
 
 function strings(value: unknown, limit = 64): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').slice(0, limit) : []
+  if (!Array.isArray(value)) return []
+  const result: string[] = []
+  for (const item of value) {
+    if (typeof item === 'string') {
+      result.push(item)
+      if (result.length >= limit) break
+    }
+  }
+  return result
 }
 
 function parseOpinions(value: unknown): MnemonReviewOpinion[] {
   if (!Array.isArray(value)) return []
-  return value.flatMap((raw): MnemonReviewOpinion[] => {
+  const opinions: MnemonReviewOpinion[] = []
+  for (const raw of value) {
     const opinion = record(raw)
-    if (opinion === undefined || typeof opinion.id !== 'string' || typeof opinion.text !== 'string') return []
-    return [{
+    if (opinion === undefined || typeof opinion.id !== 'string' || typeof opinion.text !== 'string') continue
+    opinions.push({
       id: opinion.id,
       author: opinion.author === 'agent' ? 'agent' : 'user',
       text: text(opinion.text),
       createdAt: typeof opinion.createdAt === 'string' ? opinion.createdAt : new Date().toISOString(),
-    }]
-  })
+    })
+  }
+  return opinions
 }
 
 function parseEntry(value: unknown): MnemonReviewEntry | undefined {
   const entry = record(value)
   if (entry === undefined || typeof entry.id !== 'string' || entry.id.trim() === '') return undefined
-  if (typeof entry.status !== 'string' || !STATUSES.includes(entry.status as MnemonReviewStatus)) return undefined
+  if (typeof entry.status !== 'string' || !STATUSES.has(entry.status)) return undefined
   if (!Array.isArray(entry.operations)) return undefined
   const machine = record(entry.machine) ?? {}
   const createdAt = typeof entry.createdAt === 'string' ? entry.createdAt : new Date().toISOString()
@@ -70,22 +91,37 @@ function parseEntry(value: unknown): MnemonReviewEntry | undefined {
   }
 }
 
+function indexEntries(entries: readonly MnemonReviewEntry[]): Pick<CachedLedger, 'entries' | 'byId' | 'pendingCount'> {
+  const byId = new Map<string, MnemonReviewEntry>()
+  let pendingCount = 0
+  for (const entry of entries) {
+    byId.set(entry.id, entry)
+    if (entry.status === 'pending') pendingCount += 1
+  }
+  return { entries, byId, pendingCount }
+}
+
 export class MnemonReviewLedger {
   private readonly root: string
+  private readonly directoryPath: string
+  private readonly ledgerPath: string
   private readonly runner: Pick<StorageRoot, 'effectiveDataDir'> & Partial<Pick<StorageRoot, 'withExclusive'>>
   private queue: Promise<unknown> = Promise.resolve()
+  private cached: CachedLedger | undefined
 
   constructor(runner: Pick<StorageRoot, 'effectiveDataDir'> & Partial<Pick<StorageRoot, 'withExclusive'>>) {
     this.runner = runner
     this.root = resolve(runner.effectiveDataDir())
+    this.directoryPath = join(this.root, MNEMON_REVIEW_DIRECTORY)
+    this.ledgerPath = join(this.directoryPath, MNEMON_REVIEW_FILE)
   }
 
   directory(): string {
-    return join(this.root, MNEMON_REVIEW_DIRECTORY)
+    return this.directoryPath
   }
 
   path(): string {
-    return join(this.directory(), MNEMON_REVIEW_FILE)
+    return this.ledgerPath
   }
 
   withExclusive<T>(operation: () => T | Promise<T>): Promise<T> {
@@ -96,22 +132,23 @@ export class MnemonReviewLedger {
   }
 
   list(): MnemonReviewEntry[] {
-    return this.read().entries
+    return [...this.snapshot().entries]
   }
 
   view(): MnemonReviewLedgerView {
-    const entries = this.list()
+    const current = this.snapshot()
+    const entries = [...current.entries]
     const latest = entries[0]
     return {
-      path: this.path(),
+      path: this.ledgerPath,
       entries,
-      pending: entries.filter(entry => entry.status === 'pending').length,
+      pending: current.pendingCount,
       ...(latest === undefined ? {} : { latest }),
     }
   }
 
   get(id: string): MnemonReviewEntry | undefined {
-    return this.list().find(entry => entry.id === id)
+    return this.snapshot().byId.get(id)
   }
 
   create(input: { title: string; summary: string; machine: { id: string; label: string }; foreignMachines: string[]; operations: MnemonReviewEntry['operations'] }): MnemonReviewEntry {
@@ -129,7 +166,7 @@ export class MnemonReviewLedger {
         operations: input.operations,
         opinions: [],
       }
-      this.save([entry, ...this.list()])
+      this.save([entry, ...this.snapshot().entries])
       return entry
     })
   }
@@ -170,7 +207,9 @@ export class MnemonReviewLedger {
 
   private update(id: string, change: (entry: MnemonReviewEntry) => MnemonReviewEntry): MnemonReviewEntry {
     return this.withFileLock(() => {
-      const entries = this.list()
+      const current = this.snapshot()
+      if (!current.byId.has(id)) throw new Error('unknown review entry: ' + id)
+      const entries = [...current.entries]
       const index = entries.findIndex(entry => entry.id === id)
       if (index < 0) throw new Error('unknown review entry: ' + id)
       const next = { ...change(entries[index]!), updatedAt: new Date().toISOString() }
@@ -181,8 +220,8 @@ export class MnemonReviewLedger {
   }
 
   private withFileLock<T>(operation: () => T): T {
-    mkdirSync(this.directory(), { recursive: true, mode: 0o700 })
-    const lock = `${this.path()}.lock`
+    mkdirSync(this.directoryPath, { recursive: true, mode: 0o700 })
+    const lock = `${this.ledgerPath}.lock`
     let acquired = false
     for (let attempt = 0; attempt < 64; attempt += 1) {
       try {
@@ -196,7 +235,7 @@ export class MnemonReviewLedger {
         } catch {}
       }
     }
-    if (!acquired) throw new Error('review ledger is busy: ' + this.path())
+    if (!acquired) throw new Error('review ledger is busy: ' + this.ledgerPath)
     try {
       return operation()
     } finally {
@@ -204,12 +243,45 @@ export class MnemonReviewLedger {
     }
   }
 
-  private read(): LedgerFile {
-    if (!existsSync(this.path())) return { version: 1, entries: [] }
-    const parsed = JSON.parse(readFileSync(this.path(), 'utf8')) as unknown
+  private snapshot(): Pick<CachedLedger, 'entries' | 'byId' | 'pendingCount'> {
+    let info
+    try {
+      info = statSync(this.ledgerPath)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.cached = undefined
+        return EMPTY_SNAPSHOT
+      }
+      throw error
+    }
+    const prev = this.cached
+    if (prev !== undefined
+      && prev.ino === info.ino
+      && prev.size === info.size
+      && prev.mtimeMs === info.mtimeMs
+      && prev.ctimeMs === info.ctimeMs) {
+      return prev
+    }
+    this.cached = undefined
+    const parsed = JSON.parse(readFileSync(this.ledgerPath, 'utf8')) as unknown
     const file = record(parsed)
-    if (file?.version !== 1 || !Array.isArray(file.entries)) throw new Error('review ledger is invalid: ' + this.path())
-    return { version: 1, entries: file.entries.map(parseEntry).filter((entry): entry is MnemonReviewEntry => entry !== undefined) }
+    if (file?.version !== 1 || !Array.isArray(file.entries)) {
+      throw new Error('review ledger is invalid: ' + this.ledgerPath)
+    }
+    const entries: MnemonReviewEntry[] = []
+    for (const raw of file.entries) {
+      const entry = parseEntry(raw)
+      if (entry !== undefined) entries.push(entry)
+    }
+    const indexed = indexEntries(entries)
+    this.cached = {
+      ino: info.ino,
+      size: info.size,
+      mtimeMs: info.mtimeMs,
+      ctimeMs: info.ctimeMs,
+      ...indexed,
+    }
+    return this.cached
   }
 
   private save(entries: MnemonReviewEntry[]): void {
@@ -217,6 +289,18 @@ export class MnemonReviewLedger {
       ...entries.filter(entry => entry.status === 'pending'),
       ...entries.filter(entry => entry.status !== 'pending'),
     ].slice(0, MAX_REVIEW_ENTRIES)
-    writeAtomicJsonSync(this.path(), { version: 1, entries: kept })
+    writeAtomicJsonSync(this.ledgerPath, { version: 1, entries: kept })
+    try {
+      const info = statSync(this.ledgerPath)
+      this.cached = {
+        ino: info.ino,
+        size: info.size,
+        mtimeMs: info.mtimeMs,
+        ctimeMs: info.ctimeMs,
+        ...indexEntries(kept),
+      }
+    } catch {
+      this.cached = undefined
+    }
   }
 }
