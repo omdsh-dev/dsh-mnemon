@@ -11,6 +11,18 @@ import { runtimeSourceConfig, type Config } from './config.ts'
 const ACTIONS = new Set<RuntimeMemoryAction>(['add', 'replace', 'remove'])
 const TARGETS = new Set<RuntimeMemoryTarget>(['memory', 'user'])
 const IMPORTANCE = new Set<RuntimeMemoryImportance>(['critical', 'normal', 'low'])
+const MAX_PROJECTION_DIGEST_CACHE = 32
+
+interface CachedProjectionDigests {
+  snapshot: {
+    version: number
+    scope: string
+    branchVisibility: string
+    entries: string[]
+  }
+  bm25Scope?: string | undefined
+  bm25Entries?: string[] | undefined
+}
 
 function runtimeMutation(value: MemoryJsonValue, management = false): RuntimeMemoryMutation {
   const input = record(value, 'Runtime Memory mutation')
@@ -90,15 +102,44 @@ export function createRuntimeMemorySource(config: Config = {}): MemorySourceDefi
     const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
     const searchable = effective.deferLowPriority || effective.bm25Recall
     const entryDigest = (entry: RuntimeMemoryEntry) => digest([entry.target, entry.content, entry.importance, entry.branches ?? [], ...(entry.pinned === true ? [true] : [])])
-    const projection = (workspaceId?: string) => {
-      const branch = resolveGitBranch(workspaceId)
-      const current = controller.contextProjection(branch, effective.deferLowPriority, effective.bm25Recall)
-      return { ...current, snapshot: {
+    const digestCache = new Map<string, CachedProjectionDigests>()
+    const projectionDigests = (
+      branch: string | undefined,
+      current: ReturnType<RuntimeMemoryController['contextProjection']>,
+    ): CachedProjectionDigests => {
+      const key = `${current.revision}\0${branch ?? ''}`
+      const cached = digestCache.get(key)
+      if (cached !== undefined && cached.snapshot.branchVisibility === current.branchVisibility) return cached
+      const snapshot = {
         version: 1,
         scope: digest([effective.dataDir, effective.userDataDir, branch ?? null, ...(effective.deferLowPriority ? [true] : [])]),
         branchVisibility: current.branchVisibility,
         entries: current.entries.map(entryDigest).sort(),
-      } }
+      }
+      const computed: CachedProjectionDigests = {
+        snapshot,
+        ...(effective.bm25Recall ? {
+          bm25Scope: digest([snapshot.scope, current.branchVisibility, 'bm25']),
+          bm25Entries: current.entries.filter(entry => entry.target === 'user' || entry.pinned === true).map(entryDigest).sort(),
+        } : {}),
+      }
+      if (digestCache.size >= MAX_PROJECTION_DIGEST_CACHE) {
+        const oldest = digestCache.keys().next().value
+        if (oldest !== undefined) digestCache.delete(oldest)
+      }
+      digestCache.set(key, computed)
+      return computed
+    }
+    const projection = (workspaceId?: string) => {
+      const branch = resolveGitBranch(workspaceId)
+      const current = controller.contextProjection(branch, effective.deferLowPriority, effective.bm25Recall)
+      const digests = projectionDigests(branch, current)
+      return {
+        ...current,
+        snapshot: { ...digests.snapshot, entries: [...digests.snapshot.entries] },
+        bm25Scope: digests.bm25Scope,
+        bm25Entries: digests.bm25Entries === undefined ? undefined : [...digests.bm25Entries],
+      }
     }
     const prepared = new WeakMap<object, ReturnType<typeof projection>>()
     return {
@@ -135,9 +176,9 @@ export function createRuntimeMemorySource(config: Config = {}): MemorySourceDefi
             value: {
               entries: [...current.entries, ...current.deferredEntries],
               ...(request.includeProjection && current.bm25 !== undefined ? { bm25: {
-                scope: digest([current.snapshot.scope, current.branchVisibility, 'bm25']),
+                scope: current.bm25Scope!,
                 text: truncate(current.bm25.text, request.maxCharacters),
-                entries: current.entries.filter(entry => entry.target === 'user' || entry.pinned === true).map(entryDigest).sort(),
+                entries: current.bm25Entries!,
                 complete: current.bm25.text.length <= request.maxCharacters,
               } } : {}),
             } as unknown as MemoryJsonValue,

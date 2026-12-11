@@ -404,7 +404,11 @@ export function createMemorySpacesSource(providerSnapshot: MemorySpaceProviderSn
       prepared.set(scope, value)
       return value
     }
-    const admittedByView = new Map<string, Map<string, string>>()
+    interface ViewAdmission {
+      pairs: Set<string>
+      ownersById: Map<string, Set<string>>
+    }
+    const admittedByView = new Map<string, ViewAdmission>()
     const createdByView = new Map<string, Set<string>>()
     const writeBodies = (viewId: string, grant: MemoryReadGrant): string[] => {
       if (grant.sourceInstanceKey !== context.sourceInstanceKey || grant.schema !== 'dsh-mnemon.memory-spaces/v1') {
@@ -414,21 +418,30 @@ export function createMemorySpacesSource(providerSnapshot: MemorySpaceProviderSn
       return [...new Set([...known, ...(createdByView.get(viewId) ?? [])])]
     }
     const admit = (viewId: string, entries: Array<{ id: string; memoryBodyId?: string }>): void => {
-      const current = admittedByView.get(viewId) ?? new Map<string, string>()
-      for (const entry of entries) if (entry.memoryBodyId !== undefined) current.set(entry.memoryBodyId + '/' + entry.id, entry.memoryBodyId)
+      const current = admittedByView.get(viewId) ?? { pairs: new Set<string>(), ownersById: new Map<string, Set<string>>() }
+      for (const entry of entries) {
+        if (entry.memoryBodyId === undefined) continue
+        current.pairs.add(`${entry.memoryBodyId}\0${entry.id}`)
+        let owners = current.ownersById.get(entry.id)
+        if (owners === undefined) {
+          owners = new Set()
+          current.ownersById.set(entry.id, owners)
+        }
+        owners.add(entry.memoryBodyId)
+      }
       admittedByView.delete(viewId)
       admittedByView.set(viewId, current)
       while (admittedByView.size > 128) admittedByView.delete(admittedByView.keys().next().value!)
     }
-    const ownerOf = async (viewId: string, id: string, requestedSpace: string | undefined, scope: readonly string[], signal?: AbortSignal): Promise<string | undefined> => {
+    const ownerOf = async (viewId: string, id: string, requestedSpace: string | undefined, scope: readonly string[], scopeSet: ReadonlySet<string>, signal?: AbortSignal): Promise<string | undefined> => {
       const entries = admittedByView.get(viewId)
       if (requestedSpace !== undefined) {
-        if (entries?.has(requestedSpace + '/' + id) === true) return requestedSpace
+        if (entries?.pairs.has(`${requestedSpace}\0${id}`) === true) return requestedSpace
       } else {
-        const owners = [...(entries?.entries() ?? [])].filter(([reference]) => reference.endsWith('/' + id)).map(([, owner]) => owner)
-        if (owners.length > 0) return owners.length === 1 ? owners[0] : undefined
+        const owners = entries?.ownersById.get(id)
+        if (owners !== undefined && owners.size > 0) return owners.size === 1 ? owners.values().next().value : undefined
       }
-      const candidates = requestedSpace === undefined ? scope : scope.includes(requestedSpace) ? [requestedSpace] : []
+      const candidates = requestedSpace === undefined ? scope : scopeSet.has(requestedSpace) ? [requestedSpace] : []
       if (candidates.length === 0) return undefined
       const found = await service.locate(id, candidates, signal)
       const owners = [...new Set(found.flatMap(item => item.memoryBodyId === undefined ? [] : [item.memoryBodyId]))]
@@ -565,6 +578,7 @@ export function createMemorySpacesSource(providerSnapshot: MemorySpaceProviderSn
       },
       async query(request) {
         const allowedBodies = grantIds(request.grant)
+        const allowedBodySet = new Set(allowedBodies)
         const input = record(request.input, `Memory Spaces ${request.route.sourceRouteId}`)
         if (request.route.sourceRouteId === 'inspect') {
           const known = stringArray(record(request.grant.value, 'Memory Spaces scope').knownMemoryBodyIds, 'knownMemoryBodyIds', 10_000) ?? allowedBodies
@@ -572,7 +586,8 @@ export function createMemorySpacesSource(providerSnapshot: MemorySpaceProviderSn
           if (input.section === 'directory') {
             const catalog = service.spaceDirectory()
             const owned = createdByView.get(request.view.id)
-            value = modelSpaceCatalog({ ...catalog, items: catalog.items.filter(body => known.includes(body.id) || owned?.has(body.id)) })
+            const knownSet = new Set(known)
+            value = modelSpaceCatalog({ ...catalog, items: catalog.items.filter(body => knownSet.has(body.id) || owned?.has(body.id) === true) })
           } else if (input.section === 'health') value = modelStatus(await service.status(request.signal))
           else throw new Error('unknown Memory Spaces inspection section')
           return evidence(request, [{ id: 'memory-spaces:' + String(input.section), content: modelJson(value, request.route.maxCharacters ?? 12_000) }])
@@ -585,7 +600,9 @@ export function createMemorySpacesSource(providerSnapshot: MemorySpaceProviderSn
           if (source !== undefined && !SOURCE_SET.has(source)) throw new Error(`unsupported source: ${source}`)
           if (intent !== undefined && !INTENT_SET.has(intent)) throw new Error(`unsupported intent: ${intent}`)
           const requestedSpaces = stringArray(input.memoryBodyIds, 'memoryBodyIds', 10_000) ?? allowedBodies
-          if (requestedSpaces.some(id => !allowedBodies.includes(id))) throw new Error('Recall requested a Memory Space outside this View ReadGrant')
+          if (requestedSpaces !== allowedBodies && requestedSpaces.some(id => !allowedBodySet.has(id))) {
+            throw new Error('Recall requested a Memory Space outside this View ReadGrant')
+          }
           const mode = text(input.mode, 'mode', 20, false) as 'smart' | 'keyword' | 'basic' | undefined
           const result = await service.search({
             query: text(input.query, 'query', 2_000)!,
@@ -599,9 +616,9 @@ export function createMemorySpacesSource(providerSnapshot: MemorySpaceProviderSn
         if (request.route.sourceRouteId === 'related') {
           const id = text(input.id, 'id', 2_000)!
           const requestedSpace = text(input.memoryBodyId, 'memoryBodyId', 300, false)
-          const owner = await ownerOf(request.view.id, id, requestedSpace, allowedBodies, request.signal)
+          const owner = await ownerOf(request.view.id, id, requestedSpace, allowedBodies, allowedBodySet, request.signal)
           if (owner === undefined) throw new Error('related-memory traversal requires evidence already admitted by this View, or an id found in a Memory Space it can read')
-          if (!allowedBodies.includes(owner)) throw new Error('related-memory owner is outside this View ReadGrant')
+          if (!allowedBodySet.has(owner)) throw new Error('related-memory owner is outside this View ReadGrant')
           const edge = text(input.edge, 'edge', 30, false) as EdgeType | undefined
           if (edge !== undefined && !EDGE_SET.has(edge)) throw new Error(`unsupported edge: ${edge}`)
           const results = await service.related(id, integer(input.depth, 2, 1, 5), edge, request.signal, owner)
@@ -615,10 +632,12 @@ export function createMemorySpacesSource(providerSnapshot: MemorySpaceProviderSn
         const grant = request.grant
         if (grant === undefined) throw new Error('Memory Spaces action has no View ReadGrant')
         const allowedBodies = grantIds(grant)
+        const allowedBodySet = new Set(allowedBodies)
         const created = createdByView.get(request.view.id) ?? new Set<string>()
         const writableBodies = writeBodies(request.view.id, grant)
+        const writableBodySet = new Set(writableBodies)
         const admittedOwner = (id: string): Promise<string | undefined> =>
-          ownerOf(request.view.id, id, text(input.memoryBodyId, 'memoryBodyId', 300, false), allowedBodies, request.signal)
+          ownerOf(request.view.id, id, text(input.memoryBodyId, 'memoryBodyId', 300, false), allowedBodies, allowedBodySet, request.signal)
         let result: MemoryJsonValue
         let bodyId: string | undefined
         if (request.offer.sourceActionId === 'manage-spaces') {
@@ -634,7 +653,7 @@ export function createMemorySpacesSource(providerSnapshot: MemorySpaceProviderSn
             result = { action: 'created', memoryBodyId: body.id, name: body.name, description: body.description }
           } else if (input.operation === 'update') {
             bodyId = text(input.memoryBodyId, 'memoryBodyId', 300)!
-            if (!writableBodies.includes(bodyId)) throw new Error('Memory Space update is outside this View scope')
+            if (!writableBodySet.has(bodyId)) throw new Error('Memory Space update is outside this View scope')
             const body = service.updateSpace(bodyId, {
               ...(input.name === undefined ? {} : { name: text(input.name, 'name', MEMORY_SPACE_NAME_MAX_LENGTH)! }),
               ...(input.description === undefined ? {} : { description: text(input.description, 'description', MEMORY_SPACE_DESCRIPTION_MAX_LENGTH)! }),
@@ -644,7 +663,7 @@ export function createMemorySpacesSource(providerSnapshot: MemorySpaceProviderSn
           } else if (input.operation === 'merge') {
             const target = text(input.targetMemoryBodyId, 'targetMemoryBodyId', 300)!
             const sources = stringArray(input.sourceMemoryBodyIds, 'sourceMemoryBodyIds', 20) ?? []
-            if ([target, ...sources].some(id => !writableBodies.includes(id))) throw new Error('Memory Space merge is outside this View scope')
+            if ([target, ...sources].some(id => !writableBodySet.has(id))) throw new Error('Memory Space merge is outside this View scope')
             bodyId = target
             result = await service.mergeSpaces(target, sources, input.deactivateSources !== false, request.signal) as unknown as MemoryJsonValue
           } else throw new Error('unsupported Memory Space management action')
@@ -655,7 +674,7 @@ export function createMemorySpacesSource(providerSnapshot: MemorySpaceProviderSn
             if (defaults.length !== 1) throw new Error('remember requires an explicit Memory Space in this View scope')
             bodyId = defaults[0]!
           }
-          if (!writableBodies.includes(bodyId)) throw new Error('remember destination is outside this View scope')
+          if (!writableBodySet.has(bodyId)) throw new Error('remember destination is outside this View scope')
           const parsed = parseRememberRequest(request.input)
           result = await service.remember({
             ...parsed,
@@ -666,7 +685,7 @@ export function createMemorySpacesSource(providerSnapshot: MemorySpaceProviderSn
           const targetId = text(input.targetId, 'targetId', 2_000)!
           const sourceSpace = await admittedOwner(sourceId)
           const targetSpace = await admittedOwner(targetId)
-          if (sourceSpace === undefined || targetSpace === undefined || sourceSpace !== targetSpace || !allowedBodies.includes(sourceSpace)) {
+          if (sourceSpace === undefined || targetSpace === undefined || sourceSpace !== targetSpace || !allowedBodySet.has(sourceSpace)) {
             throw new Error('link requires two evidence items admitted by this View from the same Memory Space, or two ids found in one Memory Space it can read')
           }
           bodyId = sourceSpace
@@ -677,9 +696,9 @@ export function createMemorySpacesSource(providerSnapshot: MemorySpaceProviderSn
         } else if (request.offer.sourceActionId === 'forget') {
           const id = text(input.id, 'id', 2_000)!
           const named = text(input.memoryBodyId, 'memoryBodyId', 300, false)
-          if (named !== undefined && !allowedBodies.includes(named)) throw new Error(outsideView(service, named))
+          if (named !== undefined && !allowedBodySet.has(named)) throw new Error(outsideView(service, named))
           bodyId = await admittedOwner(id)
-          if (bodyId === undefined || !allowedBodies.includes(bodyId)) {
+          if (bodyId === undefined || !allowedBodySet.has(bodyId)) {
             throw new Error(`forget requires evidence already admitted by this View, or an id found in one Memory Space it can read; name the space (memoryBodyId) when several hold it${switchedOffSpaces(service)}`)
           }
           result = await service.forget(id, request.signal, bodyId) as MemoryJsonValue

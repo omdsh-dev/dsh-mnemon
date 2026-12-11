@@ -33,7 +33,16 @@ function scoreDecision(
 }
 
 function primarySelection(candidates: readonly EvaluatedRecallQualityCandidate[], context: RecallQualityPolicyContext): EvaluatedRecallQualityCandidate[] {
-  return candidates.filter(candidate => candidate.decision.action === 'keep').slice(0, context.requestedLimit)
+  const limit = context.requestedLimit
+  if (limit <= 0) return []
+  const selected: EvaluatedRecallQualityCandidate[] = []
+  for (const candidate of candidates) {
+    if (candidate.decision.action === 'keep') {
+      selected.push(candidate)
+      if (selected.length >= limit) break
+    }
+  }
+  return selected
 }
 
 export const STRICT_RECALL_QUALITY_POLICY: RecallQualityPolicy = {
@@ -41,17 +50,34 @@ export const STRICT_RECALL_QUALITY_POLICY: RecallQualityPolicy = {
   candidateLimit: expandedLimit,
   evaluate: (candidate, context) => scoreDecision(candidate, context, 'drop', 'drop'),
   select(candidates, context) {
-    const kept = candidates.filter(candidate => candidate.decision.action === 'keep')
+    const limit = context.requestedLimit
+    if (limit <= 0) return []
+    const high: EvaluatedRecallQualityCandidate[] = []
+    const scored: EvaluatedRecallQualityCandidate[] = []
+    const unknown: EvaluatedRecallQualityCandidate[] = []
     let medium = 0
     let ranked = 0
-    const scored = kept.filter(({ decision }) =>
-      decision.tier === 'medium' ? medium++ < context.config.maxMediumResults
-        : decision.tier === 'ranked' && ranked++ < context.config.maxRankedResults)
-    return [
-      ...kept.filter(candidate => candidate.decision.tier === 'high'),
-      ...scored,
-      ...kept.filter(candidate => candidate.decision.tier === 'unknown').slice(0, context.config.maxUnknownResults),
-    ].slice(0, context.requestedLimit)
+    for (const candidate of candidates) {
+      const { decision } = candidate
+      if (decision.action !== 'keep') continue
+      if (decision.tier === 'high') {
+        high.push(candidate)
+        if (high.length >= limit) return high
+      } else if (decision.tier === 'medium') {
+        if (medium < context.config.maxMediumResults) {
+          medium += 1
+          scored.push(candidate)
+        }
+      } else if (decision.tier === 'ranked') {
+        if (ranked < context.config.maxRankedResults) {
+          ranked += 1
+          scored.push(candidate)
+        }
+      } else if (decision.tier === 'unknown' && unknown.length < context.config.maxUnknownResults) {
+        unknown.push(candidate)
+      }
+    }
+    return [...high, ...scored, ...unknown].slice(0, limit)
   },
 }
 
@@ -60,11 +86,20 @@ export const BALANCED_RECALL_QUALITY_POLICY: RecallQualityPolicy = {
   candidateLimit: expandedLimit,
   evaluate: (candidate, context) => scoreDecision(candidate, context, 'keep', 'drop'),
   select(candidates, context) {
-    const kept = candidates.filter(candidate => candidate.decision.action === 'keep')
-    return [
-      ...kept.filter(candidate => candidate.decision.tier !== 'low'),
-      ...kept.filter(candidate => candidate.decision.tier === 'low'),
-    ].slice(0, context.requestedLimit)
+    const limit = context.requestedLimit
+    if (limit <= 0) return []
+    const primary: EvaluatedRecallQualityCandidate[] = []
+    const low: EvaluatedRecallQualityCandidate[] = []
+    for (const candidate of candidates) {
+      if (candidate.decision.action !== 'keep') continue
+      if (candidate.decision.tier !== 'low') {
+        primary.push(candidate)
+        if (primary.length >= limit) return primary
+      } else if (low.length < limit) {
+        low.push(candidate)
+      }
+    }
+    return [...primary, ...low].slice(0, limit)
   },
 }
 

@@ -16,6 +16,7 @@ import { lexicalRequiredMatchCount, lexicalSearchTokens, lexicalTokenMatchCount 
 import { ENTITY_INDEX_LIST_LIMIT, ENTITY_RAIL_LIMIT, buildSpaceEntityIndex, memoriesWithEntity, mergeEntityCounts, type SpaceEntityIndex } from './entity-index.ts'
 import {
   applyRecallQualityPolicy,
+  isBuiltinRecallQualityPolicy,
   prepareRecallQualityPolicy,
   recallQualityPolicies,
   type EvaluatedRecallQualityCandidate,
@@ -822,25 +823,39 @@ export class MemorySpacesService {
     const recoveryPlan = mode === 'smart' && category === undefined && source === undefined && intent === undefined
       ? exactSearchAnchorPlan(query) ?? lexicalSearchRecoveryPlan(query)
       : undefined
+    const builtinPolicy = isBuiltinRecallQualityPolicy(preparedPolicy.policy)
+    const heterogeneous = new Set(spaces.map(body => body.provider.id)).size > 1
     const evaluate = (selectedBatches: typeof batches) => {
       const candidates: RecallQualityCandidate[] = []
       const hints: string[] = []
-      for (const [bodyOrder, { body, result }] of selectedBatches.entries()) {
+      let hasProviderNative = false
+      for (let bodyOrder = 0; bodyOrder < selectedBatches.length; bodyOrder += 1) {
+        const { body, result } = selectedBatches[bodyOrder]!
         const scoreSemantics = this.providerFor(body).scoreSemantics
+        if (scoreSemantics?.kind === 'provider-native') hasProviderNative = true
         const entries = options.exclude === undefined ? result.results : result.results.filter(entry => !options.exclude!.has(memoryKey(body.id, entry.id)))
-        candidates.push(...entries.map((entry, index) => ({
-          insight: this.annotate(entry, body),
-          memoryBodyId: body.id,
-          providerId: body.provider.id,
-          providerRank: index + 1,
-          bodyOrder,
-          ...(scoreSemantics === undefined ? {} : { scoreSemantics }),
-        })))
+        for (let index = 0; index < entries.length; index += 1) {
+          const entry = entries[index]!
+          const providerRank = index + 1
+          let insight: Insight
+          if (builtinPolicy) {
+            insight = entry
+          } else {
+            insight = this.annotate(entry, body)
+            if (heterogeneous) insight.federatedScore = 1 / (60 + providerRank)
+          }
+          candidates.push({
+            insight,
+            memoryBodyId: body.id,
+            providerId: body.provider.id,
+            providerRank,
+            bodyOrder,
+            ...(scoreSemantics === undefined ? {} : { scoreSemantics }),
+          })
+        }
         if (result.hint !== undefined) hints.push(`${body.name}: ${result.hint}`)
       }
-      const heterogeneous = new Set(spaces.map(body => body.provider.id)).size > 1
-      if (heterogeneous) for (const candidate of candidates) candidate.insight.federatedScore = 1 / (60 + candidate.providerRank)
-      const useProviderOrder = heterogeneous || candidates.some(candidate => candidate.scoreSemantics?.kind === 'provider-native')
+      const useProviderOrder = heterogeneous || hasProviderNative
       candidates.sort((left, right) => useProviderOrder
         ? left.providerRank - right.providerRank || left.bodyOrder - right.bodyOrder
         : (right.insight.score ?? 0) - (left.insight.score ?? 0))
@@ -880,16 +895,15 @@ export class MemorySpacesService {
     const selected = recoveryPlan === undefined
       ? quality.selected
       : prioritizeRecoveryEvidence(quality.selected, recoveryPlan)
-    const qualityStats = new Map<string, RecallQualityStats>()
-    for (const { body } of batches) qualityStats.set(body.id, {
+    const statsByOrder: RecallQualityStats[] = batches.map(() => ({
       policyId: quality.policyId,
       ...(quality.fallbackFrom === undefined ? {} : { fallbackFrom: quality.fallbackFrom }),
       fetched: 0, retained: 0, selected: 0,
       droppedLowScore: 0, droppedNonPositiveScore: 0, droppedInvalidScore: 0,
       unscored: 0, unscaled: 0,
-    })
+    }))
     for (const { candidate, decision } of quality.evaluated) {
-      const stats = qualityStats.get(candidate.memoryBodyId)
+      const stats = statsByOrder[candidate.bodyOrder]
       if (stats === undefined) continue
       stats.fetched += 1
       if (decision.action === 'keep') stats.retained += 1
@@ -904,19 +918,25 @@ export class MemorySpacesService {
       if (decision.reason === 'out-of-range-score') stats.outOfRange = (stats.outOfRange ?? 0) + 1
     }
     for (const { candidate } of quality.selected) {
-      const stats = qualityStats.get(candidate.memoryBodyId)
+      const stats = statsByOrder[candidate.bodyOrder]
       if (stats !== undefined) stats.selected += 1
     }
     return {
       query,
       mode,
-      results: selected.map(({ candidate, decision }) => ({
-        ...candidate.insight,
-        relevanceTier: decision.tier,
-        ...(decision.normalizedScore === undefined ? {} : { normalizedScore: decision.normalizedScore }),
-      })),
-      sources: batches.map(batch => {
-        const stats = qualityStats.get(batch.body.id)!
+      results: selected.map(({ candidate, decision }) => {
+        const base = builtinPolicy
+          ? this.annotate(candidate.insight, batches[candidate.bodyOrder]!.body)
+          : candidate.insight
+        return {
+          ...base,
+          ...(builtinPolicy && heterogeneous ? { federatedScore: 1 / (60 + candidate.providerRank) } : {}),
+          relevanceTier: decision.tier,
+          ...(decision.normalizedScore === undefined ? {} : { normalizedScore: decision.normalizedScore }),
+        }
+      }),
+      sources: batches.map((batch, bodyOrder) => {
+        const stats = statsByOrder[bodyOrder]!
         if (batch.source.status === 'unavailable' || batch.source.status === 'unsupported') return { ...batch.source, quality: stats }
         return { ...batch.source, status: stats.retained === 0 ? 'empty' : 'ready', itemCount: stats.retained, quality: stats }
       }),
@@ -1225,7 +1245,7 @@ export class MemorySpacesService {
   async rememberMany(requests: readonly RememberRequest[], signal?: AbortSignal): Promise<JsonValue[]> {
     this.assertWritable()
     const destinations = new Map<string, MemorySpace>()
-    const prepared = requests.map(request => this.prepareRemember(request, destinations))
+    const prepared = this.memorySpaces.withPinnedRefresh(() => requests.map(request => this.prepareRemember(request, destinations)))
     const results = new Array<JsonValue>(prepared.length)
     const groups = new Map<string, Array<PreparedRemember & { index: number }>>()
     for (const [index, entry] of prepared.entries()) {
@@ -1251,12 +1271,14 @@ export class MemorySpacesService {
           providerChanged ||= mutationResultCommitted(result)
         }
       }
-      const batched = new Set(batch)
-      for (const entry of group) {
-        if (batched.has(entry)) continue
-        const result = await provider.remember(body, entry.request, signal)
-        results[entry.index] = this.annotateResult(result, body)
-        providerChanged ||= mutationResultCommitted(result)
+      if (batch.length < group.length) {
+        const batched = batch.length === 0 ? undefined : new Set(batch)
+        for (const entry of group) {
+          if (batched?.has(entry) === true) continue
+          const result = await provider.remember(body, entry.request, signal)
+          results[entry.index] = this.annotateResult(result, body)
+          providerChanged ||= mutationResultCommitted(result)
+        }
       }
       this.activateAfterWrite(body, providerChanged)
     }
@@ -1267,7 +1289,7 @@ export class MemorySpacesService {
   async locate(id: string, memoryBodyIds: readonly string[], signal?: AbortSignal): Promise<Insight[]> {
     const exact = required(id, 'id', 2000)
     const readable = new Map(this.memorySpaces.active()
-      .filter(body => this.isNativeSpace(body) || this.memorySpaces.providerServiceEnabled(body.provider.id))
+      .filter(body => this.isNativeSpace(body) || this.memorySpaces.isProviderEnabledCurrent(body.provider.id))
       .map(body => [body.id, body]))
     const targets = [...new Set(memoryBodyIds)].flatMap(memoryBodyId => {
       const body = readable.get(memoryBodyId)
@@ -1537,7 +1559,7 @@ export class MemorySpacesService {
       const body = available.get(normalized)
       if (body === undefined) throw new Error(`unknown memory space: ${normalized}`)
       if (!body.active) throw new Error(`memory space is not active for reading: ${id}`)
-      if (!this.isNativeSpace(body) && !this.memorySpaces.providerServiceEnabled(body.provider.id)) throw new Error(`${body.provider.label} is disabled on the DSH Mnemon page under Plugins`)
+      if (!this.isNativeSpace(body) && !this.memorySpaces.isProviderEnabledCurrent(body.provider.id)) throw new Error(`${body.provider.label} is disabled on the DSH Mnemon page under Plugins`)
       return body
     })
   }
@@ -1546,7 +1568,7 @@ export class MemorySpacesService {
     if (id !== undefined && id.trim() !== '') {
       const body = this.memorySpaces.get(id)
       if (!body.active) throw new Error(`memory space is not active for reading: ${body.id}`)
-      if (!this.isNativeSpace(body) && !this.memorySpaces.providerServiceEnabled(body.provider.id)) throw new Error(`${body.provider.label} is disabled on the DSH Mnemon page under Plugins`)
+      if (!this.isNativeSpace(body) && !this.memorySpaces.isProviderEnabledCurrent(body.provider.id)) throw new Error(`${body.provider.label} is disabled on the DSH Mnemon page under Plugins`)
       return body
     }
     const active = this.memorySpaces.active()
@@ -1557,7 +1579,7 @@ export class MemorySpacesService {
   private writeSpace(id?: string): MemorySpace {
     if (id !== undefined && id.trim() !== '') {
       const body = this.memorySpaces.get(id)
-      if (!this.isNativeSpace(body) && !this.memorySpaces.providerServiceEnabled(body.provider.id)) throw new Error(`${body.provider.label} is disabled on the DSH Mnemon page under Plugins`)
+      if (!this.isNativeSpace(body) && !this.memorySpaces.isProviderEnabledCurrent(body.provider.id)) throw new Error(`${body.provider.label} is disabled on the DSH Mnemon page under Plugins`)
       return body
     }
     const active = this.memorySpaces.active()

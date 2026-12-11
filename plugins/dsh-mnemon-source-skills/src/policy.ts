@@ -1,6 +1,5 @@
 import { triageSuggestion } from './triage.ts'
-import { DEFAULT_SKILLS_POLICY, EVOLUTION_SIGNALS, type AutoAdoptionEvent, type EvalCase, type EvolutionSignal, type ReviewLogEntry, type ReviewRecordInput, type ReviewRecordResult, type SkillCatalog, type SkillSuggestion, type SkillsPolicy, type Trajectory, type TrajectoryAnnotation, type TrajectorySummary } from './contracts.ts'
-import { activeSkill } from './catalog.ts'
+import { DEFAULT_SKILLS_POLICY, EVOLUTION_SIGNALS, type AutoAdoptionEvent, type EvalCase, type EvolutionSignal, type ReviewLogEntry, type ReviewRecordInput, type ReviewRecordResult, type SkillCatalog, type SkillSuggestion, type SkillSummary, type SkillsPolicy, type Trajectory, type TrajectoryAnnotation, type TrajectorySummary } from './contracts.ts'
 import { sameSuggestionSkill, skillOrigin } from './identity.ts'
 import { isSkillName } from './frontmatter.ts'
 import { MAX_CASES_PER_SKILL, MAX_TRAJECTORIES, type EvalsFile, type LedgerFile } from './store.ts'
@@ -19,16 +18,24 @@ function bigrams(value: string): Map<string, number> {
   return grams
 }
 
-export function similarity(left: string, right: string): number {
-  const a = bigrams(left)
-  const b = bigrams(right)
+function gramTotal(grams: ReadonlyMap<string, number>): number {
   let total = 0
+  for (const count of grams.values()) total += count
+  return total
+}
+
+function similarityWithPrecomputedRight(left: string, rightTrimmed: string, rightGrams: ReadonlyMap<string, number>, rightTotal: number): number {
+  const a = bigrams(left)
+  const total = gramTotal(a) + rightTotal
+  if (total === 0) return left.trim() === rightTrimmed ? 1 : 0
   let shared = 0
-  for (const count of a.values()) total += count
-  for (const count of b.values()) total += count
-  if (total === 0) return left.trim() === right.trim() ? 1 : 0
-  for (const [gram, count] of a) shared += Math.min(count, b.get(gram) ?? 0)
+  for (const [gram, count] of a) shared += Math.min(count, rightGrams.get(gram) ?? 0)
   return 2 * shared / total
+}
+
+export function similarity(left: string, right: string): number {
+  const rightGrams = bigrams(right)
+  return similarityWithPrecomputedRight(left, right.trim(), rightGrams, gramTotal(rightGrams))
 }
 
 export function normalizeSkillName(value: string): string | undefined {
@@ -55,23 +62,32 @@ function orphanedDraft(suggestion: SkillSuggestion): boolean {
 
 export function expireSuggestions(ledger: LedgerFile, now: Date): boolean {
   let changed = false
+  const nowMs = now.getTime()
+  let nowIso: string | undefined
+  let reviewsById: Map<string, ReviewLogEntry> | undefined
   for (const suggestion of ledger.suggestions) {
     const lastAuto = suggestion.autoAdoption?.at(-1)
-    if (lastAuto !== undefined && ['queued', 'drafting', 'backtesting', 'rewriting'].includes(lastAuto.stage)
-      && (!Number.isFinite(Date.parse(lastAuto.at)) || Date.parse(lastAuto.at) < PROCESS_STARTED_AT)) {
-      const event: AutoAdoptionEvent = { at: now.toISOString(), stage: 'paused', attempt: lastAuto.attempt, reason: 'interrupted' }
-      suggestion.autoAdoption = [...suggestion.autoAdoption!, event].slice(-16)
-      const review = ledger.reviews.find(entry => entry.id === suggestion.reviewId)
-      if (review !== undefined) review.autoAdoptions = [...(review.autoAdoptions ?? []), { ...event, suggestionId: suggestion.id, skillName: suggestion.skillName }].slice(-160)
-      changed = true
+    if (lastAuto !== undefined && ['queued', 'drafting', 'backtesting', 'rewriting'].includes(lastAuto.stage)) {
+      const lastAutoMs = Date.parse(lastAuto.at)
+      if (!Number.isFinite(lastAutoMs) || lastAutoMs < PROCESS_STARTED_AT) {
+        nowIso ??= now.toISOString()
+        const event: AutoAdoptionEvent = { at: nowIso, stage: 'paused', attempt: lastAuto.attempt, reason: 'interrupted' }
+        suggestion.autoAdoption = [...suggestion.autoAdoption!, event].slice(-16)
+        reviewsById ??= new Map(ledger.reviews.map(entry => [entry.id, entry]))
+        const review = suggestion.reviewId === undefined ? undefined : reviewsById.get(suggestion.reviewId)
+        if (review !== undefined) review.autoAdoptions = [...(review.autoAdoptions ?? []), { ...event, suggestionId: suggestion.id, skillName: suggestion.skillName }].slice(-160)
+        changed = true
+      }
     }
-    if (suggestion.status === 'pending' && Date.parse(suggestion.expiresAt) < now.getTime()) {
+    if (suggestion.status === 'pending' && Date.parse(suggestion.expiresAt) < nowMs) {
+      nowIso ??= now.toISOString()
       suggestion.status = 'expired'
-      suggestion.updatedAt = now.toISOString()
+      suggestion.updatedAt = nowIso
       changed = true
     } else if (suggestion.status === 'drafting' && orphanedDraft(suggestion)) {
+      nowIso ??= now.toISOString()
       suggestion.status = 'pending'
-      suggestion.updatedAt = now.toISOString()
+      suggestion.updatedAt = nowIso
       suggestion.lastError = ORPHAN_DRAFT_ERROR
       changed = true
     }
@@ -90,19 +106,27 @@ export function boundedTrajectories(ledger: LedgerFile, evals: EvalsFile): strin
     ...ledger.suggestions.filter(suggestion => OPEN_STATUSES.has(suggestion.status)).flatMap(suggestion => suggestion.evidence.map(reference => reference.trajectoryId)),
     ...evals.cases.flatMap(entry => entry.origin.trajectoryId === undefined ? [] : [entry.origin.trajectoryId]),
   ])
-  const order = [...ledger.trajectories].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+  const order = ledger.trajectories
+    .map(entry => ({ entry, createdAtMs: Date.parse(entry.createdAt) }))
+    .sort((a, b) => a.createdAtMs - b.createdAtMs)
+    .map(item => item.entry)
   const removable = [
     ...order.filter(entry => !entry.pinned && !cited.has(entry.id) && entry.outcome !== 'suggested'),
     ...order.filter(entry => !entry.pinned && !cited.has(entry.id) && entry.outcome === 'suggested'),
   ]
   const removed = removable.slice(0, ledger.trajectories.length - MAX_TRAJECTORIES).map(entry => entry.id)
-  ledger.trajectories = ledger.trajectories.filter(entry => !removed.includes(entry.id))
+  const removedSet = new Set(removed)
+  ledger.trajectories = ledger.trajectories.filter(entry => !removedSet.has(entry.id))
   return removed
 }
 
 export function similarCase(cases: readonly EvalCase[], skillName: string, title: string, prompt: string): EvalCase | undefined {
   const candidate = `${title}\n${prompt}`
-  return cases.find(entry => entry.skillName === skillName && similarity(`${entry.title}\n${entry.prompt}`, candidate) >= 0.8)
+  const candidateTrimmed = candidate.trim()
+  const candidateGrams = bigrams(candidate)
+  const candidateTotal = gramTotal(candidateGrams)
+  return cases.find(entry => entry.skillName === skillName
+    && similarityWithPrecomputedRight(`${entry.title}\n${entry.prompt}`, candidateTrimmed, candidateGrams, candidateTotal) >= 0.8)
 }
 
 export function policyFrom(value: Partial<SkillsPolicy> | undefined): SkillsPolicy {
@@ -147,6 +171,10 @@ export function admitReview(context: AdmissionContext, input: ReviewRecordInput)
   let updated = 0
   let casesAdded = 0
   expireSuggestions(ledger, now)
+  const activeByName = new Map<string, SkillSummary>()
+  for (const skill of catalog.skills) {
+    if (skill.shadowedBy === undefined) activeByName.set(skill.name, skill)
+  }
 
   const batch = new Map<string, ReviewRecordInput['suggestions'][number] & { skillName: string }>()
   for (const raw of input.suggestions) {
@@ -155,7 +183,7 @@ export function admitReview(context: AdmissionContext, input: ReviewRecordInput)
     if (raw.action !== 'create' && raw.action !== 'update') { skipped.push({ skillName: name, action: String(raw.action), reason: 'invalid_action' }); continue }
     if (raw.summary.trim() === '' || !Number.isFinite(raw.confidence)) { skipped.push({ skillName: name, action: raw.action, reason: 'missing_or_invalid_fields' }); continue }
     if (steps(raw.steps).length === 0) { skipped.push({ skillName: name, action: raw.action, reason: 'no_evidence' }); continue }
-    const existing = activeSkill(catalog, name)
+    const existing = activeByName.get(name)
     const action = existing !== undefined ? 'update' : 'create'
     if (existing?.readOnly) { skipped.push({ skillName: name, action, reason: 'linked_skill' }); continue }
     if (existing?.evolutionDisabled) { skipped.push({ skillName: name, action, reason: 'evolution_disabled' }); continue }
@@ -172,7 +200,7 @@ export function admitReview(context: AdmissionContext, input: ReviewRecordInput)
     const cited = steps(proposal.steps)
     const evidence = { trajectoryId, steps: cited }
     if (confidence < policy.minConfidence) { skipped.push({ skillName: proposal.skillName, action: proposal.action, reason: 'low_confidence' }); continue }
-    const skill = activeSkill(catalog, proposal.skillName)
+    const skill = activeByName.get(proposal.skillName)
     const sameSkill = (suggestion: SkillSuggestion) => suggestion.skillName === proposal.skillName && suggestion.action === proposal.action
       && (skill === undefined || sameSuggestionSkill(ledger, suggestion, catalog, skill))
     const dismissed = ledger.suggestions.find(suggestion => sameSkill(suggestion)
@@ -228,6 +256,10 @@ export function admitReview(context: AdmissionContext, input: ReviewRecordInput)
   }
 
   const caseIds: string[] = []
+  const caseCountBySkill = new Map<string, number>()
+  for (const existingCase of evals.cases) {
+    caseCountBySkill.set(existingCase.skillName, (caseCountBySkill.get(existingCase.skillName) ?? 0) + 1)
+  }
   for (const raw of input.cases) {
     const name = normalizeSkillName(raw.skillName)
     const title = clip(raw.title, 120)
@@ -235,11 +267,12 @@ export function admitReview(context: AdmissionContext, input: ReviewRecordInput)
     const checks = raw.checks.filter(check => check.text.trim() !== '').slice(0, 8).map(check => ({ id: context.id(), text: clip(check.text, 300), must: check.must === true }))
     const cited = steps(raw.steps)
     if (name === undefined || title === '' || prompt === '' || checks.length === 0) { skipped.push({ skillName: raw.skillName, reason: 'invalid_case' }); continue }
-    const existing = activeSkill(catalog, name)
+    const existing = activeByName.get(name)
     if (existing?.evolutionDisabled) { skipped.push({ skillName: name, reason: 'evolution_disabled' }); continue }
     if (!allowed(existing === undefined ? 'create' : 'update')) { skipped.push({ skillName: name, reason: 'suggestion_type_disabled' }); continue }
     if (similarCase(evals.cases, name, title, prompt) !== undefined) { skipped.push({ skillName: name, reason: 'similar_case' }); continue }
-    if (evals.cases.filter(entry => entry.skillName === name).length >= MAX_CASES_PER_SKILL) { skipped.push({ skillName: name, reason: 'case_limit' }); continue }
+    const currentCaseCount = caseCountBySkill.get(name) ?? 0
+    if (currentCaseCount >= MAX_CASES_PER_SKILL) { skipped.push({ skillName: name, reason: 'case_limit' }); continue }
     if (!checks.some(check => check.must)) checks[0]!.must = true
     const suggestion = touched.find(entry => entry.skillName === name)
     const entry: EvalCase = {
@@ -248,6 +281,7 @@ export function admitReview(context: AdmissionContext, input: ReviewRecordInput)
       enabled: existing === undefined, createdAt: at, updatedAt: at,
     }
     evals.cases.unshift(entry)
+    caseCountBySkill.set(name, currentCaseCount + 1)
     caseIds.push(entry.id)
     casesAdded++
   }
@@ -275,7 +309,10 @@ export function admitReview(context: AdmissionContext, input: ReviewRecordInput)
     ...(input.review.summary === undefined ? {} : { reviewSummary: clip(input.review.summary, 600) }),
   }
   ledger.trajectories.unshift(summaryOf(trajectory))
-  for (const suggestion of touched) suggestion.triage = triageSuggestion(suggestion, ledger.trajectories)
+  if (touched.length > 0) {
+    const trajectoriesById = new Map(ledger.trajectories.map(entry => [entry.id, entry]))
+    for (const suggestion of touched) suggestion.triage = triageSuggestion(suggestion, trajectoriesById)
+  }
   const log: ReviewLogEntry = {
     ...input.review,
     id: reviewId,

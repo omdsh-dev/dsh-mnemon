@@ -163,15 +163,27 @@ function compactProviderMetadataValue(value: unknown): string | undefined {
   return (pathTail ?? normalized).trim() || undefined
 }
 
-function providerProjectionMetadata(providerCatalog: MemoryProviderCatalog, providerId: MemoryProviderId, candidate: ProviderMemorySpace): { name: string; description: string } {
-  const descriptor = providerCatalog.descriptor(providerId)
-  const externalId = requiredText(candidate.externalId, 'provider externalId', 2000)
+function providerProjectionMetadata(
+  descriptor: ReturnType<MemoryProviderCatalog['descriptor']>,
+  externalId: string,
+  candidate: ProviderMemorySpace,
+): { name: string; description: string } {
   const mappedName = String(candidate.name ?? '').trim()
-  const nearestName = PROVIDER_METADATA_KEYS
-    .map(key => compactProviderMetadataValue(candidate.connection[key]))
-    .find((value): value is string => value !== undefined)
-  const fallbackId = compactProviderMetadataValue(externalId) ?? externalId
-  const name = (mappedName || nearestName || `${descriptor.label} ${fallbackId}`).slice(0, MEMORY_SPACE_NAME_MAX_LENGTH)
+  let resolvedName = mappedName
+  if (resolvedName === '') {
+    let nearestName: string | undefined
+    for (const key of PROVIDER_METADATA_KEYS) {
+      nearestName = compactProviderMetadataValue(candidate.connection[key])
+      if (nearestName !== undefined) break
+    }
+    if (nearestName !== undefined) {
+      resolvedName = nearestName
+    } else {
+      const fallbackId = compactProviderMetadataValue(externalId) ?? externalId
+      resolvedName = `${descriptor.label} ${fallbackId}`
+    }
+  }
+  const name = resolvedName.slice(0, MEMORY_SPACE_NAME_MAX_LENGTH)
   const mappedDescription = String(candidate.description ?? '').trim()
   const description = (mappedDescription || `${descriptor.label} memory namespace mapped from ${externalId}.`).slice(0, MEMORY_SPACE_DESCRIPTION_MAX_LENGTH)
   return {
@@ -230,6 +242,7 @@ export function validateMemorySpaceId(value: string): string {
 
 interface RegistryFileState {
   spaces: StoredMemorySpace[]
+  byId?: Map<string, StoredMemorySpace> | undefined
   services: Partial<Record<MemoryProviderId, MemoryProviderConnection>>
   serviceEnabled: Partial<Record<MemoryProviderId, boolean>>
   disconnected: Partial<Record<MemoryProviderId, DisconnectedNamespace[]>>
@@ -239,6 +252,24 @@ interface RegistryFileState {
   pendingStoreDirs?: string[] | undefined
 }
 
+function cloneMemorySpaceView(view: MemorySpace): MemorySpace {
+  return {
+    ...view,
+    ...(view.placement === undefined ? {} : {
+      placement: {
+        ...view.placement,
+        candidateProviderIds: [...view.placement.candidateProviderIds],
+        appliedRules: [...view.placement.appliedRules],
+      },
+    }),
+    provider: {
+      ...view.provider,
+      settings: { ...view.provider.settings },
+      configuredSecrets: [...view.provider.configuredSecrets],
+    },
+  }
+}
+
 export class MemorySpaceRegistry {
   readonly directory: string
   readonly registryPath: string
@@ -246,7 +277,9 @@ export class MemorySpaceRegistry {
   readonly disconnectsPath: string
   private readonly activeStorePath: string
   private refreshing = false
+  private refreshPinnedDepth = 0
   private readonly state: RegistryFileState
+  private readonly viewCache = new WeakMap<StoredMemorySpace, { serviceRef: MemoryProviderConnection | undefined; view: MemorySpace }>()
 
   constructor(
     readonly runner: MnemonRunner,
@@ -265,13 +298,40 @@ export class MemorySpaceRegistry {
   }
 
   private get spaces(): StoredMemorySpace[] { return this.state.spaces }
-  private set spaces(value: StoredMemorySpace[]) { this.state.spaces = value }
+  private set spaces(value: StoredMemorySpace[]) {
+    this.state.spaces = value
+    this.state.byId = undefined
+  }
   private get services(): Partial<Record<MemoryProviderId, MemoryProviderConnection>> { return this.state.services }
   private set services(value: Partial<Record<MemoryProviderId, MemoryProviderConnection>>) { this.state.services = value }
   private get serviceEnabled(): Partial<Record<MemoryProviderId, boolean>> { return this.state.serviceEnabled }
   private set serviceEnabled(value: Partial<Record<MemoryProviderId, boolean>>) { this.state.serviceEnabled = value }
   private get disconnected(): Partial<Record<MemoryProviderId, DisconnectedNamespace[]>> { return this.state.disconnected }
   private set disconnected(value: Partial<Record<MemoryProviderId, DisconnectedNamespace[]>>) { this.state.disconnected = value }
+
+  private invalidateSpacesIndex(): void {
+    this.state.byId = undefined
+  }
+
+  private spaceMap(): Map<string, StoredMemorySpace> {
+    if (this.state.byId !== undefined) return this.state.byId
+    const map = new Map<string, StoredMemorySpace>()
+    for (const body of this.spaces) {
+      if (!map.has(body.id)) map.set(body.id, body)
+    }
+    this.state.byId = map
+    return map
+  }
+
+  withPinnedRefresh<T>(callback: () => T): T {
+    if (this.refreshPinnedDepth === 0) this.refreshIfChanged()
+    this.refreshPinnedDepth += 1
+    try {
+      return callback()
+    } finally {
+      this.refreshPinnedDepth -= 1
+    }
+  }
 
   withProviderCatalog(providerCatalog: MemoryProviderCatalog): MemorySpaceRegistry {
     return new MemorySpaceRegistry(this.runner, this.persistent, this.now, providerCatalog, this.state)
@@ -292,21 +352,21 @@ export class MemorySpaceRegistry {
   }
 
   active(): MemorySpace[] {
-    return this.list().filter(body => body.active && (this.isNative(body.provider.id)
-      || Object.hasOwn(this.services, body.provider.id) && this.serviceEnabled[body.provider.id] === true))
+    return this.list().filter(body => body.active && this.isProviderEnabledCurrent(body.provider.id))
   }
 
   get(id: string): MemorySpace {
     const normalized = validateMemorySpaceId(id)
-    const body = this.list().find(entry => entry.id === normalized)
-    if (body === undefined) throw new Error(`unknown memory space: ${normalized}`)
-    return body
+    this.refreshIfChanged()
+    const body = this.spaceMap().get(normalized)
+    if (body === undefined || !this.providerCatalog.has(body.providerId)) throw new Error(`unknown memory space: ${normalized}`)
+    return this.view(body)
   }
 
   providerConnection(id: string, expectedProviderId?: MemoryProviderId): MemoryProviderConnection {
     this.refreshIfChanged()
     const normalized = validateMemorySpaceId(id)
-    const body = this.spaces.find(entry => entry.id === normalized)
+    const body = this.spaceMap().get(normalized)
     if (body === undefined || this.isNative(body.providerId)) throw new Error(`memory space has no external provider connection: ${normalized}`)
     if (expectedProviderId !== undefined && body.providerId !== expectedProviderId) {
       throw new Error(`memory space ${normalized} uses ${body.providerId}, not ${expectedProviderId}`)
@@ -325,38 +385,52 @@ export class MemorySpaceRegistry {
     })
   }
 
-  providerServiceConfigured(providerId: MemoryProviderId): boolean {
-    this.refreshIfChanged()
+  isProviderConfiguredCurrent(providerId: MemoryProviderId): boolean {
     return this.isNative(providerId) ? this.runner.commandFound : Object.hasOwn(this.services, providerId)
   }
 
-  providerServiceEnabled(providerId: MemoryProviderId): boolean {
+  isProviderEnabledCurrent(providerId: MemoryProviderId): boolean {
     return this.isNative(providerId)
       ? this.runner.commandFound
-      : this.providerServiceConfigured(providerId) && this.serviceEnabled[providerId] === true
+      : Object.hasOwn(this.services, providerId) && this.serviceEnabled[providerId] === true
+  }
+
+  providerServiceConfigured(providerId: MemoryProviderId): boolean {
+    this.refreshIfChanged()
+    return this.isProviderConfiguredCurrent(providerId)
+  }
+
+  providerServiceEnabled(providerId: MemoryProviderId): boolean {
+    if (this.isNative(providerId)) return this.runner.commandFound
+    this.refreshIfChanged()
+    return this.isProviderEnabledCurrent(providerId)
   }
 
   defaultProviderId(): MemoryProviderId | undefined {
-    const ready = this.providerCatalog.providers.filter(provider => this.providerServiceEnabled(provider.id))
+    this.refreshIfChanged()
+    const ready = this.providerCatalog.providers.filter(provider => this.isProviderEnabledCurrent(provider.id))
     return (ready.find(provider => this.isNative(provider.id)) ?? ready[0])?.id
+  }
+
+  private providerServiceViewUnlocked(providerId: MemoryProviderId, includeSecrets = false): MemoryProviderServiceView {
+    const connection = this.services[providerId]
+    const publicConnection = this.providerCatalog.publicScoped(providerId, 'service', connection ?? {})
+    return {
+      providerId,
+      enabled: Object.hasOwn(this.services, providerId) && this.serviceEnabled[providerId] === true,
+      configured: connection !== undefined,
+      ...publicConnection,
+      ...(includeSecrets && connection !== undefined
+        ? { secretValues: Object.fromEntries(publicConnection.configuredSecrets.map(key => [key, connection[key]!])) }
+        : {}),
+    }
   }
 
   providerServices(options: { includeSecrets?: boolean } = {}): MemoryProviderServiceCatalog {
     this.refreshIfChanged()
     const providers = this.providerCatalog.providers.filter(provider => !isNativeProvider(provider))
-    const items: MemoryProviderServiceView[] = providers.map(provider => {
-      const connection = this.services[provider.id]
-      const publicConnection = this.providerCatalog.publicScoped(provider.id, 'service', connection ?? {})
-      return {
-        providerId: provider.id,
-        enabled: Object.hasOwn(this.services, provider.id) && this.serviceEnabled[provider.id] === true,
-        configured: connection !== undefined,
-        ...publicConnection,
-        ...(options.includeSecrets === true && connection !== undefined
-          ? { secretValues: Object.fromEntries(publicConnection.configuredSecrets.map(key => [key, connection[key]!])) }
-          : {}),
-      }
-    })
+    const includeSecrets = options.includeSecrets === true
+    const items: MemoryProviderServiceView[] = providers.map(provider => this.providerServiceViewUnlocked(provider.id, includeSecrets))
     return { providers: [...providers], items, generatedAt: this.now().toISOString() }
   }
 
@@ -368,7 +442,7 @@ export class MemorySpaceRegistry {
     this.serviceEnabled[providerId] = enabled
     if (!enabled) this.spaces = this.spaces.filter(body => body.providerId !== providerId)
     this.save()
-    return this.providerServices().items.find(item => item.providerId === providerId)!
+    return this.providerServiceViewUnlocked(providerId)
   }
 
   resolveProviderService(providerId: MemoryProviderId, settings: MemoryProviderConnection, clearSecrets: readonly string[] = []): MemoryProviderConnection {
@@ -380,19 +454,27 @@ export class MemorySpaceRegistry {
   syncProviderService(providerId: MemoryProviderId, service: MemoryProviderConnection, discovered: readonly ProviderMemorySpace[]): MemoryProviderServiceView {
     this.refreshIfChanged()
     if (this.isNative(providerId)) throw new Error('Mnemon Native Stores are discovered from disk')
+    const descriptor = this.providerCatalog.descriptor(providerId)
     let normalizedService = this.providerCatalog.normalizeService(providerId, service)
     const seen = new Set<string>()
-    const existing = this.spaces.filter(body => body.providerId === providerId)
     const existingByExternalId = new Map<string | undefined, StoredMemorySpace>()
-    for (const body of existing) if (!existingByExternalId.has(body.externalId)) existingByExternalId.set(body.externalId, body)
-    const reservedIds = new Set(this.spaces.filter(body => body.providerId !== providerId).map(body => body.id))
+    const retainedSpaces: StoredMemorySpace[] = []
+    const reservedIds = new Set<string>()
+    for (const body of this.spaces) {
+      if (body.providerId === providerId) {
+        if (!existingByExternalId.has(body.externalId)) existingByExternalId.set(body.externalId, body)
+      } else {
+        retainedSpaces.push(body)
+        reservedIds.add(body.id)
+      }
+    }
     const timestamp = this.now().toISOString()
+    const timestampMs = Date.parse(timestamp)
     const projections = discovered.map(candidate => {
       const externalId = requiredText(candidate.externalId, 'provider externalId', 2000)
-      if (seen.has(externalId)) throw new Error(`${this.providerCatalog.descriptor(providerId).label} returned a duplicate memory namespace: ${externalId}`)
+      if (seen.has(externalId)) throw new Error(`${descriptor.label} returned a duplicate memory namespace: ${externalId}`)
       seen.add(externalId)
       const connection = this.providerCatalog.normalizeMemory(providerId, candidate.connection)
-      this.providerCatalog.normalize(providerId, { ...normalizedService, ...connection })
       const previous = existingByExternalId.get(externalId)
       let id = previous?.id ?? validateMemorySpaceId(`${providerId}-${createHash('sha256').update(externalId).digest('hex').slice(0, 24)}`)
       let suffix = 1
@@ -401,20 +483,20 @@ export class MemorySpaceRegistry {
         suffix += 1
       }
       reservedIds.add(id)
-      const metadata = providerProjectionMetadata(this.providerCatalog, providerId, candidate)
       const metadataSource = previous?.metadataSource ?? (previous === undefined ? 'provider' : 'manual')
       const preserveLocalMetadata = previous !== undefined && metadataSource !== 'provider'
+      const metadata = preserveLocalMetadata ? undefined : providerProjectionMetadata(descriptor, externalId, candidate)
       return {
         id,
         externalId,
-        name: preserveLocalMetadata ? previous.name : metadata.name,
-        description: preserveLocalMetadata ? previous.description : metadata.description,
+        name: preserveLocalMetadata ? previous.name : metadata!.name,
+        description: preserveLocalMetadata ? previous.description : metadata!.description,
         metadataSource,
         active: previous?.active ?? true,
         providerId,
         connection,
         createdAt: previous?.createdAt ?? timestamp,
-        updatedAt: this.nextTimestamp(previous?.updatedAt, timestamp),
+        updatedAt: previous === undefined ? timestamp : this.nextTimestamp(previous.updatedAt, timestamp, timestampMs),
       } satisfies StoredMemorySpace
     })
     for (const field of this.providerCatalog.serviceFields(providerId)) {
@@ -426,18 +508,21 @@ export class MemorySpaceRegistry {
     }
     this.services[providerId] = normalizedService
     this.serviceEnabled[providerId] = true
-    this.spaces = [...this.spaces.filter(body => body.providerId !== providerId), ...projections]
+    this.spaces = [...retainedSpaces, ...projections]
     this.save()
-    this.forgetDisconnected(providerId, this.reportedNamespaces(providerId, normalizedService, discovered))
-    return this.providerServices().items.find(item => item.providerId === providerId)!
+    if ((this.disconnected[providerId]?.length ?? 0) > 0) {
+      this.forgetDisconnected(providerId, this.reportedNamespaces(providerId, normalizedService, discovered))
+    }
+    return this.providerServiceViewUnlocked(providerId)
   }
 
   mountDiscovered(providerId: MemoryProviderId, service: MemoryProviderConnection, discovered: readonly ProviderMemorySpace[]): { added: MemorySpace[]; disconnected: number } {
     this.refreshIfChanged()
     if (this.isNative(providerId)) throw new Error('Mnemon Native Stores are discovered from disk')
     const current = this.services[providerId]
-    if (current === undefined || !this.providerServiceEnabled(providerId)
+    if (current === undefined || !this.isProviderEnabledCurrent(providerId)
       || canonicalJson(current) !== canonicalJson(this.providerCatalog.normalizeService(providerId, service))) return { added: [], disconnected: 0 }
+    const descriptor = this.providerCatalog.descriptor(providerId)
     const held: DisconnectedNamespace[] = this.spaces.filter(body => body.providerId === providerId)
       .map(body => ({ ...(body.externalId === undefined ? {} : { externalId: body.externalId }), ...(body.connection === undefined ? {} : { connection: body.connection }) }))
     const disconnected = this.disconnected[providerId] ?? []
@@ -458,7 +543,7 @@ export class MemorySpaceRegistry {
         id = validateMemorySpaceId(`${providerId}-${createHash('sha256').update(`${externalId}:${suffix}`).digest('hex').slice(0, 24)}`)
         suffix += 1
       }
-      const metadata = providerProjectionMetadata(this.providerCatalog, providerId, candidate)
+      const metadata = providerProjectionMetadata(descriptor, externalId, candidate)
       added.push({
         id, externalId, name: metadata.name, description: metadata.description, metadataSource: 'provider',
         active: false, providerId, connection, createdAt: timestamp, updatedAt: timestamp,
@@ -557,6 +642,7 @@ export class MemorySpaceRegistry {
   }
 
   placementCandidates(request: Pick<CreateMemorySpaceRequest, 'connection' | 'providerConnections' | 'openViking'>): MemoryPlacementCandidate[] {
+    this.refreshIfChanged()
     return this.providerCatalog.providers.map(descriptor => {
       const providerTypeId = descriptor.typeId ?? descriptor.id
       const requestConnection = request.providerConnections?.[descriptor.id]
@@ -564,11 +650,11 @@ export class MemorySpaceRegistry {
         ? request.openViking as unknown as MemoryProviderConnection
         : request.connection)
       let configured = providerTypeId === NATIVE_PROVIDER_ID ? this.runner.commandFound : false
-      if (providerTypeId !== NATIVE_PROVIDER_ID && (requestConnection !== undefined || this.providerServiceConfigured(descriptor.id))) {
+      if (providerTypeId !== NATIVE_PROVIDER_ID && (requestConnection !== undefined || this.isProviderConfiguredCurrent(descriptor.id))) {
         try {
           const split = this.providerCatalog.split(descriptor.id, requestConnection)
           this.providerCatalog.normalize(descriptor.id, { ...(this.services[descriptor.id] ?? {}), ...split.service, ...split.memory })
-          configured = Object.keys(split.service).length > 0 || this.providerServiceEnabled(descriptor.id)
+          configured = Object.keys(split.service).length > 0 || this.isProviderEnabledCurrent(descriptor.id)
         } catch { configured = false }
       }
       return {
@@ -633,6 +719,7 @@ export class MemorySpaceRegistry {
       const existing = this.spaces.findIndex(entry => entry.id === id)
       if (existing >= 0) this.spaces[existing] = body
       else this.spaces.push(body)
+      this.invalidateSpacesIndex()
       this.save()
       return this.view(body)
     }
@@ -681,6 +768,7 @@ export class MemorySpaceRegistry {
       updatedAt: this.nextTimestamp(current.updatedAt),
     }
     this.spaces[index] = body
+    this.invalidateSpacesIndex()
     this.save()
     return this.view(body)
   }
@@ -707,6 +795,7 @@ export class MemorySpaceRegistry {
       }
     })
     for (const replacement of replacements) this.spaces[replacement.index] = replacement.body
+    this.invalidateSpacesIndex()
     this.save()
     return replacements.map(replacement => this.view(replacement.body))
   }
@@ -785,7 +874,10 @@ export class MemorySpaceRegistry {
       updated.push(next)
       changed = true
     }
-    if (changed) this.save()
+    if (changed) {
+      this.invalidateSpacesIndex()
+      this.save()
+    }
     return updated.map(body => this.view(body))
   }
 
@@ -795,6 +887,7 @@ export class MemorySpaceRegistry {
     if (index < 0) throw new Error(`unknown memory space: ${normalized}`)
     const body = { ...this.spaces[index]!, updatedAt: this.nextTimestamp(this.spaces[index]!.updatedAt) }
     this.spaces[index] = body
+    this.invalidateSpacesIndex()
     this.save()
     return this.view(body)
   }
@@ -835,7 +928,7 @@ export class MemorySpaceRegistry {
   }
 
   private refreshIfChanged(): void {
-    if (!this.refreshing && this.persistent && this.state.diskRevision !== this.diskRevision()) this.reload()
+    if (!this.refreshing && this.refreshPinnedDepth === 0 && this.persistent && this.state.diskRevision !== this.diskRevision()) this.reload()
   }
 
   private loadAndReconcile(): void {
@@ -958,6 +1051,7 @@ export class MemorySpaceRegistry {
                 updatedAt: body.updatedAt,
               }
             }))
+          this.invalidateSpacesIndex()
         }
       } catch {
       }
@@ -1028,7 +1122,10 @@ export class MemorySpaceRegistry {
       changed = true
     }
     this.state.pendingStoreDirs = pendingStoreDirs.length === 0 ? undefined : pendingStoreDirs
-    if (changed) this.save()
+    if (changed) {
+      this.invalidateSpacesIndex()
+      this.save()
+    }
   }
 
   private nativeStoreIds(): string[] {
@@ -1039,15 +1136,20 @@ export class MemorySpaceRegistry {
       .sort()
   }
 
-  private nextTimestamp(previous?: string, candidate = this.now().toISOString()): string {
+  private nextTimestamp(previous?: string, candidate = this.now().toISOString(), candidateMs?: number): string {
     if (previous === undefined) return candidate
     const previousTime = Date.parse(previous)
-    const candidateTime = Date.parse(candidate)
+    const candidateTime = candidateMs ?? Date.parse(candidate)
     if (!Number.isFinite(previousTime) || !Number.isFinite(candidateTime) || candidateTime > previousTime) return candidate
     return new Date(previousTime + 1).toISOString()
   }
 
   private view(body: StoredMemorySpace): MemorySpace {
+    const serviceRef = this.services[body.providerId]
+    const cached = this.viewCache.get(body)
+    if (cached !== undefined && cached.serviceRef === serviceRef) {
+      return cloneMemorySpaceView(cached.view)
+    }
     const descriptor = this.providerCatalog.descriptor(body.providerId)
     const nativeProvider = this.isNative(body.providerId)
     const connection = nativeProvider ? {} : this.connectionFor(body)
@@ -1075,7 +1177,9 @@ export class MemorySpaceRegistry {
       capabilities: descriptor.capabilities,
     }
     const { providerId: _providerId, externalId: _externalId, metadataSource: _metadataSource, connection: _connection, openViking: _openViking, ...metadata } = body
-    return { ...metadata, dbPath: nativeProvider ? provider.location : '', provider }
+    const built: MemorySpace = { ...metadata, dbPath: nativeProvider ? provider.location : '', provider }
+    this.viewCache.set(body, { serviceRef, view: built })
+    return cloneMemorySpaceView(built)
   }
 
   private save(): void {

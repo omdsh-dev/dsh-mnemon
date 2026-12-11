@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { lstatSync, readFileSync, statSync } from 'node:fs'
+import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 const GIT_BRANCH_TIMEOUT_MS = 2_000
@@ -25,6 +25,14 @@ function cacheHead(headPath: string, entry: CachedHeadState): string | undefined
   return entry.branch
 }
 
+function isBareGitDirectory(directory: string): boolean {
+  try {
+    return lstatSync(join(directory, 'HEAD')).isFile() && lstatSync(join(directory, 'refs')).isDirectory()
+  } catch {
+    return false
+  }
+}
+
 function readGitHeadFast(root: string): { hit: true; branch: string | undefined } | { hit: false } {
   let rootStat
   try {
@@ -34,7 +42,12 @@ function readGitHeadFast(root: string): { hit: true; branch: string | undefined 
   }
   if (!rootStat.isDirectory()) return { hit: false }
   const rootDev = rootStat.dev
-  let current = resolve(root)
+  let current: string
+  try {
+    current = realpathSync(root)
+  } catch {
+    current = resolve(root)
+  }
   for (;;) {
     let dotGitStat
     try {
@@ -90,8 +103,9 @@ function readGitHeadFast(root: string): { hit: true; branch: string | undefined 
       }
       return { hit: false }
     }
+    if (isBareGitDirectory(current)) return { hit: false }
     const parent = dirname(current)
-    if (parent === current) return { hit: false }
+    if (parent === current) return { hit: true, branch: undefined }
     let parentStat
     try {
       parentStat = statSync(parent)
