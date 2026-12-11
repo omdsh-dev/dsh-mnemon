@@ -108,6 +108,18 @@ function canonicalSkillPath(path: string): string {
   return process.platform === 'win32' ? real.toLowerCase() : real
 }
 
+export function requireNoDiscoveryLinks(catalog: SkillCatalog, skill: SkillSummary): void {
+  if (skill.root !== 'custom' || skill.layout !== 'bundle') return
+  const directory = canonicalSkillPath(dirname(skill.path))
+  for (const root of catalog.roots) {
+    if (!root.exists || root.kind === 'custom') continue
+    const link = join(root.path, skill.name)
+    if (existsSync(link) && lstatSync(link).isSymbolicLink() && canonicalSkillPath(link) === directory) {
+      throw new Error(`Remove the discovery link at ${link} before moving this custom skill.`)
+    }
+  }
+}
+
 export function readCatalog(options: SkillRootOptions): SkillCatalog {
   const { projectRoot: project, roots } = skillRoots(options)
   const listedRoots: SkillRoot[] = []

@@ -25,6 +25,7 @@ export interface LedgerFile {
   versions: SkillVersion[]
   trajectories: TrajectorySummary[]
   installs: MarketInstall[]
+  aliases?: Record<string, string>
 }
 
 export interface RegistryRecord {
@@ -74,11 +75,23 @@ export function entryExists(path: string): boolean {
   }
 }
 
+function stringRecord(value: unknown): Record<string, string> | undefined {
+  const map = object(value)
+  if (map === undefined) return undefined
+  const out: Record<string, string> = {}
+  for (const [key, item] of Object.entries(map)) {
+    if (typeof item === 'string' && key.trim() !== '' && item.trim() !== '' && key !== item) out[key] = item
+  }
+  return Object.keys(out).length === 0 ? undefined : out
+}
+
 interface TrashSource {
   root?: SkillRootKind
   key?: string
   originalPath?: string
   workspace?: string
+  mergedInto?: string
+  mergedIntoKey?: string
 }
 
 interface TrashRecord extends TrashSource {
@@ -212,6 +225,7 @@ export class SkillsStore {
   ledger(): LedgerFile {
     const value = object(this.readJson('ledger.json'))
     if (value === undefined) return emptyLedger()
+    const aliases = stringRecord(value.aliases)
     return pruneSuggestionLinks({
       version: 1,
       generation: typeof value.generation === 'number' ? value.generation : 0,
@@ -221,6 +235,7 @@ export class SkillsStore {
       versions: array(value.versions),
       trajectories: array(value.trajectories),
       installs: array(value.installs),
+      ...(aliases === undefined ? {} : { aliases }),
     })
   }
 
@@ -266,6 +281,7 @@ export class SkillsStore {
       kept.add(draft.id)
       return kept.size <= MAX_DRAFTS
     })
+    if (ledger.aliases !== undefined && Object.keys(ledger.aliases).length === 0) delete ledger.aliases
     this.writeJson('ledger.json', ledger)
   }
 
@@ -281,6 +297,10 @@ export class SkillsStore {
       counts.set(run.skillName, count)
       return run.status === 'running' || count <= MAX_RUNS_PER_SKILL
     })
+    this.writeEvals(evals)
+  }
+
+  writeEvals(evals: EvalsFile): void {
     this.writeJson('evals.json', evals)
   }
 
@@ -357,6 +377,78 @@ export class SkillsStore {
     rmSync(this.path(join('versions', keyDirectory(version.skillKey), `${version.id}.files.json`)), { force: true })
   }
 
+  migrateVersionFiles(versions: SkillVersion[], fromKey: string, toKey: string, runs: BacktestRun[]): { rollback(): void } {
+    const fromHash = keyDirectory(fromKey)
+    const toHash = keyDirectory(toKey)
+    if (fromHash === toHash || versions.length === 0) return { rollback: () => {} }
+    const fromDir = this.path(join('versions', fromHash))
+    const toDir = this.path(join('versions', toHash))
+    const moved: Array<{ from: string; to: string; fromCacheKey: string; toCacheKey: string }> = []
+    const renamedIds: Array<{ version: SkillVersion; previousId: string }> = []
+    const moveFile = (from: string, to: string, fromCacheKey: string, toCacheKey: string) => {
+      mkdirSync(dirname(to), { recursive: true, mode: 0o700 })
+      try {
+        renameSync(from, to)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+        cpSync(from, to, { errorOnExist: true })
+        rmSync(from, { force: true })
+      }
+      this.jsonCache.delete(fromCacheKey)
+      this.jsonCache.delete(toCacheKey)
+      moved.push({ from, to, fromCacheKey, toCacheKey })
+    }
+    const rollback = () => {
+      for (const entry of [...moved].reverse()) {
+        try {
+          if (!existsSync(entry.to)) continue
+          mkdirSync(dirname(entry.from), { recursive: true, mode: 0o700 })
+          renameSync(entry.to, entry.from)
+          this.jsonCache.delete(entry.fromCacheKey)
+          this.jsonCache.delete(entry.toCacheKey)
+        } catch { }
+      }
+      for (const item of renamedIds) item.version.id = item.previousId
+      try {
+        if (existsSync(toDir) && readdirSync(toDir).length === 0) rmSync(toDir, { recursive: true, force: true })
+      } catch { }
+    }
+    try {
+      const extensions = ['.md', '.bundle.json', '.files.json']
+      for (const version of versions) {
+        const sourceId = version.id
+        if (!sourceId || basename(sourceId) !== sourceId) throw new Error('invalid skill version id')
+        let targetId = sourceId
+        let suffix = 1
+        while (extensions.some(ext => existsSync(join(toDir, `${targetId}${ext}`)))) {
+          targetId = `${sourceId}-m${suffix++}`
+        }
+        if (targetId !== sourceId) {
+          renamedIds.push({ version, previousId: sourceId })
+          version.id = targetId
+        }
+        for (const ext of extensions) {
+          const from = join(fromDir, `${sourceId}${ext}`)
+          if (!existsSync(from)) continue
+          const to = join(toDir, `${targetId}${ext}`)
+          moveFile(from, to, join('versions', fromHash, `${sourceId}${ext}`), join('versions', toHash, `${targetId}${ext}`))
+        }
+      }
+      try {
+        if (existsSync(fromDir) && readdirSync(fromDir).length === 0) rmSync(fromDir, { recursive: true, force: true })
+      } catch { }
+      for (const run of runs) {
+        if (run.target.skillKey !== fromKey || run.target.versionId === undefined) continue
+        const movedVersion = renamedIds.find(item => item.previousId === run.target.versionId)
+        if (movedVersion !== undefined) run.target.versionId = movedVersion.version.id
+      }
+      return { rollback }
+    } catch (error) {
+      rollback()
+      throw error
+    }
+  }
+
   registries(): RegistryRecord[] {
     return array<RegistryRecord>(object(this.readJson(join('market', 'registries.json')))?.registries)
   }
@@ -424,6 +516,8 @@ export class SkillsStore {
         ...(typeof stored?.key === 'string' ? { key: stored.key } : {}),
         ...(typeof stored?.originalPath === 'string' ? { originalPath: stored.originalPath } : {}),
         ...(typeof stored?.workspace === 'string' ? { workspace: stored.workspace } : {}),
+        ...(typeof stored?.mergedInto === 'string' ? { mergedInto: stored.mergedInto } : {}),
+        ...(typeof stored?.mergedIntoKey === 'string' ? { mergedIntoKey: stored.mergedIntoKey } : {}),
       })
     }
     return entries.sort((a, b) => b.trashedAt.localeCompare(a.trashedAt) || b.id.localeCompare(a.id))
@@ -465,6 +559,20 @@ export class SkillsStore {
   purgeTrash(entry: TrashEntry): void {
     rmSync(this.path(join('trash', entry.id)), { recursive: true, force: true })
     rmSync(this.path(join('trash', `${entry.id}.json`)), { force: true })
+  }
+
+  untrash(trashedPath: string, originalPath: string): void {
+    if (!entryExists(trashedPath) || entryExists(originalPath)) return
+    mkdirSync(dirname(originalPath), { recursive: true })
+    try {
+      renameSync(trashedPath, originalPath)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+      cpSync(trashedPath, originalPath, { recursive: true, errorOnExist: true, verbatimSymlinks: true })
+      rmSync(trashedPath, { recursive: true, force: true })
+    }
+    rmSync(`${trashedPath}.json`, { force: true })
+    this.jsonCache.delete(join('trash', `${basename(trashedPath)}.json`))
   }
 }
 

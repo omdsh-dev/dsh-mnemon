@@ -1,7 +1,7 @@
 import type { MemoryJsonValue } from 'dsh-mnemon/contracts'
 import type { MnemonSourceManagementClient, TaskAgentModelCatalog } from 'dsh-mnemon/client'
 import type {
-  BacktestRun, CatalogView, DraftPreferencesView, DraftView, EvalCase, MarketPreview, MarketRegistry, MarketSearchResult, MarketView, EvidencePack, ModelRoute, ReviewLogEntry, ReviewRecordResult, RunTarget, SkillDocument, SkillDraft, SkillRootKind, SkillSuggestion, SkillSummary,
+  BacktestRun, CatalogView, DraftPreferencesView, DraftView, EvalCase, MarketPreview, MarketRegistry, MarketSearchResult, MarketView, EvidencePack, ModelRoute, ReviewLogEntry, ReviewRecordResult, RunTarget, SkillDocument, SkillDraft, SkillMergePreview, SkillMergeResult, SkillRenamePreview, SkillRenameResult, SkillRootKind, SkillSuggestion, SkillSummary,
   SkillVersion, SkillsOverview, SuggestionStatus, SuggestionView, Trajectory, TrajectorySummary, TrashEntry, TrashRestoreInput, TrashRestorePreview,
 } from '../contracts.ts'
 
@@ -36,6 +36,11 @@ export interface SkillsPageClient {
   saveSkill(key: string, content: string, expectedHash: string): Promise<SkillSummary>
   setInvocation(key: string, invocation: { modelInvocable: boolean; userInvocable: boolean }, expectedHash: string): Promise<SkillSummary>
   deleteSkill(key: string, expectedHash: string): Promise<{ trashedTo: string }>
+  aliases(): Promise<Record<string, string>>
+  previewRenameSkill(input: { key: string; newName: string }): Promise<SkillRenamePreview>
+  renameSkill(input: { key: string; newName: string; expectedHash: string }): Promise<SkillRenameResult>
+  previewMergeSkills(input: { targetKey: string; sourceKeys: string[] }): Promise<SkillMergePreview>
+  mergeSkills(input: { targetKey: string; sourceKeys: string[]; expectedHashes: Record<string, string>; content?: string }): Promise<SkillMergeResult>
   trash(): Promise<TrashEntry[]>
   previewTrashRestore(input: TrashRestoreInput): Promise<TrashRestorePreview>
   restoreTrash(input: TrashRestoreInput): Promise<{ key: string; path: string }>
@@ -256,6 +261,11 @@ export function skillsPageClient(management: MnemonSourceManagementClient): Skil
     saveSkill: (key, content, expectedHash) => mutate('skill-save', { key, content, expectedHash }),
     setInvocation: (key, invocation, expectedHash) => mutate('skill-invocation', { key, ...invocation, expectedHash }),
     deleteSkill: (key, expectedHash) => mutate('skill-delete', { key, expectedHash }),
+    aliases: () => read('aliases'),
+    previewRenameSkill: input => read('skill-rename-preview', input),
+    renameSkill: input => mutate('skill-rename', input),
+    previewMergeSkills: input => read('skill-merge-preview', input),
+    mergeSkills: input => mutate('skill-merge', input),
     trash: () => read('trash-list'),
     previewTrashRestore: input => read('trash-restore-preview', input),
     restoreTrash: input => mutate('trash-restore', input),

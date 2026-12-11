@@ -1588,3 +1588,389 @@ describe('skill scope boundaries, evolution opt-out, and unconfirmed review eval
     expect(store.cases('fresh-playbook')[0]).toMatchObject({ title: 'Fresh workflow check', enabled: true })
   })
 })
+
+describe('skill consolidation: rename and merge (#709)', () => {
+  const reviewFor = (skillName: string, sessionId = `session-${skillName}`, caseTitle = `Check ${skillName}`) => review({
+    review: { at: now.toISOString(), sessionId, sessionTitle: `Session ${skillName}`, trigger: 'automatic', durationMs: 1200, outcome: 'suggested', summary: `Improve ${skillName}.` },
+    trajectory: {
+      sessionId, sessionTitle: `Session ${skillName}`, startedAt: now.toISOString(), endedAt: now.toISOString(),
+      stats: { turns: 2, userCharacters: 300, toolCalls: 2, toolFailures: 1, uniqueTools: 2, skills: [skillName] },
+      steps: [
+        { index: 1, turn: 1, kind: 'user', text: `Run ${skillName}` },
+        { index: 2, turn: 1, kind: 'skill', text: skillName, skill: { name: skillName, by: 'model' } },
+        { index: 3, turn: 1, kind: 'tool', text: 'failed', tool: { name: 'bash', ok: false, input: 'test', error: 'err' } },
+        { index: 4, turn: 2, kind: 'user', text: `Always follow ${skillName} checklist` },
+      ],
+      annotations: [],
+    },
+    annotations: [{ step: 4, signal: 'correction', note: `Missing rule in ${skillName}` }],
+    suggestions: [{ skillName, action: 'update', summary: `Refine ${skillName}`, rationale: 'User correction.', confidence: 0.85, signals: ['correction'], steps: [3, 4] }],
+    cases: [{ skillName, title: caseTitle, prompt: `Execute ${skillName} with exact rules`, checks: [{ text: `Applies ${skillName} rule`, must: true }], steps: [1, 4] }],
+  })
+
+  it('previews and atomically renames a local bundle skill with full ledger, eval, version-directory, and alias migration (#709)', async () => {
+    const skills = service()
+    const created = await skills.createSkill(workspace, { name: 'notes-draft', description: 'Draft release notes.' })
+    write(join(home, 'skills', 'notes-draft', 'references', 'format.md'), '# Format rules\n')
+    const edited = await skills.saveSkill(workspace, {
+      key: created.key,
+      content: `${skill('notes-draft', 'Draft release notes.')}\nSee [format](references/format.md).\n`,
+      expectedHash: created.hash,
+    })
+    await skills.recordReview(workspace, reviewFor('notes-draft'))
+    const [suggestion] = skills.suggestions(['pending'])
+    const draft = await skills.recordDraft(workspace, {
+      suggestionId: suggestion!.id,
+      skillName: 'notes-draft',
+      content: `${skill('notes-draft', 'Draft release notes.')}\nGroup entries by module.\n`,
+      notes: 'Group by module.',
+      changes: ['Added grouping'],
+      guidance: [],
+    })
+    const evalCase = await skills.saveCase({
+      skillName: 'notes-draft',
+      title: 'Manual check',
+      prompt: 'Draft notes',
+      checks: [{ text: 'Groups by module', must: true }],
+    })
+    const run = await skills.startRun({
+      skillName: 'notes-draft',
+      target: { kind: 'current', skillKey: edited.key, hash: edited.hash },
+      caseIds: [evalCase.id],
+    })
+    await skills.finishRun({ id: run.id, status: 'completed' })
+    await skills.setDraftPreference({ slot: 'run', skillName: 'notes-draft', model: { provider: 'deepseek', model: 'deepseek-chat' } })
+
+    const preview = skills.previewRenameSkill(workspace, { key: edited.key, newName: 'release-notes' })
+    expect(preview).toMatchObject({
+      fromKey: 'user-dsh:notes-draft',
+      toKey: 'user-dsh:release-notes',
+      fromName: 'notes-draft',
+      toName: 'release-notes',
+      affected: {
+        versions: 2,
+        suggestions: 1,
+        drafts: 1,
+        cases: 2,
+        runs: 1,
+        installs: 0,
+        preferences: 1,
+      },
+    })
+    expect(preview.versionDirectory.from).not.toBe(preview.versionDirectory.to)
+    // Dry-run preview must not mutate disk or ledger.
+    expect(existsSync(join(home, 'skills', 'notes-draft', 'SKILL.md'))).toBe(true)
+    expect(existsSync(join(home, 'skills', 'release-notes', 'SKILL.md'))).toBe(false)
+
+    const renamed = await skills.renameSkill(workspace, { key: edited.key, newName: 'release-notes', expectedHash: edited.hash })
+    expect(renamed.skill.key).toBe('user-dsh:release-notes')
+    expect(renamed.skill.name).toBe('release-notes')
+    expect(existsSync(join(home, 'skills', 'notes-draft'))).toBe(false)
+    expect(readFileSync(join(home, 'skills', 'release-notes', 'references', 'format.md'), 'utf8')).toBe('# Format rules\n')
+    expect(readFileSync(join(home, 'skills', 'release-notes', 'SKILL.md'), 'utf8')).toContain('name: release-notes')
+
+    // All historical versions remain readable under the new key & hashed directory, plus the rename version entry.
+    const versions = skills.versions('user-dsh:release-notes')
+    expect(versions).toHaveLength(3)
+    expect(versions[0]!.reason).toBe('rename')
+    for (const version of versions) {
+      expect(skills.version('user-dsh:release-notes', version.id).content.length).toBeGreaterThan(0)
+    }
+    expect(skills.versions('user-dsh:notes-draft')).toEqual([])
+
+    // Suggestions, ready drafts (including rewritten frontmatter name), eval cases, runs, preferences, and aliases migrated.
+    const migratedSuggestion = skills.suggestion(workspace, suggestion!.id)
+    expect(migratedSuggestion.suggestion.skillName).toBe('release-notes')
+    expect(migratedSuggestion.suggestion.skillKey).toBe('user-dsh:release-notes')
+    expect(migratedSuggestion.resolution).toBe('available')
+    expect(migratedSuggestion.hashCurrent).toBe(true)
+    const migratedDraft = skills.draft(workspace, draft.id)
+    expect(migratedDraft.draft.skillName).toBe('release-notes')
+    expect(migratedDraft.draft.baseKey).toBe('user-dsh:release-notes')
+    expect(migratedDraft.conflict).toBeUndefined()
+    await expect(skills.adoptDraft(workspace, draft.id)).resolves.toMatchObject({ skill: { key: 'user-dsh:release-notes' } })
+    expect(skills.cases('release-notes')).toHaveLength(2)
+    expect(skills.cases('notes-draft')).toHaveLength(2) // alias resolves old name
+    expect(skills.runs('release-notes')).toHaveLength(1)
+    expect(skills.runs('release-notes')[0]!.target.skillKey).toBe('user-dsh:release-notes')
+    expect(skills.draftPreferences().skillRunModels['release-notes']).toEqual({ provider: 'deepseek', model: 'deepseek-chat' })
+    expect(skills.draftPreferences().skillRunModels['notes-draft']).toBeUndefined()
+    expect(skills.aliases()).toEqual({ 'notes-draft': 'release-notes' })
+  })
+
+  it('renames flat single-.md skills and rejects linked skills, stale hashes, conflicts, and busy skills (#709)', async () => {
+    const skills = service()
+    write(join(home, 'skills', 'flat-old.md'), skill('flat-old', 'Flat skill.'))
+    const flat = skills.skill(workspace, 'user-dsh:flat-old')
+    await expect(skills.renameSkill(workspace, { key: flat.key, newName: 'flat-new', expectedHash: 'stale' })).rejects.toThrow('changed since it was read')
+    await expect(skills.renameSkill(workspace, { key: flat.key, newName: 'flat-old', expectedHash: flat.hash })).rejects.toThrow('same name')
+    await expect(skills.renameSkill(workspace, { key: flat.key, newName: 'Bad_Name', expectedHash: flat.hash })).rejects.toThrow('lowercase')
+
+    const existing = await skills.createSkill(workspace, { name: 'taken-name', description: 'Taken.' })
+    await expect(skills.renameSkill(workspace, { key: flat.key, newName: existing.name, expectedHash: flat.hash })).rejects.toThrow('already exists')
+
+    const flatRenamed = await skills.renameSkill(workspace, { key: flat.key, newName: 'flat-new', expectedHash: flat.hash })
+    expect(flatRenamed.skill.layout).toBe('flat')
+    expect(flatRenamed.skill.path).toBe(join(home, 'skills', 'flat-new.md'))
+    expect(existsSync(join(home, 'skills', 'flat-old.md'))).toBe(false)
+
+    // Active running backtest blocks rename until finished.
+    const evalCase = await skills.saveCase({ skillName: 'flat-new', title: 'Check', prompt: 'Run', checks: [{ text: 'ok', must: true }] })
+    const running = await skills.startRun({ skillName: 'flat-new', target: { kind: 'current', skillKey: flatRenamed.skill.key }, caseIds: [evalCase.id] })
+    await expect(skills.renameSkill(workspace, { key: flatRenamed.skill.key, newName: 'flat-later', expectedHash: flatRenamed.skill.hash })).rejects.toThrow('backtest')
+    await skills.finishRun({ id: running.id, status: 'completed' })
+
+    if (process.platform !== 'win32') {
+      write(join(root, 'external', 'ext-skill', 'SKILL.md'), skill('ext-skill', 'External.'))
+      symlinkSync(join(root, 'external', 'ext-skill'), join(home, 'skills', 'ext-skill'))
+      const linked = skills.skill(workspace, 'user-dsh:ext-skill')
+      await expect(skills.renameSkill(workspace, { key: linked.key, newName: 'ext-renamed', expectedHash: linked.hash })).rejects.toThrow('Linked')
+    }
+  })
+
+  it('previews and merges local skills into a survivor, consolidating suggestions, deduplicating cases, trashing absorbed skills with merged-into alias, and rejecting market skills (#709)', async () => {
+    const skills = service()
+    const survivor = await skills.createSkill(workspace, { name: 'release-workflow', description: 'Release workflow guide.' })
+    const absorbedA = await skills.createSkill(workspace, { name: 'release-checklist', description: 'Release checklist steps.' })
+    write(join(home, 'skills', 'release-hotfix.md'), skill('release-hotfix', 'Release hotfix steps.'))
+    const absorbedB = skills.skill(workspace, 'user-dsh:release-hotfix')
+
+    await skills.saveCase({ skillName: 'release-workflow', title: 'Shared check', prompt: 'Draft release notes for v2', checks: [{ text: 'Includes date', must: true }] })
+    await skills.saveCase({ skillName: 'release-checklist', title: 'Shared check', prompt: 'Draft release notes for v2', checks: [{ text: 'Includes date', must: true }] })
+    const uniqueCase = await skills.saveCase({ skillName: 'release-checklist', title: 'Tag check', prompt: 'Verify git tags before publishing', checks: [{ text: 'Verifies tags', must: true }] })
+    const run = await skills.startRun({ skillName: 'release-checklist', target: { kind: 'current', skillKey: absorbedA.key, hash: absorbedA.hash }, caseIds: [uniqueCase.id] })
+    await skills.finishRun({ id: run.id, status: 'completed' })
+
+    await skills.recordReview(workspace, reviewFor('release-workflow', 'session-wf', 'Workflow format check'))
+    await skills.recordReview(workspace, reviewFor('release-checklist', 'session-cl', 'Checklist order check'))
+
+    const preview = skills.previewMergeSkills(workspace, {
+      targetKey: survivor.key,
+      sourceKeys: [absorbedA.key, absorbedB.key],
+    })
+    expect(preview).toMatchObject({
+      targetKey: survivor.key,
+      targetName: 'release-workflow',
+      affected: {
+        versions: 1,
+        suggestions: 1,
+        mergedSuggestions: 1,
+        cases: 2,
+        deduplicatedCases: 1,
+        runs: 1,
+      },
+    })
+    expect(preview.sources.map(entry => entry.key)).toEqual([absorbedA.key, absorbedB.key])
+
+    const mergedContent = `${skill('release-workflow', 'Unified release workflow.')}\n# Unified Release Workflow\n\nIncludes checklist and hotfix rules.\n`
+    const result = await skills.mergeSkills(workspace, {
+      targetKey: survivor.key,
+      sourceKeys: [absorbedA.key, absorbedB.key],
+      expectedHashes: {
+        [survivor.key]: survivor.hash,
+        [absorbedA.key]: absorbedA.hash,
+        [absorbedB.key]: absorbedB.hash,
+      },
+      content: mergedContent,
+    })
+    expect(result.skill.key).toBe(survivor.key)
+    expect(readFileSync(result.skill.path, 'utf8')).toBe(mergedContent)
+    expect(result.trashed.map(item => item.name)).toEqual(['release-checklist', 'release-hotfix'])
+    expect(existsSync(join(home, 'skills', 'release-checklist'))).toBe(false)
+    expect(existsSync(join(home, 'skills', 'release-hotfix.md'))).toBe(false)
+
+    // Absorbed entries live in Trash with mergedInto metadata and are recoverable.
+    const trash = skills.trashItems()
+    expect(trash.filter(item => item.mergedInto === 'release-workflow').map(item => item.name).sort()).toEqual(['release-checklist', 'release-hotfix'])
+
+    // Aliases resolve old absorbed names to survivor.
+    expect(skills.aliases()).toEqual({
+      'release-checklist': 'release-workflow',
+      'release-hotfix': 'release-workflow',
+    })
+    // Cases were merged and deduplicated (original 1 + review 1 + unique 1 = 3, plus review case from checklist deduplicated or migrated).
+    const survivorCases = skills.cases('release-workflow')
+    expect(survivorCases.some(entry => entry.title === 'Tag check')).toBe(true)
+    expect(survivorCases.filter(entry => entry.title === 'Shared check')).toHaveLength(1)
+    expect(skills.cases('release-checklist')).toEqual(survivorCases)
+    expect(skills.runs('release-workflow')).toHaveLength(1)
+
+    // Survivor versions include migrated source versions plus the merge version entry.
+    const versions = skills.versions(survivor.key)
+    expect(versions[0]!.reason).toBe('merge')
+    expect(versions.length).toBeGreaterThanOrEqual(3)
+    for (const version of versions) {
+      expect(skills.version(survivor.key, version.id).content.length).toBeGreaterThan(0)
+    }
+
+    // Open suggestion on survivor absorbed evidence from release-checklist without creating duplicate open update suggestions.
+    const open = skills.suggestions(['pending', 'review'])
+    expect(open.filter(item => item.skillKey === survivor.key)).toHaveLength(1)
+    expect(open.find(item => item.skillKey === survivor.key)!.evidence.length).toBeGreaterThanOrEqual(2)
+
+    // Market-installed skills must be rejected from merge.
+    const marketLedger = skills.store.ledger()
+    const installed = await skills.createSkill(workspace, { name: 'market-owned', description: 'Market skill.' })
+    marketLedger.installs.push({
+      skillKey: installed.key,
+      registryId: 'official',
+      name: 'market-owned',
+      source: { type: 'github', repo: 'example/skills', path: 'market-owned' },
+      hash: installed.hash,
+      files: 1,
+      installedAt: now.toISOString(),
+    })
+    skills.store.saveLedger(marketLedger)
+    await expect(skills.mergeSkills(workspace, {
+      targetKey: result.skill.key,
+      sourceKeys: [installed.key],
+      expectedHashes: { [result.skill.key]: result.skill.hash, [installed.key]: installed.hash },
+    })).rejects.toThrow('Market-installed')
+  })
+
+  it('keeps discovery links intact when a custom skill would move during consolidation', async () => {
+    const skills = new SkillsService(data, {
+      dshHome: home, agentsHome: agents,
+      skillRoots: { customRoot: join(root, 'shared-skills'), customLinks: ['user-dsh'], create: ['custom'], default: 'custom' },
+    }, () => now)
+    const linked = await skills.createSkill(workspace, { name: 'daily-flow', description: 'Daily.' })
+    const target = await skills.createSkill(workspace, { name: 'all-flows', description: 'All.' })
+    expect(() => skills.previewRenameSkill(workspace, { key: linked.key, newName: 'new-flow' })).toThrow('discovery link')
+    await expect(skills.mergeSkills(workspace, {
+      targetKey: target.key, sourceKeys: [linked.key], expectedHashes: { [target.key]: target.hash, [linked.key]: linked.hash },
+    })).rejects.toThrow('discovery link')
+    expect(readFileSync(join(home, 'skills', 'daily-flow', 'SKILL.md'), 'utf8')).toContain('Daily.')
+  })
+
+  it('keeps a backtest linked to its own archived version when two roots have identical version ids', async () => {
+    const skills = service()
+    const target = await skills.createSkill(workspace, { name: 'common-flow', description: 'Steps.' })
+    const source = await skills.createSkill(workspace, { name: 'common-flow', description: 'Steps.', root: 'user-agents' })
+    const version = skills.versions(source.key)[0]!
+    expect(version.id).toBe(skills.versions(target.key)[0]!.id)
+    const entry = await skills.saveCase({ skillName: source.name, title: 'Check', prompt: 'Run', checks: [{ text: 'Pass', must: true }] })
+    const run = await skills.startRun({ skillName: source.name, target: { kind: 'version', skillKey: source.key, versionId: version.id }, caseIds: [entry.id] })
+    await skills.finishRun({ id: run.id, status: 'completed' })
+    await skills.mergeSkills(workspace, { targetKey: target.key, sourceKeys: [source.key], expectedHashes: { [target.key]: target.hash, [source.key]: source.hash } })
+    const migrated = skills.runs(target.name)[0]!.target
+    expect(migrated.skillKey).toBe(target.key)
+    expect(migrated.versionId).not.toBe(version.id)
+    expect(skills.version(target.key, migrated.versionId!).version.note).toBe(source.name)
+  })
+
+  it('restores archived content under the current name after rename and merge without rewriting history', async () => {
+    const skills = service()
+    const source = await skills.createSkill(workspace, { name: 'old-flow', description: 'Archived steps.' })
+    const original = skills.versions(source.key)[0]!
+    const { skill: renamed } = await skills.renameSkill(workspace, { key: source.key, newName: 'new-flow', expectedHash: source.hash })
+    const restored = await skills.restoreVersion(workspace, { key: renamed.key, versionId: original.id, expectedHash: renamed.hash })
+    expect(readFileSync(restored.path, 'utf8')).toContain('name: new-flow')
+    const target = await skills.createSkill(workspace, { name: 'main-flow', description: 'Main steps.' })
+    const { skill: merged } = await skills.mergeSkills(workspace, {
+      targetKey: target.key, sourceKeys: [restored.key], expectedHashes: { [target.key]: target.hash, [restored.key]: restored.hash },
+    })
+    const restoredAgain = await skills.restoreVersion(workspace, { key: target.key, versionId: original.id, expectedHash: merged.hash })
+    expect(readFileSync(restoredAgain.path, 'utf8')).toContain('name: main-flow')
+    expect(readFileSync(restoredAgain.path, 'utf8')).toContain('Archived steps.')
+    expect(skills.version(target.key, original.id).content).toContain('name: old-flow')
+    const ids = skills.versions(target.key).map(version => version.id)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('keeps independent checks with the same prompt and cases referenced by past runs', async () => {
+    const skills = service()
+    const target = await skills.createSkill(workspace, { name: 'main-notes', description: 'Main.' })
+    const source = await skills.createSkill(workspace, { name: 'extra-notes', description: 'Additional.' })
+    const shared = { title: 'Release', prompt: 'Prepare notes', checks: [{ text: 'Has date', must: true }] }
+    await skills.saveCase({ skillName: target.name, ...shared })
+    const used = await skills.saveCase({ skillName: source.name, ...shared })
+    await skills.saveCase({ skillName: source.name, ...shared, checks: [{ text: 'Has version', must: true }] })
+    const run = await skills.startRun({ skillName: source.name, target: { kind: 'current', skillKey: source.key }, caseIds: [used.id] })
+    await skills.finishRun({ id: run.id, status: 'completed' })
+    await skills.mergeSkills(workspace, { targetKey: target.key, sourceKeys: [source.key], expectedHashes: { [target.key]: target.hash, [source.key]: source.hash } })
+    expect(skills.cases(target.name)).toHaveLength(3)
+    expect(skills.cases(target.name).map(entry => entry.id)).toContain(used.id)
+    expect(skills.runs(target.name)[0]!.caseIds).toEqual([used.id])
+  })
+
+  it('refuses a merge that would drop cases over the limit before modifying either skill', async () => {
+    const skills = service()
+    const target = await skills.createSkill(workspace, { name: 'full-skill', description: 'Full.' })
+    const source = await skills.createSkill(workspace, { name: 'more-cases', description: 'More.' })
+    const checks = [{ text: 'Has date', must: true }]
+    for (let i = 0; i < 40; i++) await skills.saveCase({ skillName: target.name, title: 'Date', prompt: `Draft ${i}`, checks })
+    const extra = await skills.saveCase({ skillName: source.name, title: 'More', prompt: 'Review notes', checks })
+    const input = { targetKey: target.key, sourceKeys: [source.key], expectedHashes: { [target.key]: target.hash, [source.key]: source.hash } }
+    expect(() => skills.previewMergeSkills(workspace, input)).toThrow('40 cases')
+    await expect(skills.mergeSkills(workspace, input)).rejects.toThrow('40 cases')
+    expect(skills.cases(target.name)).toHaveLength(40)
+    expect(skills.cases(source.name)).toEqual([extra])
+    expect(existsSync(source.path)).toBe(true)
+    expect(skills.trashItems()).toEqual([])
+  })
+
+  it('retains versions and backtests across a merge even when their combined history exceeds ordinary limits', async () => {
+    const skills = service()
+    const target = await skills.createSkill(workspace, { name: 'flow-target', description: 'Target.' })
+    let source = await skills.createSkill(workspace, { name: 'flow-source', description: 'Source.' })
+    for (let i = 1; i < 30; i++) {
+      source = await skills.saveSkill(workspace, { key: source.key, expectedHash: source.hash, content: skill(source.name, `Version ${i}.`) })
+    }
+    const old = skills.versions(source.key)
+    const history = skills.store.evals()
+    for (const item of [source, target]) {
+      for (let i = 0; i < 11; i++) history.runs.push({
+        id: `${item.name}-${i}`, skillName: item.name, target: { kind: 'current', skillKey: item.key }, status: 'completed',
+        caseIds: [], results: [], progress: { done: 0, total: 0 }, startedAt: now.toISOString(),
+      })
+    }
+    skills.store.saveEvals(history)
+    await skills.mergeSkills(workspace, { targetKey: target.key, sourceKeys: [source.key], expectedHashes: { [target.key]: target.hash, [source.key]: source.hash } })
+    expect(skills.runs(target.name)).toHaveLength(22)
+    expect(skills.versions(target.key)).toHaveLength(old.length + 2)
+    for (const entry of old) expect(sha256(skills.version(target.key, entry.id).content)).toBe(entry.hash)
+  })
+
+  it('rolls back filesystem and version directories cleanly if ledger persistence fails during rename (#709)', async () => {
+    const skills = service()
+    const created = await skills.createSkill(workspace, { name: 'rollback-me', description: 'Original skill.' })
+    const originalContent = readFileSync(created.path, 'utf8')
+    const saveSpy = vi.spyOn(skills.store, 'saveLedger').mockImplementationOnce(() => {
+      throw new Error('simulated disk full')
+    })
+    await expect(skills.renameSkill(workspace, { key: created.key, newName: 'rollback-target', expectedHash: created.hash })).rejects.toThrow('simulated disk full')
+    saveSpy.mockRestore()
+
+    expect(existsSync(join(home, 'skills', 'rollback-me', 'SKILL.md'))).toBe(true)
+    expect(existsSync(join(home, 'skills', 'rollback-target'))).toBe(false)
+    expect(readFileSync(join(home, 'skills', 'rollback-me', 'SKILL.md'), 'utf8')).toBe(originalContent)
+    const versions = skills.versions('user-dsh:rollback-me')
+    expect(versions).toHaveLength(1)
+    expect(skills.version('user-dsh:rollback-me', versions[0]!.id).content).toBe(originalContent)
+  })
+
+  it('rolls back trashed skills, survivor content, and version files if ledger persistence fails during merge (#709)', async () => {
+    const skills = service()
+    const survivor = await skills.createSkill(workspace, { name: 'merge-survivor', description: 'Survivor.' })
+    const absorbed = await skills.createSkill(workspace, { name: 'merge-absorbed', description: 'Absorbed.' })
+    const survivorOriginal = readFileSync(survivor.path, 'utf8')
+    const absorbedOriginal = readFileSync(absorbed.path, 'utf8')
+    const saveSpy = vi.spyOn(skills.store, 'saveLedger').mockImplementationOnce(() => {
+      throw new Error('simulated merge disk full')
+    })
+    await expect(skills.mergeSkills(workspace, {
+      targetKey: survivor.key,
+      sourceKeys: [absorbed.key],
+      expectedHashes: { [survivor.key]: survivor.hash, [absorbed.key]: absorbed.hash },
+      content: `${skill('merge-survivor', 'Updated survivor.')}\nMerged body.\n`,
+    })).rejects.toThrow('simulated merge disk full')
+    saveSpy.mockRestore()
+
+    expect(readFileSync(survivor.path, 'utf8')).toBe(survivorOriginal)
+    expect(existsSync(absorbed.path)).toBe(true)
+    expect(readFileSync(absorbed.path, 'utf8')).toBe(absorbedOriginal)
+    expect(skills.trashItems()).toEqual([])
+    expect(skills.versions(absorbed.key)).toHaveLength(1)
+    expect(skills.version(absorbed.key, skills.versions(absorbed.key)[0]!.id).content).toBe(absorbedOriginal)
+  })
+})

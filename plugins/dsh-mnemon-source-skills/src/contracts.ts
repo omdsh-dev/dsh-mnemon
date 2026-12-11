@@ -107,9 +107,10 @@ export interface SkillDocument extends SkillSummary {
   resourceFiles?: SkillResourceFile[]
 }
 
-export type SkillVersionReason = 'original' | 'edit' | 'evolution' | 'restore' | 'invocation' | 'create' | 'install'
+export type SkillVersionReason = 'original' | 'edit' | 'evolution' | 'restore' | 'invocation' | 'create' | 'install' | 'rename' | 'merge'
 
 export interface SkillVersion {
+  archivedName?: string
   bundleSnapshot?: boolean
   id: string
   skillKey: string
@@ -388,6 +389,61 @@ export interface TrashEntry {
   key?: string
   originalPath?: string
   workspace?: string
+  mergedInto?: string
+  mergedIntoKey?: string
+}
+
+export interface SkillRenamePreview {
+  fromKey: string
+  toKey: string
+  fromName: string
+  toName: string
+  fromPath: string
+  toPath: string
+  versionDirectory: { from: string; to: string }
+  affected: {
+    versions: number
+    suggestions: number
+    drafts: number
+    cases: number
+    runs: number
+    installs: number
+    preferences: number
+  }
+  shadowWarning?: string
+}
+
+export interface SkillRenameResult {
+  skill: SkillSummary
+  preview: SkillRenamePreview
+}
+
+export interface SkillMergePreview {
+  targetKey: string
+  targetName: string
+  targetPath: string
+  sources: Array<{
+    key: string
+    name: string
+    path: string
+    layout: 'bundle' | 'flat'
+    hash: string
+  }>
+  affected: {
+    versions: number
+    suggestions: number
+    mergedSuggestions: number
+    discardedDrafts: number
+    cases: number
+    deduplicatedCases: number
+    runs: number
+  }
+}
+
+export interface SkillMergeResult {
+  skill: SkillSummary
+  trashed: Array<{ key: string; name: string; trashedTo: string }>
+  preview: SkillMergePreview
 }
 
 export interface TrashRestoreInput {

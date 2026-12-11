@@ -346,6 +346,15 @@ export function createSkillsMemorySource(config: Config = {}): MemorySourceDefin
                   ...(rootKind(fields.root) === undefined ? {} : { root: rootKind(fields.root)! }),
                   ...(optionalText(fields.name, 'name', 64) === undefined ? {} : { name: optionalText(fields.name, 'name', 64)! }),
                 })
+                case 'skill-rename-preview': return service.previewRenameSkill(root, {
+                  key: text(fields.key, 'key', 200)!,
+                  newName: text(fields.newName, 'newName', 64)!,
+                })
+                case 'skill-merge-preview': return service.previewMergeSkills(root, {
+                  targetKey: text(fields.targetKey, 'targetKey', 200)!,
+                  sourceKeys: stringArray(fields.sourceKeys, 'sourceKeys', 20) ?? [],
+                })
+                case 'aliases': return service.aliases()
                 default: throw new Error('unsupported Skills read operation: ' + request.operation)
               }
             }
@@ -367,6 +376,23 @@ export function createSkillsMemorySource(config: Config = {}): MemorySourceDefin
               expectedHash: text(fields.expectedHash, 'expectedHash', 100)!,
             }); break
             case 'skill-delete': value = await service.deleteSkill(root, { key: text(fields.key, 'key', 200)!, expectedHash: text(fields.expectedHash, 'expectedHash', 100)! }); break
+            case 'skill-rename': value = await service.renameSkill(root, {
+              key: text(fields.key, 'key', 200)!,
+              newName: text(fields.newName, 'newName', 64)!,
+              expectedHash: text(fields.expectedHash, 'expectedHash', 100)!,
+            }); break
+            case 'skill-merge': {
+              const rawHashes = record(fields.expectedHashes ?? null, 'expectedHashes')
+              const expectedHashes: Record<string, string> = {}
+              for (const [k, v] of Object.entries(rawHashes)) expectedHashes[k] = text(v, `expectedHashes.${k}`, 100)!
+              value = await service.mergeSkills(root, {
+                targetKey: text(fields.targetKey, 'targetKey', 200)!,
+                sourceKeys: stringArray(fields.sourceKeys, 'sourceKeys', 20) ?? [],
+                expectedHashes,
+                ...(typeof fields.content === 'string' && fields.content.trim() !== '' ? { content: fields.content } : {}),
+              })
+              break
+            }
             case 'trash-restore': value = await service.restoreTrash(root, {
               id: text(fields.id, 'id', 300)!,
               ...(rootKind(fields.root) === undefined ? {} : { root: rootKind(fields.root)! }),

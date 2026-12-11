@@ -507,12 +507,15 @@
 
 /* ---- dialogs -------------------------------------------------------------- */
 
-.skForm { display: grid; gap: 14px; }
-.skField { display: grid; gap: 6px; }
+.skForm { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+.skForm > * { min-width: 0; }
+.skForm > code { display: flex; min-width: 0; max-width: 100%; overflow: hidden; font: 12px/18px var(--mn-code); }
+.skForm [data-path-label] { min-width: 0; max-width: 100%; font-size: inherit; line-height: inherit; }
+.skField { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
 .skField > label { color: var(--mn-muted); font-size: 12px; font-weight: 500; line-height: 18px; }
 /* Text fields only: a checkbox keeps its own size. */
 .skForm input:not([type='checkbox']):not([type='radio']),
-.skForm textarea { width: 100%; border: .5px solid var(--mn-field-line); border-radius: var(--dsw-radius-md); outline: 0; padding: 7px 10px; color: var(--mn-text); background: var(--mn-input); font: inherit; font-size: 13px; line-height: 20px; transition: border-color 120ms ease; }
+.skForm textarea { box-sizing: border-box; width: 100%; border: .5px solid var(--mn-field-line); border-radius: var(--dsw-radius-md); outline: 0; padding: 7px 10px; color: var(--mn-text); background: var(--mn-input); font: inherit; font-size: 13px; line-height: 20px; transition: border-color 120ms ease; }
 .skForm input:not([type='checkbox']):not([type='radio']):focus,
 .skForm textarea:focus { border-color: var(--mn-accent); }
 .skForm textarea { resize: vertical; }

@@ -1757,4 +1757,48 @@ describe('model pickers', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: t('triage.fold', { count: 1 }) })).not.toBeNull())
     expect(reads.filter(op => op === 'suggestions')).toHaveLength(initialSuggestionsReads)
   })
+
+  it('previews and renames a skill from the Skills page menu while keeping versions and eval cases intact (#709)', async () => {
+    await mutate('case-save', {
+      case: { skillName: 'release-notes', title: 'Changelog format', prompt: 'Write release notes', checks: [{ text: 'Grouped', must: true }] },
+    })
+    page()
+    await screen.findByRole('heading', { name: 'release-notes', level: 3 })
+
+    fireEvent.click(screen.getByRole('button', { name: t('common.more') }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: t('skills.rename') }))
+    const dialog = await screen.findByRole('dialog', { name: t('rename.title', { name: 'release-notes' }) })
+    fireEvent.change(within(dialog).getByLabelText(new RegExp(`^${t('rename.newName')}`, 'u')), { target: { value: 'changelog-writer' } })
+
+    await waitFor(() => expect(dialog.textContent).toContain('user-dsh:changelog-writer'))
+    fireEvent.click(within(dialog).getByRole('button', { name: t('rename.submit') }))
+
+    await screen.findByRole('heading', { name: 'changelog-writer', level: 3 })
+    expect(((await management.read('cases', { skill: 'changelog-writer' })).value as unknown[])).toHaveLength(1)
+  })
+
+  it('previews and merges another local skill into the selected survivor and shows the merged-into tag in Trash (#709)', async () => {
+    mkdirSync(join(directory, 'dsh', 'skills', 'release-notes-v2'), { recursive: true })
+    writeFileSync(join(directory, 'dsh', 'skills', 'release-notes-v2', 'SKILL.md'), SKILL.replaceAll('release-notes', 'release-notes-v2'))
+    await mutate('draft-record', { skillName: 'release-notes-v2', content: SKILL.replaceAll('release-notes', 'release-notes-v2') + '\nReview formatting.\n', notes: '', changes: [], guidance: [] })
+    await mutate('case-save', {
+      case: { skillName: 'release-notes-v2', title: 'Release v2 case', prompt: 'Check release v2 formatting', checks: [{ text: 'Formatted', must: true }] },
+    })
+    page()
+    await screen.findByRole('heading', { name: 'release-notes', level: 3 })
+
+    fireEvent.click(screen.getByRole('button', { name: t('common.more') }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: t('skills.merge') }))
+    const dialog = await screen.findByRole('dialog', { name: t('merge.title', { name: 'release-notes' }) })
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /release-notes-v2/u }))
+
+    expect(await within(dialog).findByText(t('merge.draftWarning', { count: 1 }))).not.toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: t('merge.submit') }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(((await management.read('cases', { skill: 'release-notes' })).value as unknown[])).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('tab', { name: new RegExp(`^${t('tab.trash')}`, 'u') }))
+    expect(await screen.findByText(t('trash.mergedInto', { name: 'release-notes' }))).not.toBeNull()
+  })
 })

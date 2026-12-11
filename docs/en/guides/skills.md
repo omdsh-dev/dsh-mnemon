@@ -30,7 +30,9 @@ The list groups every `SKILL.md` DSH can load by where it lives, in DSH's order 
 
 - Each row has a **switch** that turns the skill on or off for both the model and the `/` menu, and **Use** (on hover) that returns to the conversation with `/name` in its input. A dot means an improvement waits for the skill DSH loads.
 - **New** writes a `SKILL.md` from a name and a description in the root you choose; the name must be lowercase letters, digits and single hyphens.
-- The detail shows the rendered `SKILL.md` with **Use**, **Edit** and a menu with **Improve** (a task Agent writes a draft, optionally from your note) and **Remove** (the folder moves to the **Trash** tab).
+- The detail shows the rendered `SKILL.md` with **Use**, **Edit** and a menu with **Improve** (a task Agent writes a draft, optionally from your note), **Rename**, **Merge into this skill**, and **Remove** (the folder moves to the **Trash** tab).
+- **Rename** and **Merge into this skill** help consolidate local skills without cutting off their ledger history. Both show a read-only dry-run preview first (target key/path, version directory hash mapping, and affected counts) and roll back on failure. **Rename** updates `SKILL.md` frontmatter and moves the file or bundle while migrating version directories (`versions/<hash>`), suggestions, ready drafts, eval cases, backtest runs, run-model overrides, and aliases. **Merge into this skill** absorbs one or more other local skills into the selected survivor, migrating their versions, consolidating open suggestions, deduplicating eval cases, moving the absorbed skills to **Trash** with a **Merged into** record, and recording aliases so old skill names still resolve to the survivor. Linked skills and market-installed skills are excluded from merge (and linked skills cannot be renamed); active drafting or running backtests must finish first.
+- The merge dialog keeps the current skill’s instructions and resources. It flags pending drafts from absorbed skills as discarded and shows the count before confirmation. Only identical, unused manual cases are deduplicated. A migration that would exceed 40 cases stops before any files change. Version and backtest history move intact. The usual retention limits apply on subsequent saves. If another skill directory links to a custom skill, remove that link before renaming or moving the skill.
 - **Invocation** is one choice: **Auto + /**, **/ only**, **Auto only** or **Off**. It writes DSH's own `disable-model-invocation` and `user-invocable` keys.
 - **Tests** is one line with the skill's case count and last score; it opens the skill under **Evals**. **Versions** and **Files** fold away: every change (creation, edit, invocation, install, an adopted improvement, a restore) leaves a version you can compare and restore.
 
@@ -40,7 +42,7 @@ Every write is fenced by the file's hash, so a skill edited elsewhere in the mea
 
 ### Trash
 
-**Trash** lists removed skills with their name, removal time, original location, bundle or single-file layout, and size. **Restore** returns a known entry to its recorded path, including its original project even when another workspace is selected. Older entries without a known location ask you to choose a root.
+**Trash** lists removed skills with their name, removal time, original location, bundle or single-file layout, and size (plus a **Merged into** tag when moved during a merge). **Restore** returns a known entry to its recorded path, including its original project even when another workspace is selected. Older entries without a known location ask you to choose a root.
 
 When the name is already taken, choose another name, explicitly confirm replacement, or cancel. Replacement checks the current file hash and keeps the displaced skill in the Trash. Renaming updates the skill name while retaining the bundle's other files. The list and count refresh after each operation.
 
