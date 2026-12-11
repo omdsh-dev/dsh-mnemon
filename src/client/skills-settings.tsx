@@ -29,7 +29,14 @@ import { Heading } from './heading-level.tsx'
 export const SKILLS_PACKAGE = 'dsh-mnemon-source-skills'
 const SKILLS_MANAGEMENT_INSTANCE = 'skills/default'
 const AUTO_MODEL = 'auto'
-const CREATION_ROOTS: readonly SkillRootKind[] = ['project-dsh', 'project-agents', 'user-dsh', 'user-agents']
+const CREATION_ROOTS: readonly SkillRootKind[] = ['project-dsh', 'project-agents', 'custom', 'user-dsh', 'user-agents']
+
+function isAbsoluteSkillPath(value: string): boolean {
+  if (value === '' || value.length > 2_000 || value.includes('\0')) return false
+  if (value === '~' || value.startsWith('~/') || value.startsWith('~\\')) return true
+  if (value.startsWith('/')) return true
+  return /^[A-Za-z]:[\\/]/u.test(value) || /^\\\\[^\\]+\\[^\\]+/u.test(value)
+}
 
 type SkillsModelSelection = {
   provider: string
@@ -298,15 +305,32 @@ export function SkillsSettings(props: {
   })
   const creation = useStaged({
     enabled: saved.skillRoots !== undefined,
+    customRoot: saved.skillRoots?.customRoot ?? '',
     create: saved.skillRoots?.create ?? ['user-dsh', 'project-dsh'] as SkillRootKind[],
     default: saved.skillRoots?.default ?? 'user-dsh' as SkillRootKind,
   }, async draft => {
+    const customRoot = draft.customRoot.trim()
     await scope.mutate([draft.enabled
-      ? { op: 'set', path: ['skillRoots'], value: { create: draft.create, default: draft.default } }
+      ? {
+        op: 'set',
+        path: ['skillRoots'],
+        value: {
+          ...(customRoot === '' ? {} : { customRoot }),
+          ...(customRoot !== '' && saved.skillRoots?.customLinks !== undefined && saved.skillRoots.customLinks.length > 0 ? { customLinks: saved.skillRoots.customLinks } : {}),
+          create: draft.create,
+          default: draft.default,
+        },
+      }
       : { op: 'unset', path: ['skillRoots'] }])
   })
-  const creationInvalid = creation.draft.enabled && (creation.draft.create.length === 0 || !creation.draft.create.includes(creation.draft.default))
-    ? t('skills.roots.invalid') : null
+  const customRootTrimmed = creation.draft.customRoot.trim()
+  const customRootNeedsPath = creation.draft.enabled && (creation.draft.create.includes('custom') || creation.draft.default === 'custom') && customRootTrimmed === ''
+  const customRootInvalidPath = creation.draft.enabled && customRootTrimmed !== '' && !isAbsoluteSkillPath(customRootTrimmed)
+  const creationInvalid = customRootNeedsPath || customRootInvalidPath
+    ? t('skills.roots.customRootInvalid')
+    : creation.draft.enabled && (creation.draft.create.length === 0 || !creation.draft.create.includes(creation.draft.default))
+      ? t('skills.roots.invalid')
+      : null
   const savedDirectories = { dshHome: saved.dshHome ?? '', agentsHome: saved.agentsHome ?? '' }
   const directories = useStaged(savedDirectories, async draft => {
     const operations: SettingsOperation[] = []
@@ -337,18 +361,21 @@ export function SkillsSettings(props: {
   const invalidDraft = DRAFT_PARAMETERS.find(field => parameterValue(field, draftBudgets.draft[field.key]) === undefined)
 
   const canPickDirectory = directoryPicker?.available() === true
-  const [pickingKey, setPickingKey] = useState<DirectoryKey | null>(null)
+  const [pickingKey, setPickingKey] = useState<DirectoryKey | 'customRoot' | null>(null)
   const [pickerFailed, setPickerFailed] = useState(false)
   const pickSeq = useRef(0)
   useEffect(() => () => { pickSeq.current += 1 }, [])
-  const pickDirectory = async (key: DirectoryKey): Promise<void> => {
-    if (!canPickDirectory || disabled || directories.saving || pickingKey !== null) return
+  const pickDirectory = async (key: DirectoryKey | 'customRoot'): Promise<void> => {
+    if (!canPickDirectory || disabled || (key === 'customRoot' ? creation.saving : directories.saving) || pickingKey !== null) return
     const current = ++pickSeq.current
     setPickingKey(key)
     setPickerFailed(false)
     try {
       const picked = await directoryPicker!.pick()
-      if (pickSeq.current === current && picked !== null) directories.edit({ [key]: picked })
+      if (pickSeq.current === current && picked !== null) {
+        if (key === 'customRoot') creation.edit({ customRoot: picked })
+        else directories.edit({ [key]: picked })
+      }
     } catch {
       if (pickSeq.current === current) setPickerFailed(true)
     } finally {
@@ -520,6 +547,22 @@ export function SkillsSettings(props: {
         <div className={css.rows}>
           <ToggleRow id="mnemon-skills-roots" label={t('skills.roots.enabled')} hint="" checked={creation.draft.enabled} disabled={disabled || creation.saving} onChange={enabled => creation.edit({ enabled })} />
           {creation.draft.enabled && <>
+            <SettingRow htmlFor={`${baseId}-custom-root`} title={t('skills.roots.customRoot')} hint={t('skills.roots.customRootHint')}>
+              {canPickDirectory ? <span className={css.directoryPickerRow}>
+                <input id={`${baseId}-custom-root`} className={css.directoryInput} type="text" value={creation.draft.customRoot}
+                  placeholder={t('skills.roots.customRootPlaceholder')} disabled={disabled || creation.saving}
+                  autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off"
+                  aria-invalid={customRootNeedsPath || customRootInvalidPath}
+                  onChange={event => creation.edit({ customRoot: event.target.value })} />
+                <Button variant="outline" size="sm" disabled={disabled || creation.saving || pickingKey !== null}
+                  aria-busy={pickingKey === 'customRoot' || undefined} aria-label={`${t('storage.chooseDirectory')} · ${t('skills.roots.customRoot')}`}
+                  onClick={() => { void pickDirectory('customRoot') }}>{t('storage.chooseDirectory')}</Button>
+              </span> : <input id={`${baseId}-custom-root`} className={css.directoryInput} type="text" value={creation.draft.customRoot}
+                placeholder={t('skills.roots.customRootPlaceholder')} disabled={disabled || creation.saving}
+                autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off"
+                aria-invalid={customRootNeedsPath || customRootInvalidPath}
+                onChange={event => creation.edit({ customRoot: event.target.value })} />}
+            </SettingRow>
             {CREATION_ROOTS.map(kind => <ToggleRow key={kind} id={`mnemon-skills-root-${kind}`} label={t(`skills.root.${kind}`)} hint=""
               checked={creation.draft.create.includes(kind)} disabled={disabled || creation.saving}
               onChange={enabled => creation.edit({ create: enabled ? [...creation.draft.create, kind] : creation.draft.create.filter(root => root !== kind) })} />)}

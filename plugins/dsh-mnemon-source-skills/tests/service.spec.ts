@@ -1328,6 +1328,95 @@ describe('configured creation roots (#658)', () => {
   })
 })
 
+describe('custom skill root (#753)', () => {
+  it('scans customRoot at priority between project and user, writes create and draft-adopt there, and deduplicates symlinked copies by realpath', async () => {
+    const customDir = join(root, 'skills-ssot')
+    mkdirSync(customDir, { recursive: true })
+    const skills = new SkillsService(data, {
+      dshHome: home,
+      agentsHome: agents,
+      skillRoots: { customRoot: customDir, create: ['custom', 'user-dsh'], default: 'custom' },
+    } as never, () => now)
+
+    const created = await skills.createSkill(workspace, { name: 'shared-guide', description: 'Shared SSOT workflow.' })
+    expect(created.root).toBe('custom')
+    expect(created.key).toBe('custom:shared-guide')
+    expect(created.path).toBe(join(customDir, 'shared-guide', 'SKILL.md'))
+
+    // Symlink the same physical directory into user-dsh: catalog must deduplicate by realpath and keep custom.
+    mkdirSync(join(home, 'skills'), { recursive: true })
+    symlinkSync(join(customDir, 'shared-guide'), join(home, 'skills', 'shared-guide'), process.platform === 'win32' ? 'junction' : 'dir')
+    const deduped = skills.catalog(workspace)
+    expect(deduped.skills.filter(entry => entry.name === 'shared-guide')).toHaveLength(1)
+    expect(deduped.skills.find(entry => entry.name === 'shared-guide')).toMatchObject({ key: 'custom:shared-guide', root: 'custom' })
+
+    // Project root (rank 100) still shadows custom root (rank 300) when distinct physical files exist.
+    write(join(root, 'project', '.dsh', 'skills', 'shared-guide', 'SKILL.md'), skill('shared-guide', 'Project override'))
+    const shadowed = skills.catalog(workspace).skills.filter(entry => entry.name === 'shared-guide')
+    expect(shadowed.find(entry => entry.root === 'project-dsh')?.shadowedBy).toBeUndefined()
+    expect(shadowed.find(entry => entry.root === 'custom')?.shadowedBy).toBe('project-dsh:shared-guide')
+
+    // Draft creation and adoption default to custom.
+    const draft = await skills.recordDraft(workspace, { skillName: 'evolved-custom', content: skill('evolved-custom'), notes: '', changes: [], guidance: [] })
+    expect(draft.targetRoot).toBe('custom')
+    const adopted = await skills.adoptDraft(workspace, draft.id)
+    expect(adopted.skill.root).toBe('custom')
+    expect(adopted.skill.path).toBe(join(customDir, 'evolved-custom', 'SKILL.md'))
+  })
+
+  it('retains both built-in skill keys when custom roots are disabled', () => {
+    const physical = join(home, 'skills', 'local-guide')
+    write(join(physical, 'SKILL.md'), skill('local-guide'))
+    const projectSkills = join(root, 'project', '.dsh', 'skills')
+    mkdirSync(projectSkills, { recursive: true })
+    symlinkSync(physical, join(projectSkills, 'local-guide'), process.platform === 'win32' ? 'junction' : 'dir')
+    const entries = service().catalog(workspace).skills
+    expect(entries.map(entry => entry.key)).toEqual(['project-dsh:local-guide', 'user-dsh:local-guide'])
+    expect(entries[1]?.shadowedBy).toBe('project-dsh:local-guide')
+  })
+
+  it('keeps symlinked customRoot read-only and creates non-destructive customLinks on new custom skills', async () => {
+    const physical = join(root, 'real-ssot')
+    const linkedCustom = join(root, 'linked-ssot')
+    mkdirSync(physical, { recursive: true })
+    symlinkSync(physical, linkedCustom, process.platform === 'win32' ? 'junction' : 'dir')
+    const linkedService = new SkillsService(data, {
+      dshHome: home,
+      agentsHome: agents,
+      skillRoots: { customRoot: linkedCustom, create: ['custom'], default: 'custom' },
+    } as never, () => now)
+    expect(linkedService.catalog(workspace).roots.find(entry => entry.kind === 'custom')?.readOnly).toBe(true)
+    await expect(linkedService.createSkill(workspace, { name: 'blocked', description: 'Nope' })).rejects.toThrow(/read-only/)
+
+    const synced = new SkillsService(data, {
+      dshHome: home,
+      agentsHome: agents,
+      skillRoots: { customRoot: physical, customLinks: ['project-dsh', 'user-dsh', 'user-agents'], create: ['custom'], default: 'custom' },
+    } as never, () => now)
+    // Pre-create a conflicting skill in user-agents so customLinks must not overwrite it.
+    write(join(agents, 'skills', 'linked-flow', 'SKILL.md'), skill('linked-flow', 'Keep existing'))
+    const created = await synced.createSkill(workspace, { name: 'linked-flow', description: 'Primary custom copy' })
+    expect(created.root).toBe('custom')
+    expect(lstatSync(join(root, 'project', '.dsh', 'skills', 'linked-flow')).isSymbolicLink()).toBe(true)
+    expect(lstatSync(join(home, 'skills', 'linked-flow')).isSymbolicLink()).toBe(true)
+    const updated = await synced.saveSkill(workspace, { key: created.key, expectedHash: created.hash, content: skill('linked-flow', 'Updated custom copy') })
+    expect(updated.key).toBe('custom:linked-flow')
+    expect(readFileSync(join(physical, 'linked-flow', 'SKILL.md'), 'utf8')).toContain('Updated custom copy')
+    expect(lstatSync(join(agents, 'skills', 'linked-flow')).isSymbolicLink()).toBe(false)
+    expect(readFileSync(join(agents, 'skills', 'linked-flow', 'SKILL.md'), 'utf8')).toContain('Keep existing')
+  })
+
+  it.each([
+    { create: ['custom'], default: 'custom' },
+    { customRoot: 'relative/skills', create: ['custom'], default: 'custom' },
+    { customLinks: ['user-dsh'], create: ['user-dsh'], default: 'user-dsh' },
+    { customRoot: '/tmp/skills', customLinks: ['custom'], create: ['custom'], default: 'custom' },
+    { customRoot: '/tmp/skills', customLinks: ['user-dsh', 'user-dsh'], create: ['custom'], default: 'custom' },
+  ])('rejects invalid custom skillRoots configuration: %j', skillRoots => {
+    expect(() => new SkillsService(data, { skillRoots } as never)).toThrow(/skillRoots/)
+  })
+})
+
 describe('bundle supporting files (#654)', () => {
   it('inspects, drafts, tests, adopts, and rolls back supporting files alongside SKILL.md', async () => {
     const skills = service()

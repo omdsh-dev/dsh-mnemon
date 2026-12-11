@@ -45,6 +45,27 @@ describe('技能管理 settings under Plugins', () => {
     expect(screen.getByRole('button', { name: `${t('skills.targetScope')} ${t('skills.targetScope.user')}` })).toHaveProperty('disabled', false)
   })
 
+  it('validates and stages a custom skill root directory in settings (#753)', async () => {
+    const scope = liveSettingsScope<SkillsConfig>({ status: 'ready', value: {}, revision: 1, writable: true, mode: 'host' })
+    render(<SkillsSettings scope={scope} page={page} t={t} />)
+    fireEvent.click(screen.getByRole('button', { name: t('skills.roots.title') }))
+    fireEvent.click(screen.getByRole('switch', { name: t('skills.roots.enabled') }))
+    fireEvent.click(screen.getByRole('switch', { name: t('skills.root.custom') }))
+    expect(screen.getByRole('button', { name: t('options.apply') })).toHaveProperty('disabled', true)
+    const input = screen.getByLabelText(t('skills.roots.customRoot'))
+    fireEvent.change(input, { target: { value: 'relative/path' } })
+    expect(screen.getByRole('button', { name: t('options.apply') })).toHaveProperty('disabled', true)
+    fireEvent.change(input, { target: { value: '~/skills-ssot' } })
+    fireEvent.click(screen.getByRole('button', { name: `${t('skills.roots.default')} ${t('skills.root.user-dsh')}` }))
+    fireEvent.click(screen.getByRole('menuitem', { name: t('skills.root.custom') }))
+    fireEvent.click(screen.getByRole('button', { name: t('options.apply') }))
+    await waitFor(() => expect(scope.getSnapshot().value?.skillRoots).toEqual({
+      customRoot: '~/skills-ssot',
+      create: ['user-dsh', 'project-dsh', 'custom'],
+      default: 'custom',
+    }))
+  })
+
   it('keeps linked updates off by default and saves an explicit opt-in while evolution is off', async () => {
     const scope = liveSettingsScope<SkillsConfig>({ status: 'ready', value: {}, revision: 1, writable: true, mode: 'host' })
     render(<SkillsSettings scope={scope} page={page} t={t} />)
