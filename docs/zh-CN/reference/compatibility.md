@@ -21,7 +21,7 @@ Starter 固定经过测试的官方插件组合。下表记录验证范围，不
 
 DSH 0.2.1-rc.3 及之后的目标版本会联网获取官方 API Key 的模型目录。任务 Agent 模型选择列表为该 Provider 保留最多六秒，覆盖 DSH 默认的五秒请求预算；其他 Provider 仍为三秒。此调整仅影响目录加载，不改变模型选择、推理超时或已保存配置。
 
-清单允许安装 `>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0`：DSH 0.2.0 从 0.2.0-rc.2 起，DSH 0.2.1 与 0.2.2 从 0.2.1-rc.1 起，DSH 0.3.0 从 0.3.0-alpha.1 起，正式版也在其中。DSH 0.2.1 及之后版本从 Starter 的 `engines.dsh` 读取这个范围；DSH 0.2.0 从 Starter 的 DSH peer（可选的 `dsh-app-boot` 与 `dsh-typert-protocol`）读取，两者写的是同一个范围。DSH 在安装插件前，以及每次启动 profile 时，都会用自身版本检查这个范围，预发布版本也参与比较；不包含当前 DSH 的版本会被拒绝安装或停用。`tests/dsh-host-compatibility.spec.ts` 对全部 19 个包的清单执行 DSH 自己的检查，既覆盖受支持的版本，也覆盖已不再支持的版本，并校验全部客户端插件包对 React 18/19 的 peer 声明。五个 Strategy 包使用新的扩展 SDK，要求 `dsh-mnemon ^0.5.17`；Documents Source 要求 `^0.5.40`，以使用执行内创建记录；Memory Spaces 与 Runtime 要求 `^0.5.19`，Skills 要求 `^0.5.37`；Provider 则依赖记忆空间 Source。
+清单允许安装 `>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0`：DSH 0.2.0 从 0.2.0-rc.2 起，DSH 0.2.1 与 0.2.2 从 0.2.1-rc.1 起，DSH 0.3.0 从 0.3.0-alpha.1 起，正式版也在其中。DSH 0.2.1 及之后版本单独从 Starter 的 `engines.dsh` 读取这个范围；DSH 0.2.0 从 Starter 的可选 DSH peer（`dsh-app-boot` 与 `dsh-typert-protocol`）读取 `0.2.x` 范围（`>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0`），避免独立 `0.2.x` 插件在 npm 10 下拉入 `0.3.0` 的 Cordis 4.2 peer。DSH 在安装插件前，以及每次启动 profile 时，都会用自身版本检查这个范围，预发布版本也参与比较；不包含当前 DSH 的版本会被拒绝安装或停用。`tests/dsh-host-compatibility.spec.ts` 对全部 19 个包的清单执行 DSH 自己的检查，既覆盖受支持的版本，也覆盖已不再支持的版本，并校验全部客户端插件包对 React 18/19 的 peer 声明。五个 Strategy 包使用新的扩展 SDK，要求 `dsh-mnemon ^0.5.17`；Documents Source 要求 `^0.5.40`，以使用执行内创建记录；Memory Spaces 与 Runtime 要求 `^0.5.19`，Skills 要求 `^0.5.37`；Provider 则依赖记忆空间 Source。
 
 官方 DSH 0.2.2-rc.1 将工具执行拆为独立的 native/PTC executor 插件，并将 `tools.execute()` 改为批量 API。Mnemon 根据已发布的 `setExecutor()` 能力提交一次关联调用，只接受调用 ID 匹配的最终结果。Host 仍负责 guard、执行前后策略及 PTC 调度。自动准入还依赖 [#541](https://github.com/omdsh-dev/dsh-mnemon/issues/541) 的轮内审计修复；[#542](https://github.com/omdsh-dev/dsh-mnemon/issues/542) 的 View 缺失问题独立修复。本次兼容适配使用已发布 npm 包和隔离的合成 profile，不修改 DSH 源码、存储格式或支持版本范围。
 
@@ -51,7 +51,7 @@ DSH `0.3.0-alpha.1` 将 Web 与桌面端客户端运行时升级为 React 19，�
 
 Mnemon 在不降低任何能力且完整保留对 DSH `0.2.2-rc.5` 及更早受支持 `0.2.x` 宿主兼容的前提下，完成了以下适配：
 
-- **安装准入与 React 18/19 双版本客户端。** `engines.dsh` 与 DSH peer 范围在保留 `0.2.x` 的同时纳入 `>=0.3.0-alpha.1 <0.4.0-0`；所有客户端插件包声明 `react`（及按需 `react-dom`）peer 为 `^18.2.0 || ^19.0.0`。`MnemonTooltip` 优先读取 React 19 的 `props.ref` 以避免触发已弃用的 `element.ref` getter，同时保留 React 18 ref 转发，并对指针事件与鼠标事件均执行裁剪检测。
+- **安装准入与 React 18/19 双版本客户端。** `engines.dsh` 在保留 `0.2.x` 的同时纳入 `>=0.3.0-alpha.1 <0.4.0-0`，供 DSH 0.2.0 读取的可选 DSH peer 保持 `0.2.x` 范围以兼容 npm 10 独立插件解析；所有客户端插件包声明 `react`（及按需 `react-dom`）peer 为 `^18.2.0 || ^19.0.0`。`MnemonTooltip` 优先读取 React 19 的 `props.ref` 以避免触发已弃用的 `element.ref` getter，同时保留 React 18 ref 转发，并对指针事件与鼠标事件均执行裁剪检测。
 - **记忆子 Agent 与失败诊断。** 本地可续接子 Agent 组合同时识别 `provider.continuable === true`（0.3.0）与 `prepareContinuable`（0.2.x）。`mnemon_subagent_result` 参数 JSON 异常重试与技能草稿诊断同时识别 `INVALID_TOOL_ARGUMENTS` 与 `MALFORMED_RESPONSE`，并在 DSH 0.3.0 的通用 `Subagent failure (code: ...)` 包装之上提取脱敏后的 `turn/end` 错误详情（无详细消息时仍保留 HTTP 状态码）。
 - **孤儿运行清理与旧任务识别。** 启动归档与旧记忆任务续接同时识别 DSH 0.3.0 的 `agent-message` 中继首条提示与 DSH 0.2.x 的 `user` 提示形态，并继续保护任何存在用户后续消息的运行或任务。
 - **工具注册表与 PTC 守卫。** `AutomaticReviewAdmission` 在根工具注册表宿主上构造 `ToolCallParent`（`{ token }`）进行守卫检查，在旧宿主上保留原有 symbol token。

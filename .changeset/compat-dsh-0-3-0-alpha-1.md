@@ -22,6 +22,6 @@
 
 Support `@deepseek-ai/dsh@0.3.0-alpha.1` alongside `0.2.2-rc.5` and earlier supported `0.2.x` hosts without feature degradation:
 
-- Extend `dsh-mnemon` `engines.dsh` and DSH peer ranges to admit `>=0.3.0-alpha.1 <0.4.0-0` alongside existing `0.2.x` ranges, declare `@deepseek-ai/dsh-typert-protocol` optional in `peerDependenciesMeta` for standalone SDK consumers, widen `@deepseek-ai/cordis` peers across all workspace packages for Cordis `4.2.0-alpha`, and declare React 18/19 (`^18.2.0 || ^19.0.0`) peer compatibility across client plugin packages.
+- Extend `dsh-mnemon` `engines.dsh` to admit `>=0.3.0-alpha.1 <0.4.0-0` alongside existing `0.2.x` ranges while keeping legacy DSH 0.2.0 optional peers on `0.2.x` for npm 10 standalone plugin resolution, widen `@deepseek-ai/cordis` peers across all workspace packages for Cordis `4.2.0-alpha`, and declare React 18/19 (`^18.2.0 || ^19.0.0`) peer compatibility across client plugin packages.
 - Adapt `MnemonTooltip` and client hooks for React 19 (`props.ref` forwarding without touching deprecated `element.ref`) and DSH 0.3.0's pointer-event tooltip triggers while keeping React 18 and 0.2.x mouse-event support intact.
 - Recognize DSH 0.3.0 local continuable subagent providers (`continuable: true` alongside `prepareContinuable`), `INVALID_TOOL_ARGUMENTS` malformed completion retries and error details over generic `Subagent failure (code: ...)` wrappers, `agent-message` relayed delegated prompts in orphaned-run cleanup and legacy task continuation, and `ToolCallParent` guard checks under root tool registries.

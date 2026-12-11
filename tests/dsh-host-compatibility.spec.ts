@@ -3,8 +3,15 @@ import { join } from 'node:path'
 import { evaluatePluginCompatibility } from '@deepseek-ai/dsh-app-boot'
 import { describe, expect, it } from 'vitest'
 
-const SUPPORTED_DSH_RUNTIMES = ['0.2.0-rc.2', '0.2.0', '0.2.1-rc.1', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.1', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.5', '0.2.2', '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0']
+const SUPPORTED_DSH_02X_RUNTIMES = ['0.2.0-rc.2', '0.2.0', '0.2.1-rc.1', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.1', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.5', '0.2.2']
+const SUPPORTED_DSH_03X_RUNTIMES = ['0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0']
+const SUPPORTED_DSH_RUNTIMES = [...SUPPORTED_DSH_02X_RUNTIMES, ...SUPPORTED_DSH_03X_RUNTIMES]
 const UNSUPPORTED_DSH_RUNTIMES = ['0.1.7-rc.2', '0.2.0-rc.1', '0.2.1-alpha.3', '0.2.1-alpha.5', '0.4.0-alpha.1', '0.4.0-rc.1']
+const evaluatesEnginesDsh = evaluatePluginCompatibility(
+  { name: 'probe', version: '0.0.0', engines: { dsh: '0.3.0-alpha.1' }, peerDependencies: { '@deepseek-ai/dsh-app-boot': '0.2.0-rc.2' } } as never,
+  {},
+  '0.3.0-alpha.1',
+) === undefined
 
 const root = join(import.meta.dirname, '..')
 const manifests = [
@@ -13,21 +20,32 @@ const manifests = [
 ].map(path => JSON.parse(readFileSync(path, 'utf8')) as {
   name: string
   version: string
+  engines?: { dsh?: string }
   peerDependencies?: Record<string, string>
   dsh?: { client?: unknown }
 })
 const starter = manifests[0]!
 
 describe('DSH host compatibility', () => {
-  // DSH refuses to install or load a plugin whose DSH requirements exclude its runtime; this is the check it runs.
-  // DSH 0.2.1 reads `engines.dsh` alone, DSH 0.2.0 the @deepseek-ai/dsh* peers; both state the same range.
   it.each(manifests.map(manifest => [manifest.name, manifest] as const))('%s installs on every supported DSH runtime', (_name, manifest) => {
-    for (const runtime of SUPPORTED_DSH_RUNTIMES) {
+    const runtimes = evaluatesEnginesDsh ? SUPPORTED_DSH_RUNTIMES : SUPPORTED_DSH_02X_RUNTIMES
+    for (const runtime of runtimes) {
       expect(evaluatePluginCompatibility(manifest, {}, runtime), `${manifest.name} on DSH ${runtime}`).toBeUndefined()
     }
   })
 
-  // The components install with the Starter, so the Starter alone states which DSH it runs on.
+  it('admits every supported DSH runtime and rejects unsupported ones in Starter engines.dsh', () => {
+    const enginesManifest = evaluatesEnginesDsh
+      ? starter
+      : { name: starter.name, version: starter.version, peerDependencies: { '@deepseek-ai/dsh-app-boot': starter.engines?.dsh ?? '' } }
+    for (const runtime of SUPPORTED_DSH_RUNTIMES) {
+      expect(evaluatePluginCompatibility(enginesManifest, {}, runtime), `engines.dsh admits ${runtime}`).toBeUndefined()
+    }
+    for (const runtime of UNSUPPORTED_DSH_RUNTIMES) {
+      expect(evaluatePluginCompatibility(enginesManifest, {}, runtime), `engines.dsh rejects ${runtime}`).toMatchObject({ name: 'dsh-mnemon', runtimeVersion: runtime })
+    }
+  })
+
   it('refuses the Starter on hosts it no longer supports', () => {
     for (const runtime of UNSUPPORTED_DSH_RUNTIMES) {
       expect(evaluatePluginCompatibility(starter, {}, runtime), `dsh-mnemon on DSH ${runtime}`).toMatchObject({ name: 'dsh-mnemon', runtimeVersion: runtime })
