@@ -167,6 +167,51 @@ export function memorySnapshotState(view: ComposableMemoryView | undefined, refr
   return cloneState(computed)
 }
 
+export interface BoundDocuments {
+  view: ComposableMemoryView
+  agent: HostAgent
+  source: string
+}
+
+export interface DocumentPrefix {
+  messageId: string
+  source: string
+  boundary: string
+  revision: string
+  text: string
+  ids: string[]
+}
+
+export function documentPrefix(
+  { view, agent, source }: BoundDocuments, messageId: string, boundary: string, previous?: DocumentPrefix,
+): DocumentPrefix | undefined {
+  const grants = view.readGrants.filter(grant => grant.sourceInstanceKey === source)
+  const fragments = view.projection.filter(fragment => fragment.sourceInstanceKey === source)
+  const grant = grants[0], fragment = fragments[0]
+  if (grants.length !== 1 || fragments.length !== 1 || fragment?.mode !== 'routed'
+    || routedSourceType(fragment.provenance) !== 'documents' || grant?.schema !== 'dsh-mnemon.documents/v1'
+    || grant.consistency !== 'namespace-pinned-live-read' || grant.id !== `${source}/grant/${grant.revision}`
+    || fragment.revision !== grant.revision || !record(grant.value)) return
+  const value = grant.value
+  const { documentIds: ids, archivedDocumentIds, workspaceRoot } = value
+  if (!stringList(ids) || !stringList(archivedDocumentIds) || typeof workspaceRoot !== 'string') return
+  const active = new Set(ids)
+  if (active.size !== ids.length || archivedDocumentIds.some(id => active.has(id))) return
+  if (previous !== undefined) {
+    if (source !== previous.source || ids.length <= previous.ids.length || !previous.ids.every(id => active.has(id))) return
+    const id = `${source}/grant/${previous.revision}`
+    const comparison = memorySnapshotState({
+      ...view,
+      projection: view.projection.map(item => item === fragment ? { ...item, revision: previous.revision, text: previous.text } : item),
+      readGrants: view.readGrants.map(item => item === grant
+        ? { ...item, id, revision: previous.revision, value: { ...value, documentIds: previous.ids } } : item),
+      routes: view.routes.map(route => route.readGrantId === grant.id ? { ...route, readGrantId: id } : route),
+    }, 'on-change', agent)
+    if (comparison?.boundary !== previous.boundary) return
+  }
+  return { messageId, source, boundary, revision: grant.revision, text: fragment.text, ids }
+}
+
 function isNonDecreasing(items: readonly string[]): boolean {
   for (let index = 1; index < items.length; index += 1) {
     if (items[index]! < items[index - 1]!) return false

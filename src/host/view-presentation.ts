@@ -125,8 +125,15 @@ function presentationIndex(view: ComposableMemoryView): ViewPresentationIndex {
   return built
 }
 
+const documentSearchSources = new WeakMap<MemoryWake, string>()
+
+export function documentSearchSource(wake: MemoryWake): string | undefined {
+  return documentSearchSources.get(wake)
+}
+
 function buildIndexedMemoryWake(view: ComposableMemoryView, bindings: MemoryWakeBindings = {}): MemoryWake {
   const idx = presentationIndex(view)
+  let documentSearchSource: string | undefined
   const offers: Array<{
     source: string
     cover?: string
@@ -140,7 +147,9 @@ function buildIndexedMemoryWake(view: ComposableMemoryView, bindings: MemoryWake
     let hasNamedRoute = false
     if (sourceRoutes !== undefined) {
       for (const route of sourceRoutes) {
-        if (bindings.routes?.[route.id]) hasNamedRoute = true
+        const tool = bindings.routes?.[route.id]
+        if (tool === 'mnemon_document_search') documentSearchSource = sourceInstanceKey
+        if (tool) hasNamedRoute = true
         else routes.push({ id: route.id, description: route.description, inputSchema: route.inputSchema })
       }
     }
@@ -184,13 +193,15 @@ function buildIndexedMemoryWake(view: ComposableMemoryView, bindings: MemoryWake
   if (namedText) textParts.push(namedText)
   if (routingText) textParts.push(routingText)
   if (availability) textParts.push(availability)
-  return {
+  const wake: MemoryWake = {
     viewId: view.id,
     viewDigest: view.digest,
     text: textParts.join('\n\n'),
     sections: idx.sections.map(section => ({ ...section })),
     ...(view.guidance === undefined ? {} : { guidance: view.guidance }),
   }
+  if (documentSearchSource !== undefined) documentSearchSources.set(wake, documentSearchSource)
+  return wake
 }
 
 function availableMemoryTools(agent?: HostAgent): ReadonlySet<string> | undefined {

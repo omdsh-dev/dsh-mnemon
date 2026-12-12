@@ -185,6 +185,8 @@ The setting applies to newly created subagents. Each child captures the current 
 
 **Snapshot refresh** on Runtime memory's settings page controls `runtimeMemory.snapshotRefresh`, which defaults to `on-change`. In `on-change` mode, open conversations project updated Runtime snapshots on the next turn after `USER.md` or `MEMORY.md` changes.
 
+With the default three-tier strategy, adding searchable Project Documents can leave the single visible snapshot in its original position. This preserves the prompt prefix when the rendered text, Runtime entries, branch visibility and other access boundaries are unchanged. The bound search tool uses the new turn's grant. This optimization is local to the live session. Archiving a document, losing access or resuming without proof of the earlier document set uses the usual snapshot checks.
+
 Choose **Freeze at session start** (`runtimeMemory.snapshotRefresh: session-start`) to decouple live memory storage from open conversation prefixes:
 
 - each open conversation keeps its initial Runtime snapshot fixed after the Source verifies that the projection and branch visibility are complete while storage changes in the same session, parallel sessions, or idle review (including routed Project Document and Memory Space revisions that do not alter routes, actions, or authority);
