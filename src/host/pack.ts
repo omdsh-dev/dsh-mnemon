@@ -279,7 +279,8 @@ export function parseRuntime(value: unknown, limits: RuntimeMemoryLimits = RUNTI
   const counts: Record<RuntimeMemoryTarget, number> = { user: 0, memory: 0 }
   const entries = source.entries.map((raw): RuntimeMemoryEntry => {
     const entry = record(raw)
-    if (typeof entry?.content !== 'string' || (entry.target !== 'memory' && entry.target !== 'user') || !(String(entry.importance) in IMPORTANCE_RANK)) {
+    if (typeof entry?.content !== 'string' || (entry.target !== 'memory' && entry.target !== 'user')
+      || typeof entry.importance !== 'string' || !Object.hasOwn(IMPORTANCE_RANK, entry.importance)) {
       throw new Error('runtime memories.json contains an invalid entry')
     }
     if (typeof entry.created_at !== 'string' || typeof entry.updated_at !== 'string') throw new Error('runtime memories.json contains invalid timestamps')

@@ -398,6 +398,24 @@ describe('Mnemon review ledger', () => {
     expect(JSON.parse(readFileSync(store.path(), 'utf8')).version).toBe(1)
   })
 
+  it('isolates cached proposals from caller edits across reads and subsequent writes', () => {
+    const root = temporary()
+    const store = ledger(root)
+    const input = structuredClone(proposal)
+    const created = store.create(input)
+    input.operations[0]!.oldText = 'Edited input'
+    created.machine.label = 'Edited creation result'
+    store.list()[0]!.status = 'accepted'
+    store.get(created.id)!.foreignMachines.push('Extra machine')
+    store.view().latest!.operations[0]!.reason = 'Edited view'
+    expect(store.view()).toMatchObject({ pending: 1, latest: { ...proposal, status: 'pending' } })
+
+    const updated = store.addOpinion(created.id, 'user', 'Keep this')
+    updated.opinions[0]!.text = 'Edited result'
+    store.decide(created.id, 'accepted')
+    expect(ledger(root).get(created.id)).toMatchObject({ ...proposal, status: 'accepted', opinions: [{ text: 'Keep this' }] })
+  })
+
   it('records opinions from the user and from an agent, and refuses an empty one', () => {
     const root = temporary()
     const store = ledger(root)

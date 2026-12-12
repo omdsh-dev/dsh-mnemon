@@ -1232,6 +1232,24 @@ describe('pack tombstones and sync origin', () => {
         .rejects.toThrow('runtime tombstones.json contains an invalid entry')
     })
 
+    it.each(['merge', 'replace'] as const)('rejects invalid importance before a runtime %s without touching local memory', async mode => {
+      const source = await machine('pack-invalid-importance')
+      await add(source, 'Incoming note')
+      const { base64 } = await source.manager.exportPack('runtime')
+      const path = 'payload/runtime/memories.json'
+      const file = packed(base64, path) as { entries: { importance: unknown }[] }
+      const target = await machine('pack-existing-memory')
+      await add(target, 'Local note')
+      const local = join(target.root, 'runtime', 'memories.json')
+      const before = readFileSync(local)
+      for (const importance of ['constructor', ['normal']]) {
+        file.entries[0]!.importance = importance
+        const invalid = forge(base64, path, JSON.stringify(file))
+        await expect(target.manager.importPack(invalid, { mode })).rejects.toThrow('runtime memories.json contains an invalid entry')
+        expect(readFileSync(local)).toEqual(before)
+      }
+    })
+
     it('refuses a Pack whose runtime index cannot be read', async () => {
       const source = await machine('pack-tombstone-broken-index')
       await add(source, 'Keep the changelog short')

@@ -151,18 +151,19 @@ type ClassifiedEvent =
     }
   | { kind: 'own' }
 
-type SurfaceNodeEntry = ClassifiedEvent & { seq: number; event: HostSessionEvent }
+type SurfaceNodeEntry = ClassifiedEvent & { seq: number }
 
 interface SurfaceCache {
-  maxSeq: number
-  maxEvent: HostSessionEvent
+  replaceGeneration: number
+  lastSeq: number
+  lastEvent: HostSessionEvent
   firstSeq: number
   firstEvent: HostSessionEvent
   prefixCount: number
   entries: Map<number, SurfaceNodeEntry>
 }
 
-const EMPTY_SURFACE: readonly SurfaceNodeEntry[] = []
+const EMPTY_SURFACE: ReadonlyMap<number, SurfaceNodeEntry> = new Map()
 const classifiedEvents = new WeakMap<HostSessionEvent, ClassifiedEvent | null>()
 const surfaceCaches = new WeakMap<HostSession, SurfaceCache>()
 
@@ -204,94 +205,47 @@ function sameEvent(left: HostSessionEvent | undefined, right: HostSessionEvent):
   return left.seq !== undefined && left.seq === right.seq && left.type === right.type
 }
 
-function sortedContains(nodes: readonly number[], limit: number, target: number): 'yes' | 'no' | 'unsorted' {
-  let low = 0
-  let high = limit - 1
-  while (low <= high) {
-    const middle = (low + high) >>> 1
-    const value = nodes[middle]!
-    if (middle > 0 && value <= nodes[middle - 1]!) return 'unsorted'
-    if (middle + 1 < limit && nodes[middle + 1]! <= value) return 'unsorted'
-    if (value === target) return 'yes'
-    if (value < target) low = middle + 1
-    else high = middle - 1
+function readMnemonSurface(session: HostSession): ReadonlyMap<number, SurfaceNodeEntry> {
+  const { nodes, replaceGeneration } = session.surface
+  if (nodes.length === 0) {
+    surfaceCaches.delete(session)
+    return EMPTY_SURFACE
   }
-  return 'no'
-}
+  const previous = surfaceCaches.get(session)
+  const cache = previous !== undefined && previous.replaceGeneration === replaceGeneration
+    && previous.prefixCount <= nodes.length
+    && sameEvent(session.eventAt(previous.firstSeq), previous.firstEvent)
+    && sameEvent(session.eventAt(previous.lastSeq), previous.lastEvent) ? previous : undefined
+  if (cache?.prefixCount === nodes.length) return cache.entries
 
-function fullScanMnemonSurface(session: HostSession, nodes: readonly number[]): readonly SurfaceNodeEntry[] {
-  const entries = new Map<number, SurfaceNodeEntry>()
-  let monotonic = true
-  let firstEvent: HostSessionEvent | undefined
+  const entries = cache?.entries ?? new Map<number, SurfaceNodeEntry>()
+  let firstEvent = cache?.firstEvent
   let lastEvent: HostSessionEvent | undefined
-  for (let index = 0; index < nodes.length; index += 1) {
+  for (let index = cache?.prefixCount ?? 0; index < nodes.length; index += 1) {
     const seq = nodes[index]!
-    if (index > 0 && seq <= nodes[index - 1]!) monotonic = false
-    const event = session.eventAt(seq)
-    if (index === 0) firstEvent = event
-    if (index === nodes.length - 1) lastEvent = event
-    const classified = classifySurfaceEvent(event)
-    if (classified !== null && event !== undefined) entries.set(seq, { ...classified, seq, event })
+    lastEvent = session.eventAt(seq)
+    if (index === 0) firstEvent = lastEvent
+    const classified = classifySurfaceEvent(lastEvent)
+    if (classified !== null) entries.set(seq, { ...classified, seq })
   }
-  if (monotonic && firstEvent !== undefined && lastEvent !== undefined) {
+  if (replaceGeneration !== undefined && firstEvent !== undefined && lastEvent !== undefined) {
     surfaceCaches.set(session, {
-      maxSeq: nodes[nodes.length - 1]!,
-      maxEvent: lastEvent,
-      firstSeq: nodes[0]!,
+      replaceGeneration,
+      firstSeq: cache?.firstSeq ?? nodes[0]!,
       firstEvent,
+      lastSeq: nodes[nodes.length - 1]!,
+      lastEvent,
       prefixCount: nodes.length,
       entries,
     })
   } else {
     surfaceCaches.delete(session)
   }
-  return entries.size === 0 ? EMPTY_SURFACE : [...entries.values()]
-}
-
-function readMnemonSurface(session: HostSession): readonly SurfaceNodeEntry[] {
-  const nodes = session.surface.nodes
-  if (nodes.length === 0) {
-    surfaceCaches.delete(session)
-    return EMPTY_SURFACE
-  }
-  const cache = surfaceCaches.get(session)
-  if (cache === undefined) return fullScanMnemonSurface(session, nodes)
-  if (!sameEvent(session.eventAt(cache.maxSeq), cache.maxEvent) || !sameEvent(session.eventAt(cache.firstSeq), cache.firstEvent)) {
-    return fullScanMnemonSurface(session, nodes)
-  }
-  let tailStart = nodes.length
-  while (tailStart > 0 && nodes[tailStart - 1]! > cache.maxSeq) {
-    if (tailStart < nodes.length && nodes[tailStart - 1]! >= nodes[tailStart]!) return fullScanMnemonSurface(session, nodes)
-    tailStart -= 1
-  }
-  if (tailStart > cache.prefixCount) return fullScanMnemonSurface(session, nodes)
-  if (tailStart > 0 && (nodes[0]! < cache.firstSeq || nodes[tailStart - 1]! > cache.maxSeq)) {
-    return fullScanMnemonSurface(session, nodes)
-  }
-  for (const seq of [...cache.entries.keys()]) {
-    const status = sortedContains(nodes, tailStart, seq)
-    if (status === 'unsorted') return fullScanMnemonSurface(session, nodes)
-    if (status === 'no') cache.entries.delete(seq)
-  }
-  let lastTailEvent: HostSessionEvent | undefined
-  for (let index = tailStart; index < nodes.length; index += 1) {
-    const seq = nodes[index]!
-    const event = session.eventAt(seq)
-    if (index === nodes.length - 1) lastTailEvent = event
-    const classified = classifySurfaceEvent(event)
-    if (classified !== null && event !== undefined) cache.entries.set(seq, { ...classified, seq, event })
-  }
-  if (nodes.length > tailStart) {
-    if (lastTailEvent === undefined) return fullScanMnemonSurface(session, nodes)
-    cache.maxSeq = nodes[nodes.length - 1]!
-    cache.maxEvent = lastTailEvent
-  }
-  cache.prefixCount = nodes.length
-  return cache.entries.size === 0 ? EMPTY_SURFACE : [...cache.entries.values()]
+  return entries
 }
 
 export function hasVisibleMnemonMessage(session: HostSession): boolean {
-  return readMnemonSurface(session).length > 0
+  return readMnemonSurface(session).size > 0
 }
 
 export interface MemorySnapshotOptions {
@@ -320,7 +274,7 @@ export function prepareMemorySnapshot(session: HostSession, text: string | undef
   const recalls: { seq: number; state: Bm25RecallState }[] = []
   const retiredMessages: number[] = []
   const snapshots: SurfaceSnapshot[] = []
-  for (const item of readMnemonSurface(session)) {
+  for (const item of readMnemonSurface(session).values()) {
     if (item.kind === 'bm25') {
       if (item.state === undefined) retiredMessages.push(item.seq)
       else recalls.push({ seq: item.seq, state: item.state })
@@ -378,20 +332,10 @@ export function prepareMemorySnapshot(session: HostSession, text: string | undef
     recall: recall.message,
     retire(turn, step) {
       if (stale.length === 0) return
-      const currentNodes = session.surface.nodes
-      if (currentNodes.length === 0) return
-      let visibleSet: Set<number> | undefined
-      const isVisible = (seq: number): boolean => {
-        if (visibleSet !== undefined) return visibleSet.has(seq)
-        if (stale.length <= 8) {
-          const hit = sortedContains(currentNodes, currentNodes.length, seq)
-          if (hit !== 'unsorted') return hit === 'yes'
-        }
-        visibleSet = new Set(currentNodes)
-        return visibleSet.has(seq)
-      }
+      const visible = readMnemonSurface(session)
+      const cache = surfaceCaches.get(session)
       for (const seq of stale) {
-        if (!isVisible(seq)) continue
+        if (!visible.has(seq)) continue
         if (session.append === undefined) throw new Error('DSH Session append is required to retire superseded memory snapshots')
         session.append('developer/message', {
           turn, step,
@@ -400,6 +344,10 @@ export function prepareMemorySnapshot(session: HostSession, text: string | undef
             source: { kind: MNEMON_PLUGIN_SOURCE, form: 'memory-snapshot-retired' },
           },
         }, { surfaceOp: { op: 'replace', startSeq: seq, endSeq: seq }, sourceEventSeqs: [seq] })
+        if (cache !== undefined) {
+          cache.entries.delete(seq)
+          cache.replaceGeneration += 1
+        }
       }
     },
   }

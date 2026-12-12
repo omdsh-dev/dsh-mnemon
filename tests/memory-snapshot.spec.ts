@@ -33,7 +33,9 @@ describe('memory snapshot surface updates', () => {
     const plan = (text: string | undefined, state?: MemorySnapshotState) => prepareMemorySnapshot(session as unknown as HostSession, text, state)
     const commit = (update: ReturnType<typeof prepareMemorySnapshot>) => {
       update.retire(1, 1)
-      if (update.message !== undefined) session.append('user/message', update.message as never, { surfaceOp: 'append' })
+      for (const message of [update.message, update.recall]) {
+        if (message !== undefined) session.append('user/message', message as never, { surfaceOp: 'append' })
+      }
     }
     return { session, append, plan, commit }
   }
@@ -77,6 +79,47 @@ describe('memory snapshot surface updates', () => {
     expect(JSON.stringify(f.session.deriveMessages())).toContain('Glacier deployment')
     update(undefined)
     expect(f.session.deriveMessages()).toEqual([keep.data])
+  })
+
+  it('withdraws the retained snapshot after a checkpoint replaces adjacent snapshot and BM25 messages', () => {
+    const f = fixture()
+    const session = f.session as unknown as HostSession
+    const user = (text: string) => f.append(text, { kind: 'user' }).data
+    const ordinary = [user('One'), user('Two'), user('Three')]
+    const view: Bm25View = {
+      view: {} as ComposableMemoryView, scope: 'f'.repeat(64),
+      memory: [{ key: 'c'.repeat(64), text: 'Glacier queue' }], documents: [],
+    }
+    f.commit(prepareMemorySnapshot(session, 'Original', state(), { recall: { view, query: 'Glacier', checkpoint: false } }))
+    expect(JSON.stringify(f.session.deriveMessages())).toContain('Glacier queue')
+    ordinary.push(user('Four'))
+    const latest = state(['a'.repeat(64), 'd'.repeat(64)])
+    f.commit(prepareMemorySnapshot(session, 'Private update', latest, {
+      recall: { view, query: undefined, checkpoint: false },
+    }))
+    ordinary.push(user('Five'))
+    f.commit(prepareMemorySnapshot(session, 'Private update', latest, {
+      checkpoint: true, recall: { view: { ...view, memory: [] }, query: undefined, checkpoint: true },
+    }))
+    const retained = JSON.stringify(f.session.deriveMessages())
+    expect(retained).not.toContain('Glacier queue')
+    expect(retained).toContain('Private update')
+    f.commit(f.plan(undefined))
+    expect(f.session.deriveMessages()).toEqual(ordinary)
+  })
+
+  it('detects a replacement in the middle of an otherwise unchanged surface', () => {
+    const f = fixture()
+    const first = f.append('Before', { kind: 'user' })
+    const middle = f.append('Middle', { kind: 'user' })
+    const last = f.append('After', { kind: 'user' })
+    const replacement = f.plan('Private snapshot', state()).message!
+    f.session.append('user/message', replacement as never, {
+      surfaceOp: { op: 'replace', startSeq: middle.seq, endSeq: middle.seq }, sourceEventSeqs: [middle.seq],
+    })
+    expect(f.plan('Private snapshot', state()).message).toBeUndefined()
+    f.commit(f.plan(undefined))
+    expect(f.session.deriveMessages()).toEqual([first.data, last.data])
   })
 
   it('keeps the existing two-title BM25 limit when index push is off', () => {

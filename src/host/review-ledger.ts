@@ -132,12 +132,12 @@ export class MnemonReviewLedger {
   }
 
   list(): MnemonReviewEntry[] {
-    return [...this.snapshot().entries]
+    return structuredClone([...this.snapshot().entries])
   }
 
   view(): MnemonReviewLedgerView {
     const current = this.snapshot()
-    const entries = [...current.entries]
+    const entries = structuredClone([...current.entries])
     const latest = entries[0]
     return {
       path: this.ledgerPath,
@@ -148,7 +148,7 @@ export class MnemonReviewLedger {
   }
 
   get(id: string): MnemonReviewEntry | undefined {
-    return this.snapshot().byId.get(id)
+    return structuredClone(this.snapshot().byId.get(id))
   }
 
   create(input: { title: string; summary: string; machine: { id: string; label: string }; foreignMachines: string[]; operations: MnemonReviewEntry['operations'] }): MnemonReviewEntry {
@@ -163,11 +163,11 @@ export class MnemonReviewLedger {
         summary: text(input.summary),
         machine: { id: text(input.machine.id, 120), label: text(input.machine.label, 200) },
         foreignMachines: strings(input.foreignMachines, 32),
-        operations: input.operations,
+        operations: structuredClone(input.operations),
         opinions: [],
       }
       this.save([entry, ...this.snapshot().entries])
-      return entry
+      return structuredClone(entry)
     })
   }
 
@@ -215,7 +215,7 @@ export class MnemonReviewLedger {
       const next = { ...change(entries[index]!), updatedAt: new Date().toISOString() }
       entries[index] = next
       this.save(entries)
-      return next
+      return structuredClone(next)
     })
   }
 

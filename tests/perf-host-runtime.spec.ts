@@ -62,6 +62,7 @@ function countObjectReads<T extends object>(item: T, keys: ReadonlySet<string>, 
 function createSurfaceSession() {
   const events: HostSessionEvent[] = []
   let visible: number[] = []
+  let replaceGeneration = 0
   let eventAtCalls = 0
   let maxPageSpan = 0
   const appendEvent = (
@@ -85,7 +86,11 @@ function createSurfaceSession() {
       visible = [...visible, seq]
     } else if (typeof options?.surfaceOp === 'object' && options.surfaceOp.op === 'replace') {
       const { startSeq, endSeq } = options.surfaceOp
-      visible = visible.filter(node => node < startSeq || node > endSeq)
+      const start = visible.indexOf(startSeq)
+      const end = visible.indexOf(endSeq)
+      if (start < 0 || end < start) throw new Error('Invalid surface replacement range')
+      visible.splice(start, end - start + 1, seq)
+      replaceGeneration += 1
     }
     return event
   }
@@ -101,6 +106,7 @@ function createSurfaceSession() {
     },
     surface: {
       get nodes() { return visible },
+      get replaceGeneration() { return replaceGeneration },
     },
     append: appendEvent,
   }
