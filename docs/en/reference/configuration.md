@@ -401,7 +401,8 @@ External service settings, Memory Space scope settings, and secrets are stored i
 config.cliPath
   -> executable MNEMON_CLI_PATH
   -> each PATH directory
-  -> Windows: GOBIN/mnemon.exe
+  -> Windows: pnpm global-bin-dir, npm prefix
+              GOBIN/mnemon.exe
               first GOPATH/bin/mnemon.exe, or ~/go/bin/mnemon.exe
               %LOCALAPPDATA%/Programs/mnemon/mnemon.exe
               %ProgramFiles%/mnemon/mnemon.exe

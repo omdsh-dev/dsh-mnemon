@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { join, parse } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 
 export interface ProcessResult {
@@ -102,3 +104,35 @@ export const runProcess: ProcessRunner = (command, args, options) => new Promise
   if (options.signal?.aborted === true) abort()
   else options.signal?.addEventListener('abort', abort, { once: true })
 })
+
+function directory(raw?: string): string | undefined {
+  if (!raw) return
+  let value = raw.trim()
+  if (value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1).replaceAll('\\\\', '\\')
+  else if (value.startsWith("'") && value.endsWith("'")) value = value.slice(1, -1)
+  if (/[\x00-\x1f]/u.test(value)) return
+  return /^[a-z]:[\\/]/iu.test(value) || parse(value).root === '/' ? value : undefined
+}
+
+function settings(file: string): string {
+  try { return readFileSync(file, 'utf8') } catch { return '' }
+}
+
+export function configuredWindowsBins(env: NodeJS.ProcessEnv, home: string): string[] {
+  const variables = new Map(Object.entries(env).map(([key, value]) => [key.toUpperCase(), value]))
+  const get = (name: string) => directory(variables.get(name))
+  const user = settings(get('NPM_CONFIG_USERCONFIG') ?? join(home, '.npmrc'))
+  const xdg = get('XDG_CONFIG_HOME')
+  const pnpm = get('PNPM_CONFIG_HOME') ?? (xdg
+    ? join(xdg, 'pnpm')
+    : join(get('LOCALAPPDATA') ?? join(home, 'AppData', 'Local'), 'pnpm', 'config'))
+  const globalBin = /^[ \t]*global-bin-dir[ \t]*=[ \t]*(.+)$/imu
+  const prefix = /^[ \t]*prefix[ \t]*=[ \t]*(.+)$/imu
+  const nvm = get('NVM_SYMLINK')
+  const global = get('NPM_CONFIG_GLOBALCONFIG') ?? (nvm && join(nvm, 'etc', 'npmrc'))
+  const pnpmBin = get('PNPM_CONFIG_GLOBAL_BIN_DIR') ?? get('NPM_CONFIG_GLOBAL_BIN_DIR')
+    ?? directory(settings(join(pnpm, 'config.yaml')).match(/^globalBinDir:[ \t]*(.+)$/mu)?.[1])
+    ?? directory(user.match(globalBin)?.[1]) ?? directory(settings(join(pnpm, 'rc')).match(globalBin)?.[1])
+  const npmBin = get('NPM_CONFIG_PREFIX') ?? directory(user.match(prefix)?.[1]) ?? (global && directory(settings(global).match(prefix)?.[1]))
+  return [pnpmBin, npmBin].filter((path): path is string => path !== undefined)
+}
