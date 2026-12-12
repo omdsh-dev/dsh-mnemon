@@ -1650,7 +1650,10 @@ describe('malformed completion result host (#772)', () => {
     required: ['content', 'notes', 'changes'],
   }
 
-  it('recovers a skill draft after an extra trailing brace following files[] and keeps repeated failures bounded', async () => {
+  it.each([
+    { error: 'an extra trailing brace following files[]', hint: 'extra trailing character after valid JSON', malformed: (json: string) => `${json}}` },
+    { error: 'a missing separator inside result', hint: 'comma between properties', malformed: (json: string) => json.replace(',"notes"', '"notes"') },
+  ])('recovers a skill draft after $error and keeps repeated failures bounded', async ({ hint, malformed }) => {
     const recovered = await host(async function* (options, call) {
       const system = JSON.stringify(options.messages.filter(message => message.role === 'system'))
       const requestId = system.match(/requestId `([^`]+)`/u)?.[1]
@@ -1665,14 +1668,16 @@ describe('malformed completion result host (#772)', () => {
         },
       })
       if (call === 1) {
-        const malformed = `${valid}}`
+        const invalid = malformed(valid)
         const id = 'call-1' as Extract<StreamChunk, { type: 'tool-call-delta' }>['id']
         yield { type: 'block-start', index: 0, blockType: 'tool-call' }
-        yield { type: 'tool-call-delta', index: 0, id, name: 'mnemon_subagent_result', argumentsDelta: malformed }
-        throw new LlmError(
-          `Tool call "mnemon_subagent_result": Unexpected non-whitespace character after JSON at position ${valid.length} (line 1 column ${valid.length + 1})\n\nReceived arguments:\n${malformed}`,
-          'MALFORMED_RESPONSE',
-        )
+        yield { type: 'tool-call-delta', index: 0, id, name: 'mnemon_subagent_result', argumentsDelta: invalid }
+        try {
+          JSON.parse(invalid)
+        } catch (error) {
+          throw new LlmError(`Tool call "mnemon_subagent_result": ${(error as Error).message}\n\nReceived arguments:\n${invalid}`, 'MALFORMED_RESPONSE')
+        }
+        throw new Error('expected invalid result JSON')
       }
       const id = `call-${call}` as Extract<StreamChunk, { type: 'tool-call-delta' }>['id']
       yield { type: 'block-start', index: 0, blockType: 'tool-call' }
@@ -1691,7 +1696,7 @@ describe('malformed completion result host (#772)', () => {
       new AbortController().signal,
     )
     expect(recovered.seen).toHaveLength(2)
-    expect(JSON.stringify(recovered.seen[1]!.messages)).toContain('extra trailing character after valid JSON')
+    expect(JSON.stringify(recovered.seen[1]!.messages)).toContain(hint)
     expect(result.structured).toEqual({
       content: '---\nname: bundle-skill\ndescription: Bundle skill.\n---\n',
       notes: 'Updated supporting yaml.',
