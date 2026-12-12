@@ -10,6 +10,7 @@ export const CONTINUATION_TEXT = 'Continue from the tool results above.'
 const NO_USER_QUERY = /no user query found in messages/iu
 const MALFORMED_RESULT = /^Tool call "mnemon_subagent_result": /u
 const TRAILING_JSON_CHARACTER = /\bunexpected non-whitespace character after json\b/iu
+const MISSING_PROPERTY_SEPARATOR = /\bexpected ',' or '\}' after property value\b/iu
 const DIRECT_RUN_CODE_HINT = /\bonly `?run_code`? is callable directly\b|\btools you can call directly:\s*run_code\b|\bcall it (?:inside|through|via)\s+run_code\b|\bfrom inside a `?run_code`? program\b/iu
 const MAX_PTC_DIRECT_CALL_HINTS = 2
 export const RESULT_RETRY_TEXT = 'The model adapter rejected the mnemon_subagent_result arguments before executing the call. Submit only the result again, using the same requestId and the required result schema. Use complete valid JSON: after the last value in result, write one closing brace for result and one more for the outer arguments object (when result ends with an array, end with ]}}, never ]} or ]}}}). Do not repeat completed writes or other work. Do not return a plain-text answer.'
@@ -17,6 +18,9 @@ export const RESULT_RETRY_TRAILING_TEXT = 'The model adapter rejected the mnemon
 
 function resultRetryText(failureMessage: string): string {
   const header = failureMessage.split(/\r?\n/u, 1)[0] ?? ''
+  if (MISSING_PROPERTY_SEPARATOR.test(header)) {
+    return 'The model adapter rejected the mnemon_subagent_result arguments before executing the call. Submit only the result again, using the same requestId and the required result schema. Use a comma between properties of the same JSON object. Close each nested object with } before continuing its parent, then close both result and the outer arguments object. Do not repeat completed writes or other work. Do not return a plain-text answer.'
+  }
   return TRAILING_JSON_CHARACTER.test(header) ? RESULT_RETRY_TRAILING_TEXT : RESULT_RETRY_TEXT
 }
 
@@ -95,7 +99,8 @@ function continueAfterRefusal(agent: HostAgent, options?: ContinuationTurnOption
       if ((payload.failure?.code === 'MALFORMED_RESPONSE' || payload.failure?.code === 'INVALID_TOOL_ARGUMENTS') && MALFORMED_RESULT.test(failureMessage)) {
         if (retriedResult) return next()
         retriedResult = true
-        session.append('user/message', createPluginMessage(resultRetryText(failureMessage), 'instructions'), { surfaceOp: 'append' })
+        const ptc = allowedPtc.has(resultToolName) ? ` Call await tools.${resultToolName}({ requestId, result }) inside run_code.` : ''
+        session.append('user/message', createPluginMessage(resultRetryText(failureMessage) + ptc, 'instructions'), { surfaceOp: 'append' })
         return { kind: 'retry' }
       }
       if (payload.step < 2 || retried.has(step)

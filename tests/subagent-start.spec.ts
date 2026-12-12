@@ -533,14 +533,14 @@ describe('continuation turns for delegated children', () => {
   const live = new AbortController().signal
   const refusal = { message: 'SERVER: no user query found in messages', code: 'SERVER_ERROR' }
 
-  async function started() {
+  async function started(options?: Parameters<typeof startWithContinuationTurns>[3]) {
     const h = host()
     const parent = agent('parent').value
     const child = agent('child')
     const value = await startWithContinuationTurns(h.value, parent, async () => {
       h.created(child.value, parent)
       return run('child', child.value)
-    })
+    }, options)
     return { h, parent, child, run: value }
   }
 
@@ -558,6 +558,27 @@ describe('continuation turns for delegated children', () => {
     expect(RESULT_RETRY_TEXT).not.toContain('including every final brace and bracket')
     for (const step of [1, 2]) await child.requestError()({ turn: 1, step, failure, signal: live }, next)
     expect(next).toHaveBeenCalledTimes(2)
+    expect(child.append).toHaveBeenCalledOnce()
+  })
+
+  it('repairs a missing property separator once through the PTC result binding (#820)', async () => {
+    const { child } = await started({ ptcTools: ['mnemon_subagent_result'] })
+    const next = vi.fn(async () => undefined)
+    const failure = {
+      code: 'MALFORMED_RESPONSE',
+      message: `Tool call "mnemon_subagent_result": Expected ',' or '}' after property value in JSON at position 52 (line 1 column 53)\n\nReceived arguments:\n{"private":"Unexpected non-whitespace character after JSON"}`,
+    }
+    expect(await child.requestError()({ turn: 1, step: 2, failure, signal: live }, next)).toEqual({ kind: 'retry' })
+    const block = (child.append.mock.calls[0]![1] as HostUserMessage).content[0]!
+    const hint = block.type === 'text' ? block.text : ''
+    expect(hint).toContain('comma between properties')
+    expect(hint).toContain('same requestId')
+    expect(hint).toContain('Do not repeat completed writes')
+    expect(hint).toContain('await tools.mnemon_subagent_result')
+    expect(hint).toContain('run_code')
+    expect(hint).not.toContain('private')
+    await child.requestError()({ turn: 1, step: 3, failure, signal: live }, next)
+    expect(next).toHaveBeenCalledOnce()
     expect(child.append).toHaveBeenCalledOnce()
   })
 
