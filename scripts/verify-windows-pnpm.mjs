@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { findMnemonCommand, resolveMnemonInvocation } from '../plugins/dsh-mnemon-source-memory-spaces/src/native-cli.ts'
+import { findMnemonCommand, resolveMnemonInvocation } from '../plugins/dsh-mnemon-source-memory-spaces/lib/native-cli.js'
 import { resolveByteRoverInvocation } from '../plugins/dsh-mnemon-provider-byterover/src/cli.ts'
 
 assert.equal(process.platform, 'win32', 'Run this acceptance check on Windows')
