@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -497,8 +498,9 @@ export async function publishRelease(plan, artifacts, run = npm, {
 }
 
 async function verifyInstalledPackages(directory, packages) {
+  const fromStarter = createRequire(join(directory, 'node_modules', starterName, 'package.json'))
   for (const { manifest: { name, version } } of packages) {
-    const installed = JSON.parse(await readFile(join(directory, 'node_modules', name, 'package.json'), 'utf8'))
+    const installed = JSON.parse(await readFile(fromStarter.resolve(`${name}/package.json`), 'utf8'))
     assert.equal(installed.version, version, `${name}: installed version differs from the frozen composition`)
   }
 }
