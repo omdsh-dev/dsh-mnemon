@@ -15,6 +15,7 @@ import type { DocumentSnapshot } from 'dsh-mnemon-source-documents/contracts'
 import type { HostAgent, HostContextShape } from '../src/host/dsh.ts'
 import type { Config } from '../src/host/protocol.ts'
 import { MnemonLifecycle } from '../src/host/lifecycle.ts'
+import { createRuntimeGraph } from '../src/host/runtime.ts'
 import { MnemonSubagentCoordinator } from '../src/host/subagent.ts'
 import { registerTools } from '../src/host/tools.ts'
 import { compositionFixture } from './fixtures/composition.ts'
@@ -505,3 +506,106 @@ it('applies live write confirmation to an already-pinned View (#140)', async () 
     expect(await f.graph.source('runtime').read('snapshot')).toMatchObject({ entries: [] })
   } finally { await f.dispose() }
 })
+
+it('resumes an excluded workspace conversation before Source tools initialize and hides them once ready (#830)', async () => {
+  const f = await compositionFixture({ idleReview: { enabled: false } })
+  const sessionsRoot = join(f.root, 'sessions')
+  const sessionId = SessionId('excluded-resume-830')
+  const requests: Array<{ sessionId: string; tools: string[] }> = []
+  const mountHost = async (initialReady?: Promise<unknown>) => {
+    const ctx = new Context()
+    let stop: (() => void) | undefined
+    let stopTools: (() => void) | undefined
+    let coordinator: MnemonSubagentCoordinator | undefined
+    const dispose = async () => { stop?.(); stopTools?.(); coordinator?.dispose(); await ctx.fiber.dispose() }
+    try {
+      await ctx.plugin(LlmRuntime)
+      await loadSessionStore(ctx)
+      await ctx.plugin(JsonlSessionPersistence, { root: sessionsRoot, compression: 'none' })
+      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.plugin(SystemPrompt)
+      await loadTools(ctx)
+      await ctx.plugin(AgentRegistry)
+      await loadAgentLoop(ctx)
+      await loadWorkingDirectory(ctx)
+      await ctx.plugin(SubagentRuntime)
+      ctx.tools.register({
+        name: 'fixture_echo',
+        description: 'Synthetic ordinary host tool.',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+        output: { schema: { type: 'object', additionalProperties: true }, render: () => [{ type: 'text', text: 'ok' }] },
+        execute: async () => ({ ok: true }),
+      })
+      ctx.llm.registerAdapter(['mock'], new ScriptedAdapter(options => {
+        requests.push({ sessionId: String(options.sessionId), tools: (options.tools ?? []).map(tool => tool.name) })
+        return 'Completed ordinary turn.'
+      }))
+      const host = ctx as unknown as HostContextShape
+      coordinator = new MnemonSubagentCoordinator(host.subagents, f.live, host)
+      const lifecycle = new MnemonLifecycle(host, coordinator, f.live.config, f.live)
+      stop = lifecycle.start()
+      stopTools = registerTools(host, f.live, coordinator, f.extensions, initialReady)
+      return { ctx, dispose }
+    } catch (error) { await dispose(); throw error }
+  }
+  let first: Awaited<ReturnType<typeof mountHost>> | undefined
+  let second: Awaited<ReturnType<typeof mountHost>> | undefined
+  let resumed: Awaited<ReturnType<Context['agents']['resume']>> | undefined
+  try {
+    first = await mountHost()
+    const created = await first.ctx.agents.create({
+      sessionId,
+      meta: { cwd: f.workspace },
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    created.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Initial synthetic turn.' }], source: { kind: 'user' } }))
+    await created.agent.whenIdle()
+    await created.dispose()
+    await first.dispose()
+    first = undefined
+
+    f.config.excludedWorkspaces = [f.workspace]
+    const initialReady = Promise.withResolvers<void>()
+    second = await mountHost(initialReady.promise)
+    resumed = await second.ctx.agents.resume({
+      resumeSessionId: sessionId,
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    resumed.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Continue after restart before Sources finish loading.' }], source: { kind: 'user' } }))
+    await resumed.agent.whenIdle()
+    expect(requests).toHaveLength(2)
+    expect(requests.at(-1)?.tools).toContain('fixture_echo')
+    expect(requests.at(-1)?.tools.some(name => name.startsWith('mnemon_'))).toBe(false)
+
+    initialReady.resolve()
+    await initialReady.promise
+    await Promise.resolve()
+    expect(second.ctx.tools.get('mnemon_recall')).toBeDefined()
+
+    resumed.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Continue after Sources finish loading.' }], source: { kind: 'user' } }))
+    await resumed.agent.whenIdle()
+    expect(requests).toHaveLength(3)
+    expect(requests.at(-1)?.tools).toContain('fixture_echo')
+    expect(requests.at(-1)?.tools.some(name => name.startsWith('mnemon_'))).toBe(false)
+
+    await f.releases[2]!()
+    f.live.swap(createRuntimeGraph({ ...f.config, excludedWorkspaces: [] }, f.workspace, f.extensions))
+    resumed.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Continue after removing exclusion with Memory Spaces disabled.' }], source: { kind: 'user' } }))
+    await resumed.agent.whenIdle()
+    expect(requests).toHaveLength(4)
+    expect(requests.at(-1)?.tools).toContain('mnemon_runtime_memory')
+    expect(requests.at(-1)?.tools).not.toContain('mnemon_recall')
+
+    f.live.swap(createRuntimeGraph({ ...f.config, excludedWorkspaces: [f.workspace] }, f.workspace, f.extensions))
+    resumed.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Continue after re-excluding with Memory Spaces disabled.' }], source: { kind: 'user' } }))
+    await resumed.agent.whenIdle()
+    expect(requests).toHaveLength(5)
+    expect(requests.at(-1)?.tools).toContain('fixture_echo')
+    expect(requests.at(-1)?.tools.some(name => name.startsWith('mnemon_'))).toBe(false)
+  } finally {
+    await resumed?.dispose()
+    await second?.dispose()
+    await first?.dispose()
+    await f.dispose()
+  }
+}, 20_000)
