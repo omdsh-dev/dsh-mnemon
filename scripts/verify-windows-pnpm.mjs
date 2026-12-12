@@ -40,6 +40,17 @@ try {
   const args = ['literal & | > < ^ %PATH% !bang! $value `command` "quoted"\nsecond line']
   const mnemon = findMnemonCommand({}, { env })
   assert.equal(mnemon, join(bin, 'mnemon.cmd'))
+  const config = join(scratch, 'pnpm config')
+  mkdirSync(config)
+  writeFileSync(join(config, 'rc'), 'global-bin-dir=' + bin)
+  const custom = { PATH: '', PNPM_CONFIG_HOME: config, NPM_CONFIG_USERCONFIG: join(scratch, '.npmrc') }
+  assert.equal(findMnemonCommand({}, { env: custom }), mnemon)
+  assert.deepEqual(resolveByteRoverInvocation('brv', args, custom, cwd).args, resolveByteRoverInvocation('brv', args, env, cwd).args)
+  const switched = { PATH: '', NVM_SYMLINK: join(scratch, 'node'), NPM_CONFIG_USERCONFIG: custom.NPM_CONFIG_USERCONFIG }
+  mkdirSync(join(switched.NVM_SYMLINK, 'etc'), { recursive: true })
+  writeFileSync(join(switched.NVM_SYMLINK, 'etc', 'npmrc'), 'prefix=' + bin)
+  assert.equal(findMnemonCommand({}, { env: switched }), mnemon)
+  assert.deepEqual(resolveByteRoverInvocation('brv', args, switched, cwd).args, resolveByteRoverInvocation('brv', args, env, cwd).args)
   for (const invocation of [resolveMnemonInvocation(mnemon, args, env), resolveByteRoverInvocation('brv', args, env, cwd)]) {
     assert.equal(invocation.command, process.execPath)
     const output = execFileSync(invocation.command, invocation.args, { cwd, env: invocation.env, encoding: 'utf8', timeout: 10_000 })

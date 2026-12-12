@@ -401,7 +401,8 @@ Mnemon Native 通过 `data/<store>/mnemon.db` 与其他 Mnemon-enabled Agent 原
 config.cliPath
   -> executable MNEMON_CLI_PATH
   -> each PATH directory
-  -> Windows: GOBIN/mnemon.exe
+  -> Windows: pnpm global-bin-dir, npm prefix
+              GOBIN/mnemon.exe
               first GOPATH/bin/mnemon.exe, or ~/go/bin/mnemon.exe
               %LOCALAPPDATA%/Programs/mnemon/mnemon.exe
               %ProgramFiles%/mnemon/mnemon.exe

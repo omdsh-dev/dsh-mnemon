@@ -66,6 +66,28 @@ describe('Windows npm ByteRover launcher', () => {
     expect(resolveByteRoverInvocation(f.shim, ['status'], env).args).toEqual([f.launcher, 'status'])
   })
 
+  it('discovers global pnpm and npm settings without using a project rc file (#821)', () => {
+    const f = fixture()
+    const stale = fixture()
+    const cwd = join(stale.root, 'project')
+    const config = join(stale.root, 'pnpm', 'config')
+    mkdirSync(cwd)
+    mkdirSync(config, { recursive: true })
+    writeFileSync(join(cwd, '.npmrc'), 'prefix=' + f.root)
+    const env = { PATH: '', LOCALAPPDATA: stale.root, PNPM_HOME: stale.root, npm_config_userconfig: join(stale.root, 'user.rc') }
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    const resolve = () => resolveByteRoverInvocation('brv', [], env, cwd).args[0]
+    expect(resolve()).toBe(stale.launcher)
+    writeFileSync(join(config, 'rc'), 'global-bin-dir=' + f.root)
+    expect(resolve()).toBe(f.launcher)
+    writeFileSync(join(config, 'config.yaml'), 'globalBinDir: ' + JSON.stringify(stale.root))
+    expect(resolve()).toBe(stale.launcher)
+    rmSync(config, { recursive: true })
+    writeFileSync(env.npm_config_userconfig, 'prefix=' + f.root)
+    expect(resolve()).toBe(f.launcher)
+    expect(resolveByteRoverInvocation('brv', [], { ...env, PATH: stale.root }, cwd).args[0]).toBe(stale.launcher)
+  })
+
   it.each(['default', 'bare-cmd', 'explicit'] as const)('runs the %s npm shim through Node with literal query and curate arguments', async mode => {
     const f = fixture()
     vi.stubEnv('PATH', f.root)

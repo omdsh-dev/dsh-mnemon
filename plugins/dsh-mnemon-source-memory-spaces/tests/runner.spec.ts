@@ -147,6 +147,18 @@ describe('Mnemon CLI discovery', () => {
     })).toBe(expected)
   })
 
+  it('prefers the configured package bin over guessed locations while preserving PATH (#821)', () => {
+    const home = temporaryDirectory()
+    writeFileSync(join(home, '.npmrc'), 'global-bin-dir="D:\\custom pnpm"\nprefix=E:\\npm\n')
+    const options = { platform: 'win32' as const, home, isExecutable: (path: string) => path.endsWith('.exe') }
+    const find = (env: NodeJS.ProcessEnv) => findMnemonCommand({}, { ...options, env })
+    expect(find({})).toBe('D:\\custom pnpm\\mnemon.exe')
+    expect(find({ npm_config_global_bin_dir: 'F:\\new' })).toBe('F:\\new\\mnemon.exe')
+    expect(find({ Path: 'C:\\path' })).toBe('C:\\path\\mnemon.exe')
+    writeFileSync(join(home, '.npmrc'), 'global-bin-dir=relative\nprefix=E:\\npm\n')
+    expect(find({})).toBe('E:\\npm\\mnemon.exe')
+  })
+
   it('rejects a directory and accepts a regular .exe file on Windows', () => {
     const root = temporaryDirectory()
     const directory = join(root, 'directory.exe')

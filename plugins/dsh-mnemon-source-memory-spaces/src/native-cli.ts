@@ -2,6 +2,7 @@ import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, posix, resolve, win32 } from 'node:path'
+import { configuredWindowsBins } from './providers/process.ts'
 
 interface NpmManifest { name?: string; version?: string; bin?: string | { mnemon?: string }; optionalDependencies?: Record<string, string> }
 function manifest(path: string): NpmManifest | undefined {
@@ -125,7 +126,7 @@ export function isMnemonExecutable(path: string, platform = process.platform): b
 }
 
 function windowsCommonCliPaths(env: NodeJS.ProcessEnv, home: string): string[] {
-  const candidates: string[] = []
+  const candidates = configuredWindowsBins(env, home).flatMap(bin => [win32.join(bin, 'mnemon.exe'), win32.join(bin, 'mnemon.cmd')])
   const goBin = envValue(env, 'GOBIN', 'win32')?.trim()
   if (goBin !== undefined && win32.isAbsolute(goBin)) candidates.push(win32.join(goBin, 'mnemon.exe'))
 
@@ -164,7 +165,11 @@ function commonCliPaths(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home:
 }
 
 const MNEMON_COMMAND_CACHE_TTL_MS = 5_000
-const WINDOWS_CACHE_ENV_KEYS = ['GOBIN', 'GOPATH', 'LOCALAPPDATA', 'ProgramFiles', 'PNPM_HOME', 'APPDATA', 'NVM_SYMLINK'] as const
+const PACKAGE_BIN_ENV_KEYS = [
+  'PNPM_CONFIG_GLOBAL_BIN_DIR', 'NPM_CONFIG_GLOBAL_BIN_DIR', 'NPM_CONFIG_PREFIX', 'NPM_CONFIG_USERCONFIG',
+  'NPM_CONFIG_GLOBALCONFIG', 'PNPM_CONFIG_HOME', 'XDG_CONFIG_HOME',
+] as const
+const WINDOWS_CACHE_ENV_KEYS = ['GOBIN', 'GOPATH', 'LOCALAPPDATA', 'ProgramFiles', 'PNPM_HOME', 'APPDATA', 'NVM_SYMLINK', ...PACKAGE_BIN_ENV_KEYS] as const
 
 interface CachedMnemonCommand {
   found: string | undefined
