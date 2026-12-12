@@ -2431,4 +2431,102 @@ describe('Mnemon DSH lifecycle integration', () => {
     expect(readSession).not.toHaveBeenCalled()
     expect(disposed).toBe(true)
   })
+
+  it('restricts only registered global memory tools for excluded workspaces and refreshes on tools/change (#830)', () => {
+    const listeners = new Map<string, Set<(...args: never[]) => unknown>>()
+    const emit = (name: string, payload?: unknown) => {
+      for (const listener of [...(listeners.get(name) ?? [])]) (listener as (arg?: unknown) => void)(payload)
+    }
+    const globalTools = new Set<string>()
+    const restrictions: Array<{ active: boolean; filter: { allow?: string[]; deny?: string[] } }> = []
+    const agent = {
+      id: 'excluded-ptc-agent',
+      status: 'idle' as const,
+      session: { header: { cwd: '/excluded' }, snapshotEvents: () => [], eventAt: () => undefined, surface: { nodes: [] } },
+      ctx: {
+        on: vi.fn(() => () => undefined),
+        get: vi.fn(() => undefined),
+        effect: vi.fn((callback: () => (() => unknown) | void) => {
+          const cleanup = callback()
+          return () => cleanup?.()
+        }),
+        tools: {
+          setRoot: () => () => undefined,
+          get: (name: string) => name === 'run_code' ? { name } : undefined,
+          registered: (name: string) => globalTools.has(name) ? { name } : undefined,
+          guard: vi.fn(() => () => undefined),
+          restrict: vi.fn((filter: { allow?: string[]; deny?: string[] }) => {
+            const unknown = [...(filter.allow ?? []), ...(filter.deny ?? [])].filter(name => !globalTools.has(name))
+            if (unknown.length > 0) throw new Error(`tools.restrict() names unknown global tools ${unknown.join(', ')}`)
+            const entry = { active: true, filter }
+            restrictions.push(entry)
+            emit('tools/change')
+            return () => {
+              entry.active = false
+              emit('tools/change')
+            }
+          }),
+        },
+      },
+      followup: vi.fn(),
+      steer: vi.fn(),
+      inject: vi.fn(),
+      cancel: vi.fn(),
+    } as unknown as HostAgent
+    const ctx = {
+      agents: { get: () => agent, list: () => [agent], roots: () => [agent] },
+      subagents: { rootOf: (candidate: HostAgent) => candidate, getProvider: () => undefined },
+      get: () => undefined,
+      on: (name: string, listener: (...args: never[]) => unknown) => {
+        const set = listeners.get(name) ?? new Set()
+        set.add(listener)
+        listeners.set(name, set)
+        return () => set.delete(listener)
+      },
+    }
+    let excluded = true
+    const onChangedListeners = new Set<() => void>()
+    const runtimeSource = {
+      memoryParticipation: () => ({ excluded }),
+      onChanged: (listener: () => void) => {
+        onChangedListeners.add(listener)
+        return () => onChangedListeners.delete(listener)
+      },
+    }
+    const lifecycle = new MnemonLifecycle(ctx as never, { snapshot: () => ({}), isFinishedTask: () => false } as never, resolveConfig({}), runtimeSource as never)
+    const stop = lifecycle.start()
+    try {
+      expect(restrictions).toEqual([])
+
+      globalTools.add('mnemon_subagent_result')
+      globalTools.add('mnemon_view_route')
+      emit('tools/change')
+      expect(restrictions.filter(entry => entry.active).map(entry => entry.filter)).toEqual([
+        { deny: ['mnemon_view_route', 'mnemon_subagent_result'] },
+      ])
+
+      globalTools.add('mnemon_recall')
+      emit('tools/change')
+      expect(restrictions.filter(entry => entry.active).map(entry => entry.filter)).toEqual([
+        { deny: ['mnemon_view_route', 'mnemon_recall', 'mnemon_subagent_result'] },
+      ])
+
+      globalTools.add('unrelated_host_tool')
+      emit('tools/change')
+      expect(restrictions).toHaveLength(2)
+
+      excluded = false
+      for (const listener of onChangedListeners) listener()
+      expect(restrictions.filter(entry => entry.active)).toEqual([])
+
+      globalTools.delete('mnemon_recall')
+      excluded = true
+      for (const listener of onChangedListeners) listener()
+      expect(restrictions.filter(entry => entry.active).map(entry => entry.filter)).toEqual([
+        { deny: ['mnemon_view_route', 'mnemon_subagent_result'] },
+      ])
+    } finally {
+      stop()
+    }
+  })
 })

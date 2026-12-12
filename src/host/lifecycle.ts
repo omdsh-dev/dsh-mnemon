@@ -998,11 +998,22 @@ export function taskRoute(agent: HostAgent): RoutedPick | undefined {
   return (agent as unknown as Record<symbol, RoutedPick | undefined>)[TASK_ROUTE]
 }
 
+const EXCLUDED_MEMORY_TOOLS: readonly string[] = [...Object.keys(MEMORY_TOOLS), 'mnemon_subagent_result']
+
+function restrictableGlobalTool(tools: NonNullable<HostAgentContext['tools']>, name: string): boolean {
+  if (typeof tools.registered === 'function') return tools.registered(name) !== undefined
+  if (typeof tools.executable === 'function') return tools.executable(name) !== undefined
+  if (typeof tools.get === 'function') return tools.get(name) !== undefined
+  return true
+}
+
 export class MnemonLifecycle {
   private readonly owners = new Map<HostAgent, { lifecycle: MnemonAgentLifecycle; dispose: () => unknown }>()
   private readonly children = new Map<HostAgent, () => unknown>()
   private readonly memoryTurns = new Map<HostAgent, AgentMemoryTurn>()
   private readonly workspacePolicies = new Map<HostAgent, { update(): void; dispose(): unknown }>()
+  private updatingWorkspacePolicies = false
+  private workspacePoliciesDirty = false
   private readonly counters: LifecycleCounters = { primes: 0, recallCues: 0, writebackCues: 0, supervisedRequests: 0, failures: 0 }
   private readonly globalReviewBudget = new IdleReviewBudget()
   private readonly taskAgentIds = new Set<string>()
@@ -1071,10 +1082,11 @@ export class MnemonLifecycle {
       }) as { dispose?(): unknown } | undefined
       : undefined
     const stopChanged = this.runtimeSource?.onChanged?.(() => {
-      for (const policy of this.workspacePolicies.values()) policy.update()
+      this.refreshWorkspacePolicies()
       for (const memory of this.memoryTurns.values()) if (memory.excluded) memory.end()
       for (const { lifecycle } of this.owners.values()) lifecycle.configurationChanged()
     })
+    const stopToolsChanged = this.ctx.on('tools/change', (() => { this.refreshWorkspacePolicies() }) as never)
     const stopCreated = this.ctx.on('agent/created', (({ agent, source }: SessionStartPayload) => { this.install(agent, source) }) as never, { prepend: true })
     for (const agent of this.ctx.agents.list?.() ?? []) if (contextIsActive(agent.ctx)) this.watchWorkspacePolicy(agent)
     for (const agent of rootAgents(this.ctx.agents, this.ctx.subagents)) this.install(agent, 'adopted')
@@ -1083,6 +1095,7 @@ export class MnemonLifecycle {
       repairScope?.dispose?.()
       this.coordinator.setIsolatedReviewRunner?.(undefined)
       stopChanged?.()
+      stopToolsChanged?.()
       stopCreated()
       for (const dispose of [...this.children.values()].reverse()) dispose()
       for (const owner of [...this.owners.values()].reverse()) owner.dispose()
@@ -1575,26 +1588,62 @@ export class MnemonLifecycle {
     if (memoryTurn !== undefined) this.memoryTurns.set(agent, memoryTurn)
   }
 
+  private refreshWorkspacePolicies(): void {
+    if (this.updatingWorkspacePolicies) {
+      this.workspacePoliciesDirty = true
+      return
+    }
+    this.updatingWorkspacePolicies = true
+    try {
+      do {
+        this.workspacePoliciesDirty = false
+        for (const policy of [...this.workspacePolicies.values()]) policy.update()
+      } while (this.workspacePoliciesDirty)
+    } finally {
+      this.updatingWorkspacePolicies = false
+    }
+  }
+
   private watchWorkspacePolicy(agent: HostAgent): void {
     if (this.workspacePolicies.has(agent) || this.runtimeSource?.memoryParticipation === undefined) return
     let update!: () => void
     const dispose = agent.ctx.effect(() => {
       let stopRestriction: (() => unknown) | undefined
+      let restrictedKey: string | undefined
+      let updating = false
+      let disposed = false
       const excluded = () => this.runtimeSource?.memoryParticipation?.(agent).excluded === true
       const stopGuard = agent.ctx.tools?.guard?.(execution => execution.name?.startsWith('mnemon_')
         && this.runtimeSource?.memoryParticipation?.(execution.agent ?? agent).excluded ? WORKSPACE_MEMORY_EXCLUDED : undefined)
       update = () => {
-        if (excluded()) {
-          if (stopRestriction !== undefined) return
-          const stop = agent.ctx.tools?.restrict?.({ deny: [...Object.keys(MEMORY_TOOLS), 'mnemon_subagent_result'] })
+        if (disposed || updating || !contextIsActive(agent.ctx)) return
+        updating = true
+        try {
+          const tools = agent.ctx.tools
+          const deny = excluded() && typeof tools?.restrict === 'function'
+            ? EXCLUDED_MEMORY_TOOLS.filter(name => restrictableGlobalTool(tools, name))
+            : []
+          const nextKey = deny.length === 0 ? undefined : deny.join('\0')
+          if (nextKey === restrictedKey) return
+          stopRestriction?.()
+          stopRestriction = undefined
+          restrictedKey = undefined
+          if (deny.length === 0) return
+          const stop = tools!.restrict!({ deny })
+          restrictedKey = nextKey
           if (typeof stop === 'function') stopRestriction = stop as () => unknown
-        } else { stopRestriction?.(); stopRestriction = undefined }
+        } finally {
+          updating = false
+        }
       }
       update()
       return () => {
-        stopRestriction?.()
-        if (typeof stopGuard === 'function') stopGuard()
+        disposed = true
         this.workspacePolicies.delete(agent)
+        stopRestriction?.()
+        stopRestriction = undefined
+        restrictedKey = undefined
+        if (typeof stopGuard === 'function') stopGuard()
       }
     }, 'dsh-mnemon.workspace-participation()')
     this.workspacePolicies.set(agent, { update, dispose })
