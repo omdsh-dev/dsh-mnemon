@@ -6,6 +6,7 @@ This file summarizes each release. Full release notes and published artifacts ar
 
 ## v0.5
 
+- [v0.5.67 · Session recovery and document search](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.67) · Conversations in excluded workspaces can resume while sources load. Adding searchable documents can preserve the prompt prefix. Windows CLI discovery now checks custom pnpm and npm directories.
 - [v0.5.66 · DSH 0.3 preview, skill management and review limits](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.66) · DSH 0.3.0-alpha.1 joins the supported 0.2.x hosts. You can rename and merge local skills, choose a custom skill directory, and limit idle reviews across sessions.
 - [v0.5.65 · Turn continuity and PTC idle reviews](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.65) · A turn can continue without memory if its memory host shuts down. PTC idle reviews can recover from a direct tool call and record their result after the enclosing `run_code` call succeeds.
 - [v0.5.64 · Settings tabs, document actions and startup cleanup](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.64) · The DSH Mnemon settings page groups options under Composition, Storage and General. Unapplied edits survive tab switches. Long document titles leave Edit and Delete together, and startup cleanup reads less session data.
