@@ -6,6 +6,7 @@
 
 ## v0.5
 
+- [v0.5.67 · 会话恢复与文档检索](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.67) · 已排除的工作区也能在记忆源加载期间恢复会话。新增可检索文档时可复用原有提示词前缀。Windows 支持从 pnpm 和 npm 自定义目录查找命令。
 - [v0.5.66 · DSH 0.3 预览版、技能管理与复盘限额](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.66) · 新增对 DSH 0.3.0-alpha.1 的支持，保留对现有 0.2.x 宿主的兼容。现在可以改名或合并本地技能、指定技能目录，以及限制跨会话的空闲复盘。
 - [v0.5.65 · 回合续行与 PTC 空闲复盘](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.65) · 记忆宿主已卸载时，当前回合可以继续。PTC 空闲复盘误发直接工具调用后，可以改用 `run_code` 重试，并在外层调用成功后记录结果。
 - [v0.5.64 · 设置标签页、档案操作与启动清理](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.64) · DSH Mnemon 设置页按「组合」「存储」「通用」分组，切换标签页时会保留未应用的修改。档案长标题下的「编辑」和「删除」保持同排，启动清理也减少了重复读取会话数据。
