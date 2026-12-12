@@ -166,14 +166,35 @@ export class SkillsService {
     const ledger = this.store.ledger()
     const evals = this.store.evals()
     expireSuggestions(ledger, this.clock())
+    const activeByName = new Map<string, SkillSummary>()
+    for (const skill of catalog.skills) {
+      if (skill.shadowedBy === undefined) activeByName.set(skill.name, skill)
+    }
+    const openCountBySkill = new Map<string, number>()
+    for (const suggestion of ledger.suggestions) {
+      if (OPEN_STATUSES.has(suggestion.status)) {
+        openCountBySkill.set(suggestion.skillName, (openCountBySkill.get(suggestion.skillName) ?? 0) + 1)
+      }
+    }
+    const enabledCasesBySkill = new Map<string, number>()
+    for (const entry of evals.cases) {
+      if (entry.enabled) {
+        enabledCasesBySkill.set(entry.skillName, (enabledCasesBySkill.get(entry.skillName) ?? 0) + 1)
+      }
+    }
+    const lastRunBySkill = new Map<string, BacktestRun>()
+    for (const run of evals.runs) {
+      if (run.status !== 'completed' || run.target.kind !== 'current' || lastRunBySkill.has(run.skillName)) continue
+      const loaded = activeByName.get(run.skillName)
+      if (run.target.hash === loaded?.hash) lastRunBySkill.set(run.skillName, run)
+    }
     const stats: CatalogView['stats'] = {}
     for (const skill of catalog.skills) {
       if (stats[skill.name] !== undefined) continue
-      const loaded = activeSkill(catalog, skill.name)
-      const last = evals.runs.find(run => run.skillName === skill.name && run.status === 'completed' && run.target.kind === 'current' && run.target.hash === loaded?.hash)
+      const last = lastRunBySkill.get(skill.name)
       stats[skill.name] = {
-        open: ledger.suggestions.filter(suggestion => suggestion.skillName === skill.name && OPEN_STATUSES.has(suggestion.status)).length,
-        cases: evals.cases.filter(entry => entry.skillName === skill.name && entry.enabled).length,
+        open: openCountBySkill.get(skill.name) ?? 0,
+        cases: enabledCasesBySkill.get(skill.name) ?? 0,
         ...(last?.passRate === undefined ? {} : { lastPassRate: last.passRate }),
         ...(last?.score === undefined ? {} : { lastScore: last.score }),
         ...(last?.finishedAt === undefined ? {} : { lastRunAt: last.finishedAt }),
@@ -184,35 +205,67 @@ export class SkillsService {
 
   overview(workspace: string | undefined): SkillsOverview {
     const now = this.clock()
+    const nowMs = now.getTime()
     const ledger = this.store.ledger()
     const evals = this.store.evals()
     expireSuggestions(ledger, now)
     const catalog = this.catalog(workspace)
-    const attention: SkillsOverview['attention'] = [
-      ...ledger.suggestions.filter(suggestion => suggestion.status === 'pending').map(suggestion => ({ kind: 'suggestion' as const, id: suggestion.id, skillName: suggestion.skillName, title: suggestion.summary, at: suggestion.updatedAt })),
-      ...ledger.drafts.filter(draft => draft.status === 'ready').map(draft => ({ kind: 'draft' as const, id: draft.id, skillName: draft.skillName, title: draft.notes || draft.skillName, at: draft.updatedAt })),
-    ]
-    const finished = evals.runs.filter(run => run.status === 'completed' && run.target.kind === 'current' && run.score !== undefined)
-    for (const name of new Set(finished.map(run => run.skillName))) {
-      const [latest, previous] = finished.filter(run => run.skillName === name)
+    const attention: SkillsOverview['attention'] = []
+    let pendingCount = 0
+    let draftingCount = 0
+    for (const suggestion of ledger.suggestions) {
+      if (suggestion.status === 'pending') {
+        pendingCount += 1
+        attention.push({ kind: 'suggestion', id: suggestion.id, skillName: suggestion.skillName, title: suggestion.summary, at: suggestion.updatedAt })
+      } else if (suggestion.status === 'drafting') {
+        draftingCount += 1
+      }
+    }
+    let readyDraftCount = 0
+    for (const draft of ledger.drafts) {
+      if (draft.status === 'ready') {
+        readyDraftCount += 1
+        attention.push({ kind: 'draft', id: draft.id, skillName: draft.skillName, title: draft.notes || draft.skillName, at: draft.updatedAt })
+      }
+    }
+    let runsRunning = 0
+    const topRunsBySkill = new Map<string, BacktestRun[]>()
+    for (const run of evals.runs) {
+      if (staleRun(run, nowMs).status === 'running') runsRunning += 1
+      if (run.status === 'completed' && run.target.kind === 'current' && run.score !== undefined) {
+        const pair = topRunsBySkill.get(run.skillName)
+        if (pair === undefined) topRunsBySkill.set(run.skillName, [run])
+        else if (pair.length < 2) pair.push(run)
+      }
+    }
+    for (const [name, pair] of topRunsBySkill) {
+      const [latest, previous] = pair
       if (latest !== undefined && previous !== undefined && latest.score! < previous.score! - 0.05) {
         attention.push({ kind: 'regression', id: latest.id, skillName: name, title: `${Math.round(previous.score! * 100)} → ${Math.round(latest.score! * 100)}`, at: latest.finishedAt ?? latest.startedAt })
       }
     }
-    attention.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    const sortedAttention = attention
+      .map(item => ({ item, atMs: Date.parse(item.at) }))
+      .sort((a, b) => b.atMs - a.atMs)
+      .slice(0, 20)
+      .map(entry => entry.item)
+    let enabledCases = 0
+    for (const entry of evals.cases) if (entry.enabled) enabledCases += 1
+    const skillNames = new Set<string>()
+    for (const skill of catalog.skills) skillNames.add(skill.name)
     return {
       counts: {
-        skills: new Set(catalog.skills.map(skill => skill.name)).size,
-        pending: ledger.suggestions.filter(suggestion => suggestion.status === 'pending').length,
-        drafting: ledger.suggestions.filter(suggestion => suggestion.status === 'drafting').length,
-        drafts: ledger.drafts.filter(draft => draft.status === 'ready').length,
+        skills: skillNames.size,
+        pending: pendingCount,
+        drafting: draftingCount,
+        drafts: readyDraftCount,
         trajectories: ledger.trajectories.length,
-        cases: evals.cases.filter(entry => entry.enabled).length,
-        runsRunning: evals.runs.filter(run => staleRun(run, now.getTime()).status === 'running').length,
+        cases: enabledCases,
+        runsRunning,
         trash: this.store.trashEntries().length,
       },
       ...(ledger.reviews[0] === undefined ? {} : { lastReviewAt: ledger.reviews[0].at }),
-      attention: attention.slice(0, 20),
+      attention: sortedAttention,
       reviews: ledger.reviews.slice(0, 20),
     }
   }
@@ -235,8 +288,13 @@ export class SkillsService {
   suggestions(statuses?: readonly string[]): SkillSuggestion[] {
     const ledger = this.store.ledger()
     expireSuggestions(ledger, this.clock())
-    return ledger.suggestions.filter(suggestion => statuses === undefined || statuses.length === 0 || statuses.includes(suggestion.status))
-      .map(suggestion => ({ ...suggestion, triage: triageSuggestion(suggestion, ledger.trajectories) }))
+    const statusSet = statuses === undefined || statuses.length === 0 ? undefined : new Set(statuses)
+    const filtered = statusSet === undefined
+      ? ledger.suggestions
+      : ledger.suggestions.filter(suggestion => statusSet.has(suggestion.status))
+    if (filtered.length === 0) return []
+    const trajectoriesById = new Map(ledger.trajectories.map(trajectory => [trajectory.id, trajectory]))
+    return filtered.map(suggestion => ({ ...suggestion, triage: triageSuggestion(suggestion, trajectoriesById) }))
   }
 
   suggestion(workspace: string | undefined, id: string): SuggestionView {
@@ -747,12 +805,13 @@ export class SkillsService {
     const preferences = this.store.preferences()
     const nowMs = this.clock().getTime()
     const involved = [target, ...sources]
+    const installedKeys = new Set(ledger.installs.map(install => install.skillKey))
     for (const item of involved) {
       if (linkedSkill(item.rootPath, item.path)) throw new Error(`Linked skill "${item.name}" cannot be merged; merge local skills only.`)
       if (item.readOnly === true) throw new Error(`Read-only skill "${item.name}" cannot be merged.`)
       requireWritableRoot(item.rootPath)
       if (item !== target) requireNoDiscoveryLinks(catalog, item)
-      if (ledger.installs.some(install => install.skillKey === item.key)) {
+      if (installedKeys.has(item.key)) {
         throw new Error(`Market-installed skill "${item.name}" cannot be merged; merge local skills only.`)
       }
     }
@@ -767,17 +826,24 @@ export class SkillsService {
       throw new Error('a backtest is currently running for one of the selected skills; wait for it to finish before merging')
     }
     const sourceKeySet = new Set(sourceKeys)
+    const nonSourceNames = new Set<string>()
+    for (const candidate of catalog.skills) {
+      if (!sourceKeySet.has(candidate.key)) nonSourceNames.add(candidate.name)
+    }
     const sourceNamesWithoutSurvivorCopy = new Set(
       sources
-        .filter(source => !catalog.skills.some(candidate => !sourceKeySet.has(candidate.key) && candidate.name === source.name))
+        .filter(source => !nonSourceNames.has(source.name))
         .map(source => source.name),
     )
     const versionsBySource = new Map<string, SkillVersion[]>()
+    for (const source of sources) versionsBySource.set(source.key, [])
     let totalVersions = 0
-    for (const source of sources) {
-      const list = ledger.versions.filter(version => version.skillKey === source.key)
-      versionsBySource.set(source.key, list)
-      totalVersions += list.length
+    for (const version of ledger.versions) {
+      const list = versionsBySource.get(version.skillKey)
+      if (list !== undefined) {
+        list.push(version)
+        totalVersions += 1
+      }
     }
     const targetOpen = ledger.suggestions.find(suggestion => OPEN_STATUSES.has(suggestion.status) && sameSuggestionSkill(ledger, suggestion, catalog, target))
     const sourceSuggestions = ledger.suggestions.filter(suggestion =>
@@ -1893,10 +1959,31 @@ export class SkillsService {
     }
   }
 
-  private installState(catalog: SkillCatalog, installs: readonly MarketInstall[], registry: string, name: string, version: string | undefined, sameOrigin?: (install: MarketInstall) => boolean): { state: MarketInstallState; skillKey?: string; installedVersion?: string } {
-    const skill = activeSkill(catalog, name)
+  private installIndices(catalog: SkillCatalog, installs: readonly MarketInstall[]): {
+    activeByName: ReadonlyMap<string, SkillSummary>
+    installByKey: ReadonlyMap<string, MarketInstall>
+  } {
+    const activeByName = new Map<string, SkillSummary>()
+    for (const skill of catalog.skills) {
+      if (skill.shadowedBy === undefined) activeByName.set(skill.name, skill)
+    }
+    const installByKey = new Map<string, MarketInstall>()
+    for (const install of installs) {
+      if (!installByKey.has(install.skillKey)) installByKey.set(install.skillKey, install)
+    }
+    return { activeByName, installByKey }
+  }
+
+  private installState(
+    indices: { activeByName: ReadonlyMap<string, SkillSummary>; installByKey: ReadonlyMap<string, MarketInstall> },
+    registry: string,
+    name: string,
+    version: string | undefined,
+    sameOrigin?: (install: MarketInstall) => boolean,
+  ): { state: MarketInstallState; skillKey?: string; installedVersion?: string } {
+    const skill = indices.activeByName.get(name)
     if (skill === undefined) return { state: 'available' }
-    const install = installs.find(candidate => candidate.skillKey === skill.key)
+    const install = indices.installByKey.get(skill.key)
     const fromHere = install !== undefined && install.name === name && (install.registryId === registry || sameOrigin?.(install) === true)
     const state: MarketInstallState = !fromHere ? 'conflict'
       : skill.hash !== install!.hash ? 'modified'
@@ -1909,6 +1996,7 @@ export class SkillsService {
     const now = this.clock().getTime()
     const catalog = this.catalog(workspace)
     const installs = this.store.ledger().installs
+    const indices = this.installIndices(catalog, installs)
     const registries: MarketRegistry[] = []
     const items: MarketItem[] = []
     const categories = new Map<string, MarketView['categories'][number]>()
@@ -1926,7 +2014,7 @@ export class SkillsService {
       if (!record.enabled || record.kind === 'search') continue
       if (file.fetchedAt === undefined || now - Date.parse(file.fetchedAt) > REGISTRY_REFRESH_MS) stale.push(record.id)
       for (const category of file.registry?.categories ?? []) if (!categories.has(category.id)) categories.set(category.id, category)
-      for (const entry of file.registry?.skills ?? []) items.push({ ...entry, registryId: record.id, ...this.installState(catalog, installs, record.id, entry.name, entry.version) })
+      for (const entry of file.registry?.skills ?? []) items.push({ ...entry, registryId: record.id, ...this.installState(indices, record.id, entry.name, entry.version) })
     }
     return { registries, categories: [...categories.values()], items, stale }
   }
@@ -1942,12 +2030,13 @@ export class SkillsService {
     }
     const catalog = this.catalog(workspace)
     const installs = this.store.ledger().installs
+    const indices = this.installIndices(catalog, installs)
     return {
       query: text,
       items: found.map(skill => ({
         name: skill.name, description: '', source: { type: 'indexed', id: skill.id }, origin: skill.origin, installs: skill.installs, author: skill.origin.split('/')[0]!,
         registryId: SKILLS_SH_ID,
-        ...this.installState(catalog, installs, SKILLS_SH_ID, skill.name, undefined, install => install.source.type === 'github' && install.source.repo === skill.origin),
+        ...this.installState(indices, SKILLS_SH_ID, skill.name, undefined, install => install.source.type === 'github' && install.source.repo === skill.origin),
       })),
     }
   }

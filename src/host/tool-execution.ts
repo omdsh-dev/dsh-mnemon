@@ -16,11 +16,17 @@ export function isPtcRootRegistry(tools: HostTools | undefined, agent?: HostAgen
   return usesRootToolRegistry(tools) && tools?.get?.('run_code', agent) !== undefined
 }
 
+const ALL_MEMORY_TOOL_NAMES: readonly string[] = memoryTools().map(([name]) => name)
+
 export function sessionUsesPtcTools(agent: HostAgent | undefined): boolean {
   const schemas = agent?.session?.requestHeader?.()?.tools
   if (!Array.isArray(schemas) || schemas.length === 0) return false
-  return schemas.some(tool => tool?.name === 'run_code')
-    && !schemas.some(tool => tool?.name === 'mnemon_subagent_result')
+  let hasRunCode = false
+  for (const tool of schemas) {
+    if (tool?.name === 'mnemon_subagent_result') return false
+    if (tool?.name === 'run_code') hasRunCode = true
+  }
+  return hasRunCode
 }
 
 export function agentPresetName(agent: HostAgent | undefined): string | undefined {
@@ -50,7 +56,7 @@ export function ptcBindingVisible(tools: HostTools, agent: HostAgent | undefined
 export function ptcMemoryBindings(agent?: HostAgent): string[] | undefined {
   const tools = agent?.ctx?.tools
   if (agent === undefined || tools === undefined || !isPtcRootRegistry(tools, agent)) return undefined
-  return memoryTools().map(([name]) => name).filter(name => ptcBindingVisible(tools, agent, name) === true)
+  return ALL_MEMORY_TOOL_NAMES.filter(name => ptcBindingVisible(tools, agent, name) === true)
 }
 
 export function readOnlyPtcMemory(agent?: HostAgent): boolean {

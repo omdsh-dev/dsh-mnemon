@@ -1,4 +1,4 @@
-import { findSessionEvent, sessionEvents, sessionLength, sessionTurnEvents, SessionEventCursor } from './session-events.ts'
+import { findSessionEvent, reverseSessionEvents, sessionLength, sessionTurnEvents, SessionEventCursor } from './session-events.ts'
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -24,7 +24,7 @@ import { attachContinuationTurns } from './continuation-turn.ts'
 import { archiveOrphanedIdleReviews, archiveTaskSession, isIdleReviewOwner, withObservedSessionLog, type SessionQueryReadHost } from './task-session-cleanup.ts'
 import { scoreReviewActivity } from './review-activity.ts'
 import { confineReadOnlyPolicy, idleReviewBlockReason } from './review-tools.ts'
-import { TurnActivityProjection, type TurnMemoryActivitySnapshot } from './activity.ts'
+import { TurnActivityProjection, type TurnMemoryActivity, type TurnMemoryActivitySnapshot } from './activity.ts'
 import { applyMemoryViewGuidance, READ_ONLY_ROUTING, scopedInstruction } from './guidance.ts'
 import { isPtcRootRegistry, ptcBindingVisible, ptcGuidance, readOnlyPtcMemory } from './tool-execution.ts'
 import { modelMemoryWake } from './view-presentation.ts'
@@ -39,7 +39,7 @@ import type { MemoryWake } from "../core/contracts/index.ts"
 import { agentScope, type MnemonAgentRuntimeSource } from './runtime.ts'
 import { createPluginMessage, isMnemonMessageSource, MNEMON_PLUGIN_SOURCE } from './plugin-message.ts'
 import { bm25View, readBm25RecallState } from './bm25-recall.ts'
-import { prepareMemorySnapshot, runtimeSnapshotRanges, type MemorySnapshotOptions } from './memory-snapshot.ts'
+import { hasVisibleMnemonMessage, prepareMemorySnapshot, runtimeSnapshotRanges, type MemorySnapshotOptions } from './memory-snapshot.ts'
 import { memorySnapshotState, retainsSnapshotEntries } from './memory-snapshot-state.ts'
 import { bindSnapshotAuthority, takeSnapshotCompactionStep, takeSummaryAuthority, type SnapshotAuthority } from './snapshot-compaction.ts'
 import type { SkillEvolution } from './skill-evolution.ts'
@@ -123,11 +123,6 @@ interface PromptAssemblyContext {
   signal?: AbortSignal
 }
 
-function isOwnUserMessageEvent(event: HostSessionEvent | undefined): boolean {
-  if (event?.type !== 'user/message') return false
-  return isMnemonMessageSource(event.data.source)
-}
-
 function eventTurn(event: HostSessionEvent): number | undefined {
   return typeof event.data.turn === 'number' ? event.data.turn : undefined
 }
@@ -192,19 +187,23 @@ function assistantEventTextLength(event: HostSessionEvent): number {
     .reduce((total, length) => total + length, 0)
 }
 
-function completedToolActivity(events: Iterable<HostSessionEvent>, turn: number): { count: number; names: Set<string> } {
+function completedToolActivity(events: Iterable<HostSessionEvent>, turn: number): { count: number; names: Set<string>; hasNonMemoryTool: boolean } {
   let count = 0
+  let hasNonMemoryTool = false
   const names = new Set<string>()
   for (const event of events) {
     if (eventTurn(event) !== turn) continue
     if (event.type === 'tool/result') count++
-    if (event.type === 'tool/call' && typeof event.data.name === 'string') names.add(event.data.name)
+    if (event.type === 'tool/call' && typeof event.data.name === 'string') {
+      names.add(event.data.name)
+      if (!event.data.name.startsWith('mnemon_')) hasNonMemoryTool = true
+    }
   }
-  return { count, names }
+  return { count, names, hasNonMemoryTool }
 }
 
-function assistantMessageText(events: Iterable<HostSessionEvent>, messageId: string): AssistantMessageText | null {
-  for (const event of events) {
+function assistantMessageText(session: HostAgent['session'], messageId: string): AssistantMessageText | null {
+  for (const { event } of reverseSessionEvents(session)) {
     if (event.type !== 'assistant/message') continue
     const message = event.data.message as { id?: unknown; content?: Array<{ type?: unknown; text?: unknown }> } | undefined
     if (message === undefined || typeof message !== 'object' || message.id !== messageId) continue
@@ -245,6 +244,7 @@ class MnemonAgentLifecycle {
     userTextLength: number
     toolCallCount: number
     toolNames: Set<string>
+    hasNonMemoryTool: boolean
     explicitCandidate: boolean
     noMaintenance: boolean
   }>()
@@ -372,8 +372,12 @@ class MnemonAgentLifecycle {
     return this.memoryActivity.snapshotSession(this.agent.session)
   }
 
+  turnMemoryActivity(turn: number): TurnMemoryActivity | undefined {
+    return this.memoryActivity.turnSnapshot(this.agent.session, turn)
+  }
+
   assistantMessageText(messageId: string): AssistantMessageText | null {
-    return assistantMessageText(sessionEvents(this.agent.session), messageId)
+    return assistantMessageText(this.agent.session, messageId)
   }
 
   memoryWake(presentation?: import('../core/contracts/index.ts').ComposableMemoryView): MemoryWake | undefined {
@@ -383,10 +387,7 @@ class MnemonAgentLifecycle {
   }
 
   private cueAlreadyVisible(): boolean {
-    for (const seq of this.agent.session.surface.nodes) {
-      if (isOwnUserMessageEvent(this.agent.session.eventAt(seq))) return true
-    }
-    return false
+    return hasVisibleMnemonMessage(this.agent.session)
   }
 
   private async preStep(payload: PreStepPayload, next: () => Promise<HostPreStepDecision>): Promise<HostPreStepDecision> {
@@ -494,6 +495,7 @@ class MnemonAgentLifecycle {
     const tools = completedToolActivity(sessionTurnEvents(this.agent.session, payload.turn), payload.turn)
     activity.toolCallCount = tools.count
     activity.toolNames = tools.names
+    activity.hasNonMemoryTool = tools.hasNonMemoryTool
     if (!this.reviewActivity().eligible || !this.reviewAdmitted(payload.turn)) return
     const admission = this.reviewAdmission
     if (admission?.turn === payload.turn && admission.policy === this.reviewPolicy() && admission.available) this.scheduleIdleReview(payload.turn)
@@ -898,6 +900,7 @@ class MnemonAgentLifecycle {
         userTextLength: 0,
         toolCallCount: 0,
         toolNames: new Set(),
+        hasNonMemoryTool: false,
         explicitCandidate: false,
         noMaintenance: false,
       }
@@ -923,24 +926,17 @@ class MnemonAgentLifecycle {
 
   private reviewAdmitted(currentTurn: number): boolean {
     if (this.turnActivity.get(currentTurn)?.noMaintenance === true) return false
-    const turns = new Set([...this.turnActivity.entries()]
-      .filter(([, activity]) => !activity.noMaintenance)
-      .map(([turn]) => turn))
-    let totalUserTextLength = 0
-    let explicitCandidate = false
-    let completedNonMemoryTool = false
-    for (const activity of this.turnActivity.values()) {
-      if (activity.noMaintenance) continue
-      totalUserTextLength += activity.userTextLength
-      explicitCandidate ||= activity.explicitCandidate
-      completedNonMemoryTool ||= activity.toolCallCount > 0 && [...activity.toolNames].some(name => !name.startsWith('mnemon_'))
-    }
     const characters = this.log.read(this.agent.session).assistantCharacters
-    const assistantTextLength = [...turns].reduce((total, turn) => total + (characters.get(turn) ?? 0), 0)
-    return explicitCandidate
-      || totalUserTextLength >= REVIEW_SUBSTANTIVE_USER_CHARACTERS
-      || assistantTextLength >= REVIEW_SUBSTANTIVE_ASSISTANT_CHARACTERS
-      || completedNonMemoryTool
+    let totalUserTextLength = 0
+    let assistantTextLength = 0
+    for (const [turn, activity] of this.turnActivity) {
+      if (activity.noMaintenance) continue
+      if (activity.explicitCandidate || (activity.toolCallCount > 0 && activity.hasNonMemoryTool)) return true
+      totalUserTextLength += activity.userTextLength
+      assistantTextLength += characters.get(turn) ?? 0
+      if (totalUserTextLength >= REVIEW_SUBSTANTIVE_USER_CHARACTERS || assistantTextLength >= REVIEW_SUBSTANTIVE_ASSISTANT_CHARACTERS) return true
+    }
+    return false
   }
 
   private reviewActivity(): ReviewActivityScore {
@@ -1201,6 +1197,12 @@ export class MnemonLifecycle {
     const agent = this.ctx.agents.get(sessionId.trim())
     const owner = agent === undefined ? undefined : this.owners.get(agent)?.lifecycle
     return owner === undefined ? { cursor: 0, activities: [] } : owner.turnMemoryActivities()
+  }
+
+  turnActivity(sessionId: string, turn: number): TurnMemoryActivity | undefined {
+    const agent = this.ctx.agents.get(sessionId.trim())
+    const owner = agent === undefined ? undefined : this.owners.get(agent)?.lifecycle
+    return owner?.turnMemoryActivity(turn)
   }
 
   assistantMessage(sessionId: string, messageId: string): AssistantMessageText | null {

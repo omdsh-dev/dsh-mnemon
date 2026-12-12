@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync, type Dirent } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
-import { SKILL_ROOT_KINDS, SKILL_ROOT_RANK, type SkillCatalog, type SkillDocument, type SkillProblem, type SkillRoot, type SkillRootKind, type SkillSummary } from './contracts.ts'
+import { dirname, join, resolve } from 'node:path'
+import { SKILL_ROOT_RANK, type SkillCatalog, type SkillDocument, type SkillProblem, type SkillRoot, type SkillRootKind, type SkillSummary } from './contracts.ts'
 import { parseSkill, splitFrontmatter } from './frontmatter.ts'
 import { readSkillResourceFiles } from './bundle-files.ts'
 
@@ -16,6 +16,17 @@ export interface SkillRootOptions {
 
 const MAX_FILE_BYTES = 1024 * 1024
 const MAX_RESOURCES = 40
+const MAX_PARSED_SKILL_CACHE = 2_048
+
+interface CachedParsedSkill {
+  identity: string
+  parsed: ReturnType<typeof parseSkill>
+  hash: string
+  bytes: number
+  modifiedAt: string
+}
+
+const parsedSkillCache = new Map<string, CachedParsedSkill>()
 
 function expandHome(path: string): string {
   return path === '~' ? homedir() : path.startsWith('~/') || path.startsWith('~\\') ? join(homedir(), path.slice(2)) : path
@@ -89,16 +100,20 @@ function entryKind(root: string, entry: Dirent): 'directory' | 'file' | undefine
 
 function resources(directory: string): string[] {
   const found: string[] = []
-  const visit = (path: string, depth: number) => {
+  const visit = (path: string, prefix: string, depth: number) => {
     let entries: Dirent[]
     try { entries = readdirSync(path, { withFileTypes: true }) } catch { return }
-    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (entries.length > 1) entries.sort((a, b) => a.name.localeCompare(b.name))
+    for (const entry of entries) {
       if (found.length >= MAX_RESOURCES || entry.name.startsWith('.')) continue
-      const full = join(path, entry.name)
-      if (entry.isDirectory()) { if (depth < 2) visit(full, depth + 1) } else if (relative(directory, full) !== 'SKILL.md') found.push(relative(directory, full))
+      if (entry.isDirectory()) {
+        if (depth < 2) visit(join(path, entry.name), prefix === '' ? entry.name : join(prefix, entry.name), depth + 1)
+      } else if (depth > 0 || entry.name !== 'SKILL.md') {
+        found.push(prefix === '' ? entry.name : join(prefix, entry.name))
+      }
     }
   }
-  visit(directory, 0)
+  visit(directory, '', 0)
   return found
 }
 
@@ -131,9 +146,11 @@ export function readCatalog(options: SkillRootOptions): SkillCatalog {
     listedRoots.push(listed)
     if (!exists) continue
     let entries: Dirent[]
+    let rootLinked = false
     try {
       entries = readdirSync(root.path, { withFileTypes: true })
-      if (lstatSync(root.path).isSymbolicLink()) listed.readOnly = true
+      rootLinked = lstatSync(root.path).isSymbolicLink()
+      if (rootLinked) listed.readOnly = true
     } catch (error) {
       problems.push({ root: root.kind, path: root.path, reason: error instanceof Error ? error.message : String(error) })
       continue
@@ -145,18 +162,46 @@ export function readCatalog(options: SkillRootOptions): SkillCatalog {
       const layout = kind === 'directory' ? 'bundle' as const : kind === 'file' && entry.name.endsWith('.md') ? 'flat' as const : undefined
       if (layout === undefined) continue
       const path = layout === 'bundle' ? join(root.path, entry.name, 'SKILL.md') : join(root.path, entry.name)
-      let raw: Buffer
-      let modifiedAt: string
+      let loaded: CachedParsedSkill
       let readOnly: boolean
       try {
-        const info = statSync(path)
+        const linfo = lstatSync(path, { bigint: true })
+        const pathIsLink = linfo.isSymbolicLink()
+        const info = pathIsLink ? statSync(path, { bigint: true }) : linfo
         if (!info.isFile()) continue
-        if (info.size > MAX_FILE_BYTES) { problems.push({ root: root.kind, path, reason: 'file is larger than 1 MiB' }); continue }
-        raw = readFileSync(path)
-        modifiedAt = info.mtime.toISOString()
-        readOnly = linkedSkill(root.path, path)
+        if (info.size > BigInt(MAX_FILE_BYTES)) { problems.push({ root: root.kind, path, reason: 'file is larger than 1 MiB' }); continue }
+        readOnly = rootLinked || entry.isSymbolicLink() || pathIsLink
+        const identity = `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}:${info.mode}`
+        const cached = parsedSkillCache.get(path)
+        if (cached?.identity === identity) {
+          parsedSkillCache.delete(path)
+          parsedSkillCache.set(path, cached)
+          loaded = cached
+        } else {
+          parsedSkillCache.delete(path)
+          const raw = readFileSync(path)
+          const parsed = parseSkill(raw.toString('utf8'))
+          loaded = {
+            identity,
+            parsed,
+            hash: 'problem' in parsed ? '' : sha256(raw),
+            bytes: raw.byteLength,
+            modifiedAt: info.mtime.toISOString(),
+          }
+          try {
+            const after = statSync(path, { bigint: true })
+            const afterIdentity = `${after.dev}:${after.ino}:${after.size}:${after.mtimeNs}:${after.ctimeNs}:${after.mode}`
+            if (afterIdentity === identity) {
+              if (parsedSkillCache.size >= MAX_PARSED_SKILL_CACHE) {
+                const oldest = parsedSkillCache.keys().next().value
+                if (oldest !== undefined) parsedSkillCache.delete(oldest)
+              }
+              parsedSkillCache.set(path, loaded)
+            }
+          } catch { }
+        }
       } catch { continue }
-      const parsed = parseSkill(raw.toString('utf8'))
+      const { parsed } = loaded
       if ('problem' in parsed) { problems.push({ root: root.kind, path, reason: parsed.problem }); continue }
       if (seen.has(parsed.skill.name)) { problems.push({ root: root.kind, path, reason: `another file in this root already names "${parsed.skill.name}"` }); continue }
       seen.add(parsed.skill.name)
@@ -174,9 +219,9 @@ export function readCatalog(options: SkillRootOptions): SkillCatalog {
         ...(parsed.skill.evolutionDisabled === true ? { evolutionDisabled: true } : {}),
         ...(parsed.skill.scope === undefined ? {} : { scope: parsed.skill.scope }),
         ...(parsed.skill.outOfScope === undefined ? {} : { outOfScope: parsed.skill.outOfScope }),
-        hash: sha256(raw),
-        bytes: raw.byteLength,
-        modifiedAt,
+        hash: loaded.hash,
+        bytes: loaded.bytes,
+        modifiedAt: loaded.modifiedAt,
         ...(layout === 'bundle' ? { resources: resources(dirname(path)) } : {}),
       })
     }
@@ -196,7 +241,7 @@ export function readCatalog(options: SkillRootOptions): SkillCatalog {
     const winner = winners.get(skill.name)!
     if (winner !== skill) skill.shadowedBy = winner.key
   }
-  uniqueSkills.sort((a, b) => a.name.localeCompare(b.name) || SKILL_ROOT_KINDS.indexOf(a.root) - SKILL_ROOT_KINDS.indexOf(b.root))
+  uniqueSkills.sort((a, b) => a.name.localeCompare(b.name) || SKILL_ROOT_RANK[a.root] - SKILL_ROOT_RANK[b.root])
   return { ...(project === undefined ? {} : { projectRoot: project }), roots: listedRoots, skills: uniqueSkills, problems }
 }
 
@@ -206,16 +251,22 @@ export function catalogFingerprint(options: SkillRootOptions): string {
   for (const root of skillRoots(options).roots) {
     hash.update(`${root.kind}\0${root.path}\0`)
     let entries: Dirent[]
+    let rootLinked = false
     try {
       entries = readdirSync(root.path, { withFileTypes: true })
-      hash.update(`${lstatSync(root.path).isSymbolicLink()}\0`)
+      rootLinked = lstatSync(root.path).isSymbolicLink()
+      hash.update(`${rootLinked}\0`)
     } catch { hash.update('missing\0'); continue }
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      const candidate = entry.name.endsWith('.md') ? join(root.path, entry.name) : join(root.path, entry.name, 'SKILL.md')
+      const flat = entry.name.endsWith('.md')
+      const candidate = flat ? join(root.path, entry.name) : join(root.path, entry.name, 'SKILL.md')
       try {
-        const info = statSync(candidate)
-        hash.update(`${entry.name}\0${info.size}\0${info.mtimeMs}\0${linkedSkill(root.path, candidate)}\0`)
-        if (!entry.name.endsWith('.md')) {
+        const linfo = lstatSync(candidate)
+        const candidateIsLink = linfo.isSymbolicLink()
+        const info = candidateIsLink ? statSync(candidate) : linfo
+        const isLinked = rootLinked || entry.isSymbolicLink() || candidateIsLink
+        hash.update(`${entry.name}\0${info.size}\0${info.mtimeMs}\0${isLinked}\0`)
+        if (!flat) {
           const bundleDir = join(root.path, entry.name)
           for (const rel of resources(bundleDir)) {
             try {

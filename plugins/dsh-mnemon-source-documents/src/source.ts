@@ -31,34 +31,38 @@ function documentCreation(value: MemoryJsonValue): DocumentMutation {
   return documentMutation({ ...input, action: 'create' })
 }
 
-function documentMutation(value: MemoryJsonValue, allowedIds?: readonly string[]): DocumentMutation {
+function documentMutation(value: MemoryJsonValue, allowedIds?: ReadonlySet<string>): DocumentMutation {
   const input = record(value, 'Documents mutation')
   const action = text(input.action, 'action', 20)!
   let mutation: DocumentMutation
   if (action === 'create') {
+    const description = text(input.description, 'description', 600, false)
     mutation = {
       action,
       title: text(input.title, 'title', 160)!,
       content: text(input.content, 'content', 1_000_000)!,
-      ...(text(input.description, 'description', 600, false) === undefined ? {} : { description: text(input.description, 'description', 600, false)! }),
+      ...(description === undefined ? {} : { description }),
       ...(input.sourcePaths === undefined ? {} : { sourcePaths: stringArray(input.sourcePaths, 'sourcePaths') ?? [] }),
       ...(input.sessionIds === undefined ? {} : { sessionIds: stringArray(input.sessionIds, 'sessionIds', 20) ?? [] }),
     }
   } else if (action === 'update') {
     const id = text(input.id, 'id', 300)!
-    if (allowedIds !== undefined && !allowedIds.includes(id)) throw new Error('Documents update target is outside this View ReadGrant')
+    if (allowedIds !== undefined && !allowedIds.has(id)) throw new Error('Documents update target is outside this View ReadGrant')
+    const title = text(input.title, 'title', 160, false)
+    const description = text(input.description, 'description', 600, false)
+    const content = text(input.content, 'content', 1_000_000, false)
     mutation = {
       action,
       id,
-      ...(text(input.title, 'title', 160, false) === undefined ? {} : { title: text(input.title, 'title', 160, false)! }),
-      ...(text(input.description, 'description', 600, false) === undefined ? {} : { description: text(input.description, 'description', 600, false)! }),
-      ...(text(input.content, 'content', 1_000_000, false) === undefined ? {} : { content: text(input.content, 'content', 1_000_000, false)! }),
+      ...(title === undefined ? {} : { title }),
+      ...(description === undefined ? {} : { description }),
+      ...(content === undefined ? {} : { content }),
       ...(input.sourcePaths === undefined ? {} : { sourcePaths: stringArray(input.sourcePaths, 'sourcePaths') ?? [] }),
       ...(input.sessionIds === undefined ? {} : { sessionIds: stringArray(input.sessionIds, 'sessionIds', 20) ?? [] }),
     }
   } else if (action === 'delete') {
     const id = text(input.id, 'id', 300)!
-    if (allowedIds !== undefined && !allowedIds.includes(id)) throw new Error('Documents delete target is outside this View ReadGrant')
+    if (allowedIds !== undefined && !allowedIds.has(id)) throw new Error('Documents delete target is outside this View ReadGrant')
     mutation = { action, id, ...(input.fileRevision === undefined ? {} : { fileRevision: text(input.fileRevision, 'fileRevision', 100)! }) }
   } else {
     throw new Error(`unsupported Documents action: ${action}`)
@@ -188,10 +192,11 @@ export function createDocumentsMemorySource(config: Config = {}): MemorySourceDe
           presentation: {
             visibleItems: active.length,
             totalItems: current.documents.length,
-            items: [...active]
-              .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt) || left.id.localeCompare(right.id))
+            items: active
+              .map(document => ({ document, updatedAtMs: Date.parse(document.updatedAt) }))
+              .sort((left, right) => right.updatedAtMs - left.updatedAtMs || left.document.id.localeCompare(right.document.id))
               .slice(0, 24)
-              .map(document => ({
+              .map(({ document }) => ({
                 id: document.id,
                 title: truncate(document.title, 160),
                 ...((document.description || document.excerpt).trim() === '' ? {} : { excerpt: truncate(document.description || document.excerpt, 600) }),
@@ -209,10 +214,16 @@ export function createDocumentsMemorySource(config: Config = {}): MemorySourceDe
         const controller = documents.forWorkspace(root)
         const allowedIds = grantIds(request.grant, input.includeArchived === true)
         const result = await controller.search(query, { limit, allowedIds, includeArchived: input.includeArchived === true })
-        const suggestions = result.results.length === 0 && query !== '' ? controller.snapshot().documents
-          .filter(document => allowedIds.includes(document.id) && (input.includeArchived === true || document.status === 'active'))
-          .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
-          .slice(0, Math.min(3, limit)) : []
+        let suggestions: ReturnType<typeof controller.snapshot>['documents'] = []
+        if (result.results.length === 0 && query !== '') {
+          const allowedSet = new Set(allowedIds)
+          suggestions = controller.snapshot().documents
+            .filter(document => allowedSet.has(document.id) && (input.includeArchived === true || document.status === 'active'))
+            .map(document => ({ document, updatedAtMs: Date.parse(document.updatedAt) }))
+            .sort((left, right) => right.updatedAtMs - left.updatedAtMs)
+            .slice(0, Math.min(3, limit))
+            .map(item => item.document)
+        }
         let remaining = request.route.maxCharacters ?? 16_000
         const items: MemoryEvidenceItem[] = []
         let truncated = result.total > limit
@@ -285,9 +296,9 @@ export function createDocumentsMemorySource(config: Config = {}): MemorySourceDe
         if (deleting && input.confirmed !== true) throw new Error('Documents deletion requires explicit user confirmation')
         const mutation = request.offer.sourceActionId === 'create'
           ? documentCreation(request.input)
-          : documentMutation(request.input, deleting
+          : documentMutation(request.input, new Set(deleting
             ? (grant === undefined ? [] : grantIds(grant, true))
-            : [...(grant === undefined ? [] : grantIds(grant)), ...(created.get(request.view) ?? [])])
+            : [...(grant === undefined ? [] : grantIds(grant)), ...(created.get(request.view) ?? [])]))
         const expectedRevision = deleting ? text(input.expectedRevision, 'expectedRevision', 100)! : undefined
         const result = await documents.forWorkspace(root).mutate(mutation, expectedRevision)
         if (mutation.action === 'create') {

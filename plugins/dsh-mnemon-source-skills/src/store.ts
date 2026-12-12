@@ -143,7 +143,7 @@ export function writeFileAtomic(path: string, content: string | Buffer, options?
 function fileStamp(path: string): string {
   try {
     const info = statSync(path, { bigint: true })
-    return `${info.size}:${info.mtimeNs}:${info.ctimeNs}:${info.ino}`
+    return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}:${info.mode}`
   } catch {
     return '-'
   }
@@ -151,6 +151,7 @@ function fileStamp(path: string): string {
 
 export class SkillsStore {
   private readonly jsonCache = new Map<string, { stamp: string; value: unknown }>()
+  private ledgerCache: { stamp: string; value: LedgerFile } | undefined
 
   constructor(readonly directory: string) {}
 
@@ -189,6 +190,7 @@ export class SkillsStore {
 
   private writeJson(name: string, value: unknown): void {
     this.jsonCache.delete(name)
+    if (name === 'ledger.json') this.ledgerCache = undefined
     this.writeAtomic(this.path(name), `${JSON.stringify(value, null, 2)}\n`)
   }
 
@@ -223,10 +225,18 @@ export class SkillsStore {
   }
 
   ledger(): LedgerFile {
+    const path = this.path('ledger.json')
+    const stamp = fileStamp(path)
+    if (stamp === '-') {
+      this.jsonCache.delete('ledger.json')
+      this.ledgerCache = undefined
+      return emptyLedger()
+    }
+    if (this.ledgerCache?.stamp === stamp) return structuredClone(this.ledgerCache.value)
     const value = object(this.readJson('ledger.json'))
     if (value === undefined) return emptyLedger()
     const aliases = stringRecord(value.aliases)
-    return pruneSuggestionLinks({
+    const normalized = pruneSuggestionLinks({
       version: 1,
       generation: typeof value.generation === 'number' ? value.generation : 0,
       suggestions: array(value.suggestions),
@@ -237,6 +247,8 @@ export class SkillsStore {
       installs: array(value.installs),
       ...(aliases === undefined ? {} : { aliases }),
     })
+    if (fileStamp(path) === stamp) this.ledgerCache = { stamp, value: structuredClone(normalized) }
+    return normalized
   }
 
   preferences(): DraftPreferences {
@@ -437,10 +449,13 @@ export class SkillsStore {
       try {
         if (existsSync(fromDir) && readdirSync(fromDir).length === 0) rmSync(fromDir, { recursive: true, force: true })
       } catch { }
-      for (const run of runs) {
-        if (run.target.skillKey !== fromKey || run.target.versionId === undefined) continue
-        const movedVersion = renamedIds.find(item => item.previousId === run.target.versionId)
-        if (movedVersion !== undefined) run.target.versionId = movedVersion.version.id
+      if (renamedIds.length > 0) {
+        const renamedByPreviousId = new Map(renamedIds.map(item => [item.previousId, item.version.id]))
+        for (const run of runs) {
+          if (run.target.skillKey !== fromKey || run.target.versionId === undefined) continue
+          const movedId = renamedByPreviousId.get(run.target.versionId)
+          if (movedId !== undefined) run.target.versionId = movedId
+        }
       }
       return { rollback }
     } catch (error) {

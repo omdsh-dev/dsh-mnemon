@@ -24,14 +24,45 @@ export function matchMnemonLocale(language: string): MnemonLocaleId | undefined 
   return isMnemonLocaleId(base) ? base : undefined
 }
 
+interface CachedFallbackChain {
+  active: string
+  locales: LocaleSelection['locales']
+  length: number
+  chain: readonly string[]
+}
+
+const fallbackChainCache = new WeakMap<LocaleSelection, CachedFallbackChain>()
+const frozenChainLocaleCache = new WeakMap<readonly string[], MnemonLocaleId>()
+const frozenChainNormalizedCache = new WeakMap<readonly string[], readonly string[]>()
+
 export function resolveMnemonLocale(preference: LocalePreference): MnemonLocaleId {
-  return (typeof preference === 'string'
-    ? matchMnemonLocale(preference)
-    : preference.map(normalizeLocale).find(isMnemonLocaleId)) ?? 'en'
+  if (typeof preference === 'string') return matchMnemonLocale(preference) ?? 'en'
+  const cached = frozenChainLocaleCache.get(preference)
+  if (cached !== undefined) return cached
+  let resolved: MnemonLocaleId = 'en'
+  for (const item of preference) {
+    const normalized = normalizeLocale(item)
+    if (isMnemonLocaleId(normalized)) {
+      resolved = normalized
+      break
+    }
+  }
+  if (Object.isFrozen(preference)) frozenChainLocaleCache.set(preference, resolved)
+  return resolved
 }
 
 export function localeFallbackChain(snapshot: LocaleSelection): readonly string[] {
-  const fallbacks = new Map(snapshot.locales.map(({ id, fallback }) => [normalizeLocale(id), fallback]))
+  const cached = fallbackChainCache.get(snapshot)
+  if (
+    cached !== undefined
+    && cached.active === snapshot.active
+    && cached.locales === snapshot.locales
+    && cached.length === snapshot.locales.length
+  ) {
+    return cached.chain
+  }
+  const fallbacks = new Map<string, string | undefined>()
+  for (const entry of snapshot.locales) fallbacks.set(normalizeLocale(entry.id), entry.fallback)
   const chain: string[] = []
   const seen = new Set<string>()
   for (let id: string | undefined = snapshot.active; id !== undefined;) {
@@ -42,7 +73,9 @@ export function localeFallbackChain(snapshot: LocaleSelection): readonly string[
     id = fallbacks.get(key)
   }
   if (!seen.has('en')) chain.push('en')
-  return chain
+  const frozen = Object.freeze(chain)
+  fallbackChainCache.set(snapshot, { active: snapshot.active, locales: snapshot.locales, length: snapshot.locales.length, chain: frozen })
+  return frozen
 }
 
 export type LocalizedTextInput =
@@ -60,27 +93,67 @@ export type LocalizedTextInput =
   }
   | Readonly<Record<string, string | undefined>>
 
+interface IndexedLocalizedRecord {
+  byLocale: Map<string, string>
+  first: string
+  byFrozenChain: WeakMap<readonly string[], string>
+  byString: Map<string, string>
+}
+
+const MAX_STRING_CACHE_PER_RECORD = 16
+const localizedRecordCache = new WeakMap<object, IndexedLocalizedRecord>()
+
+function indexLocalizedRecord(record: Readonly<Record<string, string | undefined>>): IndexedLocalizedRecord {
+  const existing = localizedRecordCache.get(record)
+  if (existing !== undefined) return existing
+  const byLocale = new Map<string, string>()
+  let first = ''
+  for (const key of Object.keys(record)) {
+    const item = record[key]
+    if (typeof item !== 'string' || item === '') continue
+    if (first === '') first = item
+    const normalized = normalizeLocale(key)
+    if (key === normalized || !byLocale.has(normalized)) byLocale.set(normalized, item)
+  }
+  const indexed: IndexedLocalizedRecord = { byLocale, first, byFrozenChain: new WeakMap(), byString: new Map() }
+  localizedRecordCache.set(record, indexed)
+  return indexed
+}
+
+function normalizedCandidates(preference: readonly string[]): readonly string[] {
+  const cached = frozenChainNormalizedCache.get(preference)
+  if (cached !== undefined) return cached
+  const normalized = preference.map(normalizeLocale)
+  if (Object.isFrozen(preference)) frozenChainNormalizedCache.set(preference, normalized)
+  return normalized
+}
+
+function resolveIndexedText(indexed: IndexedLocalizedRecord, candidates: readonly string[]): string {
+  const { byLocale } = indexed
+  for (const id of candidates) {
+    if (id === '') continue
+    const translated = byLocale.get(id) ?? (id === 'zh' ? byLocale.get('zh-cn') : undefined)
+    if (translated !== undefined) return translated
+  }
+  return byLocale.get('en') ?? indexed.first
+}
+
 export function pickLocalizedText(value: LocalizedTextInput | null | undefined, preference: LocalePreference): string {
   if (value == null) return ''
   if (typeof value === 'string') return value
-  const record = value as Readonly<Record<string, string | undefined>>
-  const entries = Object.entries(record)
-  const findKey = (target: string): string | undefined => {
-    const exact = record[target]
-    if (typeof exact === 'string' && exact !== '') return exact
-    const match = entries.find(([key, item]) => normalizeLocale(key) === target && typeof item === 'string' && item !== '')
-    return match?.[1]
+  const indexed = indexLocalizedRecord(value as Readonly<Record<string, string | undefined>>)
+  if (typeof preference === 'string') {
+    const cached = indexed.byString.get(preference)
+    if (cached !== undefined) return cached
+    const normalized = normalizeLocale(preference)
+    const base = normalized.split('-')[0] ?? ''
+    const resolved = resolveIndexedText(indexed, base === normalized ? [normalized] : [normalized, base])
+    if (indexed.byString.size < MAX_STRING_CACHE_PER_RECORD) indexed.byString.set(preference, resolved)
+    return resolved
   }
-  const candidates = typeof preference === 'string'
-    ? [normalizeLocale(preference), normalizeLocale(preference).split('-')[0]!]
-    : preference.map(normalizeLocale)
-  for (const id of candidates) {
-    if (id === '') continue
-    const translated = findKey(id) ?? (id === 'zh' ? findKey('zh-cn') : undefined)
-    if (translated !== undefined) return translated
-  }
-  const en = findKey('en')
-  if (en !== undefined) return en
-  const first = entries.find(([, item]) => typeof item === 'string' && item !== '')
-  return first?.[1] ?? ''
+  const cached = indexed.byFrozenChain.get(preference)
+  if (cached !== undefined) return cached
+  const resolved = resolveIndexedText(indexed, normalizedCandidates(preference))
+  if (Object.isFrozen(preference)) indexed.byFrozenChain.set(preference, resolved)
+  return resolved
 }

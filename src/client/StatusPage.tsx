@@ -88,11 +88,19 @@ function nativeInUse(status: StatusView): boolean {
 
 function NativeProviderRow({ status }: { status: StatusView }): JSX.Element {
   const t = useT()
-  const bodies = (status.memoryBodies ?? []).filter(body => body.provider.origin === 'native')
-  const active = bodies.filter(body => body.active)
-  const pending = active.filter(body => body.statusLoading === true)
-  const failed = active.filter(body => body.statusLoading !== true && !body.healthy)
-  const state: MemoryProviderRuntimeStatus['status'] = !status.commandFound || failed.length > 0 ? 'unhealthy' : active.length === 0 || pending.length > 0 ? 'idle' : 'healthy'
+  let totalCount = 0
+  let activeCount = 0
+  let pendingCount = 0
+  const failed: NonNullable<StatusView['memoryBodies']> = []
+  for (const body of status.memoryBodies ?? []) {
+    if (body.provider.origin !== 'native') continue
+    totalCount += 1
+    if (!body.active) continue
+    activeCount += 1
+    if (body.statusLoading === true) pendingCount += 1
+    else if (!body.healthy) failed.push(body)
+  }
+  const state: MemoryProviderRuntimeStatus['status'] = !status.commandFound || failed.length > 0 ? 'unhealthy' : activeCount === 0 || pendingCount > 0 ? 'idle' : 'healthy'
   const error = !status.commandFound
     ? t('status.nativeCliMissing')
     : failed.map(body => `${body.name}: ${body.error ?? t('status.engineUnavailable')}`).join('; ')
@@ -106,7 +114,7 @@ function NativeProviderRow({ status }: { status: StatusView }): JSX.Element {
     </div>
     <div className={css.providerHealthMeta}>
       <span className={css.providerHealthSignal} aria-hidden="true" />
-      <small>{t('status.providerSpaces', { active: active.length, total: bodies.length })}</small>
+      <small>{t('status.providerSpaces', { active: activeCount, total: totalCount })}</small>
     </div>
   </article>
 }

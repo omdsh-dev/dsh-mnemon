@@ -146,7 +146,7 @@ export interface HostSession {
     config?: { provider?: string; model?: string; reasoningEffort?: string }
     tools?: ReadonlyArray<{ name?: string }>
   } | undefined
-  surface: { readonly nodes: readonly number[] }
+  surface: { readonly nodes: readonly number[]; readonly replaceGeneration?: number }
   append?(type: string, data: unknown, options?: { surfaceOp?: 'append' | HostSessionEvent['surfaceOp']; sourceEventSeqs?: readonly number[] }): unknown
 }
 

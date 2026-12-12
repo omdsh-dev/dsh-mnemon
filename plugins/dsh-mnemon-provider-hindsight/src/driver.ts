@@ -178,15 +178,37 @@ export class HindsightProvider extends HttpMemoryProvider implements MemoryProvi
 
   async related(body: MemorySpace, id: string, depth: number, _edge?: EdgeType, signal?: AbortSignal): Promise<Insight[]> {
     const graph = await this.graph(body, signal)
-    let frontier = new Set([id])
-    const visited = new Set([id])
-    for (let level = 0; level < depth; level += 1) {
-      const next = new Set<string>()
-      for (const edge of graph.edges) {
-        if (frontier.has(edge.sourceId) && !visited.has(edge.targetId)) next.add(edge.targetId)
-        if (frontier.has(edge.targetId) && !visited.has(edge.sourceId)) next.add(edge.sourceId)
+    if (depth <= 0 || graph.edges.length === 0) return []
+    const adjacency = new Map<string, string[]>()
+    for (const edge of graph.edges) {
+      const { sourceId, targetId } = edge
+      let fromNeighbors = adjacency.get(sourceId)
+      if (fromNeighbors === undefined) {
+        fromNeighbors = []
+        adjacency.set(sourceId, fromNeighbors)
       }
-      for (const value of next) visited.add(value)
+      fromNeighbors.push(targetId)
+      let toNeighbors = adjacency.get(targetId)
+      if (toNeighbors === undefined) {
+        toNeighbors = []
+        adjacency.set(targetId, toNeighbors)
+      }
+      toNeighbors.push(sourceId)
+    }
+    let frontier = [id]
+    const visited = new Set([id])
+    for (let level = 0; level < depth && frontier.length > 0; level += 1) {
+      const next: string[] = []
+      for (const current of frontier) {
+        const neighbors = adjacency.get(current)
+        if (neighbors === undefined) continue
+        for (const neighbor of neighbors) {
+          if (!visited.has(neighbor)) {
+            visited.add(neighbor)
+            next.push(neighbor)
+          }
+        }
+      }
       frontier = next
     }
     return graph.nodes.filter(node => node.id !== id && visited.has(node.id)).map(({ color: _color, ...node }) => node)

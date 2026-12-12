@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import type { BigIntStats } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { topScored } from './top-scored.ts'
 import type { JsonValue } from 'dsh-mnemon-source-memory-spaces/provider-sdk'
@@ -38,20 +39,80 @@ const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hang
 const HAS_CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 const QUOTED = /["“”'‘’]([^"“”'‘’]{2,100})["“”'‘’]/gu
 const CAPITALIZED = /\b([A-Z][\p{L}\p{N}_-]+(?:\s+[A-Z][\p{L}\p{N}_-]+)*)\b/gu
+const MAX_CACHED_HOLOGRAPHIC_STORES = 64
+
+interface PreparedEntityMatcher {
+  kind: 'substring' | 'word' | 'regex'
+  value: string
+  pattern?: RegExp | undefined
+}
+
+interface IndexedHolographicFact {
+  contentLower: string
+  searchTermCount: number
+  contentTermCount: number
+  entitiesLower: string[]
+  entityMatchers: PreparedEntityMatcher[]
+}
+
+interface HolographicSearchIndex {
+  indexedFacts: IndexedHolographicFact[]
+  searchPostings: Map<string, number[]>
+  contentPostings: Map<string, number[]>
+  entityPostings: Map<string, number[]>
+}
+
+interface CachedHolographicStore {
+  identity: string
+  facts: HolographicFact[]
+  byContent: Map<string, HolographicFact>
+  byId: Map<string, number>
+  index?: HolographicSearchIndex | undefined
+}
 
 function clampTrust(value: number): number {
   return Math.min(1, Math.max(0, value))
 }
 
-function matchesEntity(queryLower: string, queryWords: ReadonlySet<string>, rawEntity: string): boolean {
+function regularFileIdentity(path: string): string | 'missing' | undefined {
+  try {
+    const stat: BigIntStats = statSync(path, { bigint: true })
+    return stat.isFile() ? `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.mode}` : undefined
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : undefined
+  }
+}
+
+function prepareEntityMatcher(rawEntity: string): PreparedEntityMatcher | undefined {
   const entity = rawEntity.trim().toLocaleLowerCase()
-  if (entity === '') return false
-  if (HAS_CJK.test(entity)) return queryLower.includes(entity)
+  if (entity === '') return undefined
+  if (HAS_CJK.test(entity)) return { kind: 'substring', value: entity }
   const entityWords = entity.match(WORD) ?? []
-  if (entityWords.length === 0) return queryLower.includes(entity)
-  if (entityWords.length === 1 && entityWords[0] === entity) return queryWords.has(entity)
+  if (entityWords.length === 0) return { kind: 'substring', value: entity }
+  if (entityWords.length === 1 && entityWords[0] === entity) return { kind: 'word', value: entity }
   const escaped = entity.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
-  return new RegExp(`(?<![\\p{L}\\p{N}_-])${escaped}(?![\\p{L}\\p{N}_-])`, 'u').test(queryLower)
+  return {
+    kind: 'regex',
+    value: entity,
+    pattern: new RegExp(`(?<![\\p{L}\\p{N}_-])${escaped}(?![\\p{L}\\p{N}_-])`, 'u'),
+  }
+}
+
+function matchesPreparedEntities(
+  queryLower: string,
+  queryWords: ReadonlySet<string>,
+  matchers: readonly PreparedEntityMatcher[],
+): boolean {
+  for (const matcher of matchers) {
+    if (matcher.kind === 'word') {
+      if (queryWords.has(matcher.value)) return true
+    } else if (matcher.kind === 'substring') {
+      if (queryLower.includes(matcher.value)) return true
+    } else if (matcher.pattern!.test(queryLower)) {
+      return true
+    }
+  }
+  return false
 }
 
 function terms(value: string): Set<string> {
@@ -64,12 +125,61 @@ function terms(value: string): Set<string> {
   return output
 }
 
-function overlap(left: Set<string>, right: Set<string>): number {
-  if (left.size === 0 || right.size === 0) return 0
-  let shared = 0
-  const [smaller, larger] = left.size <= right.size ? [left, right] : [right, left]
-  for (const value of smaller) if (larger.has(value)) shared += 1
-  return shared / (left.size + right.size - shared)
+function addPosting(postings: Map<string, number[]>, key: string, factIndex: number): void {
+  let list = postings.get(key)
+  if (list === undefined) {
+    list = []
+    postings.set(key, list)
+  }
+  list.push(factIndex)
+}
+
+function appendFactToIndex(fact: HolographicFact, factIndex: number, index: HolographicSearchIndex): void {
+  const contentLower = fact.content.toLocaleLowerCase()
+  const contentTerms = terms(fact.content)
+  const searchTerms = fact.tags.length === 0 && fact.entities.length === 0
+    ? contentTerms
+    : terms(`${fact.content} ${fact.tags.join(' ')} ${fact.entities.join(' ')}`)
+  for (const term of searchTerms) addPosting(index.searchPostings, term, factIndex)
+  for (const term of contentTerms) addPosting(index.contentPostings, term, factIndex)
+  const entitiesLower: string[] = []
+  const entityMatchers: PreparedEntityMatcher[] = []
+  for (const rawEntity of fact.entities) {
+    const lower = rawEntity.toLocaleLowerCase()
+    entitiesLower.push(lower)
+    addPosting(index.entityPostings, lower, factIndex)
+    const matcher = prepareEntityMatcher(rawEntity)
+    if (matcher !== undefined) entityMatchers.push(matcher)
+  }
+  index.indexedFacts.push({
+    contentLower,
+    searchTermCount: searchTerms.size,
+    contentTermCount: contentTerms.size,
+    entitiesLower,
+    entityMatchers,
+  })
+}
+
+function buildSearchIndex(facts: readonly HolographicFact[]): HolographicSearchIndex {
+  const index: HolographicSearchIndex = {
+    indexedFacts: [],
+    searchPostings: new Map(),
+    contentPostings: new Map(),
+    entityPostings: new Map(),
+  }
+  for (let i = 0; i < facts.length; i += 1) appendFactToIndex(facts[i]!, i, index)
+  return index
+}
+
+function buildCachedStore(identity: string, facts: HolographicFact[]): CachedHolographicStore {
+  const byContent = new Map<string, HolographicFact>()
+  const byId = new Map<string, number>()
+  for (let i = 0; i < facts.length; i += 1) {
+    const fact = facts[i]!
+    if (!byContent.has(fact.content)) byContent.set(fact.content, fact)
+    if (!byId.has(fact.id)) byId.set(fact.id, i)
+  }
+  return { identity, facts, byContent, byId }
 }
 
 function extractEntities(content: string, supplied: string[] = []): string[] {
@@ -96,6 +206,7 @@ function insight(fact: HolographicFact, score?: number): Insight {
 export class HolographicProvider implements MemoryProviderAdapter {
   readonly id = 'holographic' as const
   readonly scoreSemantics = NORMALIZED_RELEVANCE_SCORE
+  private readonly storeCache = new Map<string, CachedHolographicStore>()
 
   constructor(private readonly memorySpaces: MemorySpaceAuthority) {}
 
@@ -118,29 +229,44 @@ export class HolographicProvider implements MemoryProviderAdapter {
   async status(body: MemorySpace): Promise<ProviderSpaceStatus> {
     try {
       const path = this.path(body)
-      const store = this.loadFromPath(path)
-      return { healthy: true, stats: this.stats(store, path) }
+      const store = this.loadCachedFromPath(path)
+      return { healthy: true, stats: this.stats(store.facts, path) }
     } catch (error) {
       return { healthy: false, error: error instanceof Error ? error.message : String(error) }
     }
   }
 
   async search(body: MemorySpace, request: SearchRequest): Promise<ProviderSearchResult> {
-    const store = this.load(body)
+    const cached = this.loadCached(body)
+    const { facts } = cached
+    if (facts.length === 0) return { results: [] }
+    const index = this.ensureIndex(cached)
     const connection = this.connection(body)
     const minTrust = clampTrust(Number(connection.minTrust ?? 0.3))
     const queryTerms = terms(request.query)
+    const queryTermCount = queryTerms.size
     const query = request.query.toLocaleLowerCase()
     const queryWords = new Set(query.match(WORD) ?? [])
     const limit = Math.min(Math.max(request.limit ?? 10, 1), 50)
-    const results = topScored(store.facts.flatMap(fact => {
-      if (fact.trustScore < minTrust || (request.category !== undefined && fact.category !== request.category)) return []
-      const lexical = overlap(queryTerms, terms(`${fact.content} ${fact.tags.join(' ')} ${fact.entities.join(' ')}`))
-      const phrase = fact.content.toLocaleLowerCase().includes(query) ? 1 : 0
-      const entity = fact.entities.some(value => matchesEntity(query, queryWords, value)) ? 1 : 0
+    const sharedCounts = new Int32Array(facts.length)
+    for (const term of queryTerms) {
+      const postings = index.searchPostings.get(term)
+      if (postings === undefined) continue
+      for (let k = 0; k < postings.length; k += 1) sharedCounts[postings[k]!] = (sharedCounts[postings[k]!] ?? 0) + 1
+    }
+    const candidates: Array<{ fact: HolographicFact; score: number }> = []
+    for (let i = 0; i < facts.length; i += 1) {
+      const fact = facts[i]!
+      if (fact.trustScore < minTrust || (request.category !== undefined && fact.category !== request.category)) continue
+      const indexed = index.indexedFacts[i]!
+      const shared = sharedCounts[i]!
+      const lexical = shared === 0 ? 0 : shared / (queryTermCount + indexed.searchTermCount - shared)
+      const phrase = indexed.contentLower.includes(query) ? 1 : 0
+      const entity = matchesPreparedEntities(query, queryWords, indexed.entityMatchers) ? 1 : 0
       const relevance = Math.max(lexical, phrase * 0.9, entity * 0.8)
-      return relevance <= 0 ? [] : [{ fact, score: relevance * fact.trustScore }]
-    }), limit)
+      if (relevance > 0) candidates.push({ fact, score: relevance * fact.trustScore })
+    }
+    const results = topScored(candidates, limit)
     return { results: results.map(result => insight(result.fact, result.score)) }
   }
 
@@ -152,9 +278,9 @@ export class HolographicProvider implements MemoryProviderAdapter {
         ...(request.limit === undefined ? {} : { limit: request.limit }),
       })).results
     }
-    const store = this.load(body)
+    const cached = this.loadCached(body)
     const minTrust = clampTrust(Number(this.connection(body).minTrust ?? 0.3))
-    return store.facts
+    return cached.facts
       .filter(fact => fact.trustScore >= minTrust && (request.category === undefined || fact.category === request.category))
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
       .slice(0, Math.min(Math.max(request.limit ?? 200, 1), 1000))
@@ -181,32 +307,59 @@ export class HolographicProvider implements MemoryProviderAdapter {
   }
 
   async related(body: MemorySpace, id: string, _depth: number): Promise<Insight[]> {
-    const store = this.load(body)
-    const source = store.facts.find(fact => fact.id === id)
-    if (source === undefined) return []
-    const sourceEntities = new Set(source.entities.map(value => value.toLocaleLowerCase()))
+    const cached = this.loadCached(body)
+    const sourceIndex = cached.byId.get(id)
+    if (sourceIndex === undefined) return []
+    const { facts } = cached
+    const index = this.ensureIndex(cached)
+    const source = facts[sourceIndex]!
+    const sourceIndexed = index.indexedFacts[sourceIndex]!
+    const sourceEntities = new Set(sourceIndexed.entitiesLower)
     const sourceTerms = terms(source.content)
+    const sourceTermCount = sourceTerms.size
     const minTrust = clampTrust(Number(this.connection(body).minTrust ?? 0.3))
-    return topScored(store.facts.flatMap(fact => {
-      if (fact.id === id || fact.trustScore < minTrust) return []
-      const sharedEntities = fact.entities.filter(value => sourceEntities.has(value.toLocaleLowerCase())).length
-      const score = Math.max(sharedEntities === 0 ? 0 : Math.min(1, 0.5 + sharedEntities * 0.2), overlap(sourceTerms, terms(fact.content))) * fact.trustScore
-      return score <= 0 ? [] : [{ fact, score }]
-    }), 20).map(result => insight(result.fact, result.score))
+    const sharedTermCounts = new Int32Array(facts.length)
+    for (const term of sourceTerms) {
+      const postings = index.contentPostings.get(term)
+      if (postings === undefined) continue
+      for (let k = 0; k < postings.length; k += 1) sharedTermCounts[postings[k]!] = (sharedTermCounts[postings[k]!] ?? 0) + 1
+    }
+    const sharedEntityCounts = new Int32Array(facts.length)
+    for (const entityLower of sourceEntities) {
+      const postings = index.entityPostings.get(entityLower)
+      if (postings === undefined) continue
+      for (let k = 0; k < postings.length; k += 1) sharedEntityCounts[postings[k]!] = (sharedEntityCounts[postings[k]!] ?? 0) + 1
+    }
+    const candidates: Array<{ fact: HolographicFact; score: number }> = []
+    for (let i = 0; i < facts.length; i += 1) {
+      if (i === sourceIndex) continue
+      const sharedTerms = sharedTermCounts[i]!
+      const sharedEntities = sharedEntityCounts[i]!
+      if (sharedTerms === 0 && sharedEntities === 0) continue
+      const fact = facts[i]!
+      if (fact.trustScore < minTrust) continue
+      const entityScore = sharedEntities === 0 ? 0 : Math.min(1, 0.5 + sharedEntities * 0.2)
+      const termScore = sharedTerms === 0 ? 0 : sharedTerms / (sourceTermCount + index.indexedFacts[i]!.contentTermCount - sharedTerms)
+      const score = Math.max(entityScore, termScore) * fact.trustScore
+      if (score > 0) candidates.push({ fact, score })
+    }
+    return topScored(candidates, 20).map(result => insight(result.fact, result.score))
   }
 
   async remember(body: MemorySpace, request: RememberRequest): Promise<JsonValue> {
     if (request.importance !== undefined && (!Number.isInteger(request.importance) || request.importance < 1 || request.importance > 5)) {
       throw new Error('importance must be an integer from 1 through 5')
     }
-    const store = this.load(body)
-    const existing = store.facts.find(fact => fact.content === request.content.trim())
+    const path = this.path(body)
+    const cached = this.loadCachedFromPath(path)
+    const trimmed = request.content.trim()
+    const existing = cached.byContent.get(trimmed)
     if (existing !== undefined) return { action: 'skipped', provider: this.id, id: existing.id, content: existing.content, summary: 'Holographic already contains this fact.' }
     const now = new Date().toISOString()
     const connection = this.connection(body)
     const fact: HolographicFact = {
       id: `holo-${randomUUID()}`,
-      content: request.content.trim(),
+      content: trimmed,
       category: request.category ?? 'general',
       tags: [...new Set(request.tags ?? [])],
       entities: extractEntities(request.content, request.entities),
@@ -215,17 +368,18 @@ export class HolographicProvider implements MemoryProviderAdapter {
       createdAt: now,
       updatedAt: now,
     }
-    store.facts.push(fact)
-    this.save(body, store)
+    const nextFacts = [...cached.facts, fact]
+    this.saveToPath(path, { version: 1, facts: nextFacts }, cached, fact)
     return { action: 'stored', provider: this.id, id: fact.id, summary: 'Holographic stored the structured fact.' }
   }
 
   async forget(body: MemorySpace, id: string): Promise<JsonValue> {
-    const store = this.load(body)
-    const before = store.facts.length
-    store.facts = store.facts.filter(fact => fact.id !== id)
-    if (store.facts.length === before) throw new Error(`unknown Holographic fact: ${id}`)
-    this.save(body, store)
+    const path = this.path(body)
+    const cached = this.loadCachedFromPath(path)
+    if (!cached.byId.has(id)) throw new Error(`unknown Holographic fact: ${id}`)
+    const nextFacts = cached.facts.filter(fact => fact.id !== id)
+    if (nextFacts.length === cached.facts.length) throw new Error(`unknown Holographic fact: ${id}`)
+    this.saveToPath(path, { version: 1, facts: nextFacts })
     return { action: 'deleted', provider: this.id, id }
   }
 
@@ -240,19 +394,54 @@ export class HolographicProvider implements MemoryProviderAdapter {
     return isAbsolute(configured) ? configured : resolve(this.memorySpaces.runner.effectiveDataDir(), configured)
   }
 
-  private load(body: MemorySpace): HolographicStore {
-    return this.loadFromPath(this.path(body))
+  private ensureIndex(cached: CachedHolographicStore): HolographicSearchIndex {
+    if (cached.index === undefined) cached.index = buildSearchIndex(cached.facts)
+    return cached.index
   }
 
-  private loadFromPath(path: string): HolographicStore {
-    if (!existsSync(path)) return { version: 1, facts: [] }
+  private rememberStoreCache(path: string, entry: CachedHolographicStore): void {
+    this.storeCache.delete(path)
+    if (this.storeCache.size >= MAX_CACHED_HOLOGRAPHIC_STORES) {
+      const oldest = this.storeCache.keys().next().value
+      if (oldest !== undefined) this.storeCache.delete(oldest)
+    }
+    this.storeCache.set(path, entry)
+  }
+
+  private loadCached(body: MemorySpace): CachedHolographicStore {
+    return this.loadCachedFromPath(this.path(body))
+  }
+
+  private loadCachedFromPath(path: string): CachedHolographicStore {
+    const identity = regularFileIdentity(path)
+    const cached = this.storeCache.get(path)
+    if (identity !== undefined && cached?.identity === identity) {
+      this.storeCache.delete(path)
+      this.storeCache.set(path, cached)
+      return cached
+    }
+    this.storeCache.delete(path)
+    if (!existsSync(path)) {
+      const empty = buildCachedStore('missing', [])
+      if (identity === 'missing') this.rememberStoreCache(path, empty)
+      return empty
+    }
     const value = JSON.parse(readFileSync(path, 'utf8')) as Partial<HolographicStore>
     if (value.version !== 1 || !Array.isArray(value.facts)) throw new Error(`invalid Holographic fact store: ${path}`)
-    return { version: 1, facts: value.facts }
+    const built = buildCachedStore(identity ?? '', value.facts)
+    if (identity !== undefined && regularFileIdentity(path) === identity) {
+      this.rememberStoreCache(path, built)
+    }
+    return built
   }
 
-  private save(body: MemorySpace, store: HolographicStore): void {
-    const path = this.path(body)
+  private saveToPath(
+    path: string,
+    store: HolographicStore,
+    previousCached?: CachedHolographicStore,
+    appendedFact?: HolographicFact,
+  ): void {
+    this.storeCache.delete(path)
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
     const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`
     try {
@@ -262,19 +451,34 @@ export class HolographicProvider implements MemoryProviderAdapter {
     } finally {
       rmSync(temporary, { force: true })
     }
+    const identity = regularFileIdentity(path)
+    if (identity === undefined || identity === 'missing') return
+    if (previousCached !== undefined && appendedFact !== undefined) {
+      const newIndex = previousCached.facts.length
+      previousCached.identity = identity
+      previousCached.facts = store.facts
+      if (!previousCached.byContent.has(appendedFact.content)) previousCached.byContent.set(appendedFact.content, appendedFact)
+      if (!previousCached.byId.has(appendedFact.id)) previousCached.byId.set(appendedFact.id, newIndex)
+      if (previousCached.index !== undefined) appendFactToIndex(appendedFact, newIndex, previousCached.index)
+      this.rememberStoreCache(path, previousCached)
+      return
+    }
+    this.rememberStoreCache(path, buildCachedStore(identity, store.facts))
   }
 
-  private stats(store: HolographicStore, path: string): MemorySpaceStats {
+  private stats(facts: readonly HolographicFact[], path: string): MemorySpaceStats {
     const byCategory: Record<string, number> = {}
     const entityCounts = new Map<string, number>()
-    for (const fact of store.facts) {
+    let edgeCount = 0
+    for (const fact of facts) {
       byCategory[fact.category] = (byCategory[fact.category] ?? 0) + 1
+      edgeCount += fact.entities.length
       for (const entity of fact.entities) entityCounts.set(entity, (entityCounts.get(entity) ?? 0) + 1)
     }
     return {
-      totalInsights: store.facts.length,
+      totalInsights: facts.length,
       deletedInsights: 0,
-      edgeCount: store.facts.reduce((total, fact) => total + fact.entities.length, 0),
+      edgeCount,
       oplogCount: 0,
       dbSizeBytes: existsSync(path) ? statSync(path).size : 0,
       byCategory,

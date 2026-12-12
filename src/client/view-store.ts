@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import type { MemoryPluginEntryView, MemoryPluginPreference, MemoryViewDashboard } from '../host/view-protocol.ts'
 import type { MnemonClient } from './api.ts'
+import { entriesById } from './component-model.ts'
 import { message } from './page-kit.tsx'
 import { ExternalStore } from './shared/store.ts'
 
@@ -30,25 +31,51 @@ interface ViewRequest {
 const STALE_REVISION_PATTERN = /configuration changed/u
 const OWN_WRITE_ECHO_WINDOW_MS = 5000
 
+function configEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (typeof left !== 'object' || left === null || typeof right !== 'object' || right === null) return false
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    for (let index = 0; index < left.length; index += 1) {
+      if (!configEqual(left[index], right[index])) return false
+    }
+    return true
+  }
+  const leftRecord = left as Record<string, unknown>
+  const rightRecord = right as Record<string, unknown>
+  const keys = Object.keys(leftRecord)
+  if (keys.length !== Object.keys(rightRecord).length) return false
+  for (const key of keys) {
+    if (!Object.hasOwn(rightRecord, key) || !configEqual(leftRecord[key], rightRecord[key])) return false
+  }
+  return true
+}
+
 function rebase(request: ViewRequest, dashboard: MemoryViewDashboard): Record<string, MemoryPluginPreference> {
+  const currentById = entriesById(dashboard)
+  const configured = new Set(request.configured)
   return Object.fromEntries(Object.entries(request.entries).map(([entryId, preference]) => {
-    const current = dashboard.entries.find(entry => entry.entryId === entryId)
-    const config = request.configured.includes(entryId) ? preference.config : current?.config ?? preference.config
+    const current = currentById.get(entryId)
+    const config = configured.has(entryId) ? preference.config : current?.config ?? preference.config
     return [entryId, { enabled: preference.enabled, config: structuredClone(config) }]
   }))
 }
 
 export function switchedEntries(before: MemoryViewDashboard, after: MemoryViewDashboard): MemoryPluginEntryView[] {
+  if (before === after) return []
+  const previousById = entriesById(before)
   return after.entries.filter(entry => {
-    const previous = before.entries.find(candidate => candidate.entryId === entry.entryId)
+    const previous = previousById.get(entry.entryId)
     return previous !== undefined && previous.enabled !== entry.enabled
   })
 }
 
 export function reconfiguredEntries(before: MemoryViewDashboard, after: MemoryViewDashboard): MemoryPluginEntryView[] {
+  if (before === after) return []
+  const previousById = entriesById(before)
   return after.entries.filter(entry => {
-    const previous = before.entries.find(candidate => candidate.entryId === entry.entryId)
-    return previous !== undefined && JSON.stringify(previous.config) !== JSON.stringify(entry.config)
+    const previous = previousById.get(entry.entryId)
+    return previous !== undefined && !configEqual(previous.config, entry.config)
   })
 }
 
@@ -91,9 +118,10 @@ export class MnemonViewStore extends ExternalStore<MnemonViewState> {
     const request: ViewRequest = { key, strategyTypeId, entries, configured }
     this.last = request
     this.own = { at: Date.now(), request }
+    const configuredSet = new Set(configured)
     const optimistic: MemoryViewDashboard = { ...previous, strategyTypeId: strategyTypeId ?? previous.strategyTypeId, entries: previous.entries.map(entry => entries[entry.entryId] === undefined
       ? entry
-      : { ...entry, enabled: entries[entry.entryId]!.enabled, active: entries[entry.entryId]!.enabled, ...configured.includes(entry.entryId) ? { config: entries[entry.entryId]!.config } : {} }) }
+      : { ...entry, enabled: entries[entry.entryId]!.enabled, active: entries[entry.entryId]!.enabled, ...configuredSet.has(entry.entryId) ? { config: entries[entry.entryId]!.config } : {} }) }
     this.setSnapshot({ ...this.snapshot, working: { key, before: previous, after: optimistic }, failure: null, dashboard: optimistic })
     let base = previous
     try {
@@ -131,11 +159,12 @@ export class MnemonViewStore extends ExternalStore<MnemonViewState> {
   }
 
   revert(change: MnemonViewChange): Promise<boolean> {
+    const beforeById = entriesById(change.before)
     const reconfigured = reconfiguredEntries(change.before, change.after).map(entry => entry.entryId)
     const touched = new Set([...switchedEntries(change.before, change.after).map(entry => entry.entryId), ...reconfigured])
-    const entries = Object.fromEntries([...touched].map(entryId => {
-      const before = change.before.entries.find(candidate => candidate.entryId === entryId)!
-      return [entryId, { enabled: before.enabled, config: structuredClone(before.config) }]
+    const entries = Object.fromEntries([...touched].flatMap(entryId => {
+      const before = beforeById.get(entryId)
+      return before === undefined ? [] : [[entryId, { enabled: before.enabled, config: structuredClone(before.config) }]]
     }))
     return this.apply('revert:' + String(change.seq), change.before.strategyTypeId, entries, reconfigured)
   }
@@ -149,8 +178,9 @@ export class MnemonViewStore extends ExternalStore<MnemonViewState> {
     const own = this.own
     if (own === undefined || Date.now() - own.at > OWN_WRITE_ECHO_WINDOW_MS) return false
     if (before.strategyTypeId !== after.strategyTypeId && after.strategyTypeId !== own.request.strategyTypeId) return false
+    const configured = new Set(own.request.configured)
     return switchedEntries(before, after).every(entry => own.request.entries[entry.entryId]?.enabled === entry.enabled)
-      && reconfiguredEntries(before, after).every(entry => own.request.configured.includes(entry.entryId))
+      && reconfiguredEntries(before, after).every(entry => configured.has(entry.entryId))
   }
 }
 
@@ -158,5 +188,5 @@ export function useViewStore(client: MnemonClient | undefined, refreshKey: numbe
   const store = useMemo(() => new MnemonViewStore(client), [client])
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   useEffect(() => { void store.load() }, [store, refreshKey])
-  return { store, state }
+  return useMemo(() => ({ store, state }), [store, state])
 }

@@ -9,6 +9,16 @@ export function isTool(name: string | undefined, ...tools: readonly MemoryToolNa
 }
 
 const WRITE_ACTION_SET = new Set<string>(WRITE_ACTIONS)
+const PRIVATE_KEY_PATTERN = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/gu
+const SK_TOKEN_PATTERN = /\bsk-[A-Za-z0-9_-]{8,}\b/gu
+const QUOTED_SECRET_PATTERN = /\b((?:authorization|password|passwd|secret|token|api[-_]?key|access[-_]?token|refresh[-_]?token)["']?\s*[=:]\s*)(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*')/giu
+const AUTH_SCHEME_PATTERN = /\b(Authorization:\s*(?:Bearer|Basic|Token|ApiKey)\s+)\S+/giu
+const AUTH_RAW_PATTERN = /\b(Authorization:\s*)(?!(?:Bearer|Basic|Token|ApiKey)\s)\S+/giu
+const BEARER_PATTERN = /\b(Bearer\s+)\S+/giu
+const UNQUOTED_SECRET_PATTERN = /\b((?:password|passwd|secret|token|api[-_]?key|access[-_]?token|refresh[-_]?token)\s*[=:]\s*)[^\s&"',;]+/giu
+const WHITESPACE_RUN_PATTERN = /\s+/gu
+const RECEIVED_ARGUMENTS_MARKER = /\r?\n\r?\nReceived arguments:\r?\n/u
+const GENERIC_SUBAGENT_ERROR_DIAGNOSTIC = /^Subagent failure \(code: [^)]+\)$/u
 
 const WRITE_TOOL_FALLBACK_ACTION: Readonly<Record<string, string>> = {
   mnemon_remember: 'stored',
@@ -72,15 +82,16 @@ export function strings(value: unknown): string[] {
 }
 
 export function safeFailureDetail(value: string): string {
+  if (value === '') return ''
   return value
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/gu, '[private key]')
-    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/gu, '[redacted]')
-    .replace(/\b((?:authorization|password|passwd|secret|token|api[-_]?key|access[-_]?token|refresh[-_]?token)["']?\s*[=:]\s*)(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*')/giu, '$1[redacted]')
-    .replace(/\b(Authorization:\s*(?:Bearer|Basic|Token|ApiKey)\s+)\S+/giu, '$1[redacted]')
-    .replace(/\b(Authorization:\s*)(?!(?:Bearer|Basic|Token|ApiKey)\s)\S+/giu, '$1[redacted]')
-    .replace(/\b(Bearer\s+)\S+/giu, '$1[redacted]')
-    .replace(/\b((?:password|passwd|secret|token|api[-_]?key|access[-_]?token|refresh[-_]?token)\s*[=:]\s*)[^\s&"',;]+/giu, '$1[redacted]')
-    .replace(/\s+/gu, ' ')
+    .replace(PRIVATE_KEY_PATTERN, '[private key]')
+    .replace(SK_TOKEN_PATTERN, '[redacted]')
+    .replace(QUOTED_SECRET_PATTERN, '$1[redacted]')
+    .replace(AUTH_SCHEME_PATTERN, '$1[redacted]')
+    .replace(AUTH_RAW_PATTERN, '$1[redacted]')
+    .replace(BEARER_PATTERN, '$1[redacted]')
+    .replace(UNQUOTED_SECRET_PATTERN, '$1[redacted]')
+    .replace(WHITESPACE_RUN_PATTERN, ' ')
     .trim()
     .slice(0, 500)
 }
@@ -121,11 +132,9 @@ export function missingSubagentResultMessage(failure: CapturedToolFailure | unde
 }
 
 function stripReceivedArguments(value: string): string {
-  const index = value.search(/\r?\n\r?\nReceived arguments:\r?\n/u)
+  const index = value.search(RECEIVED_ARGUMENTS_MARKER)
   return index < 0 ? value : value.slice(0, index)
 }
-
-const GENERIC_SUBAGENT_ERROR_DIAGNOSTIC = /^Subagent failure \(code: [^)]+\)$/u
 
 export function subagentFailureDetail(run: HostSubagentRun | undefined, result: HostSubagentResult): string | undefined {
   const diagnostic = typeof result.diagnostic === 'string'
@@ -160,8 +169,7 @@ function addStrings(target: Set<string>, value: unknown): void {
   if (Array.isArray(value)) for (const entry of value) addString(target, entry)
 }
 
-function receiptMemorySpaceIds(receipt: CapturedToolReceipt): string[] {
-  const ids = new Set<string>()
+function collectReceiptMemorySpaceIds(ids: Set<string>, receipt: CapturedToolReceipt): void {
   const args = optionalObject(receipt.arguments)
   const value = optionalObject(receipt.value)
   for (const record of [args, value]) {
@@ -171,23 +179,32 @@ function receiptMemorySpaceIds(receipt: CapturedToolReceipt): string[] {
     addStrings(ids, record?.sourceMemoryBodyIds)
   }
   if (isTool(receipt.name, 'mnemon_memory_body_create', 'mnemon_memory_body_update')) addString(ids, value?.id)
-  return [...ids]
 }
 
-function recoverWriteResult(receipts: readonly CapturedToolReceipt[]): Record<string, unknown> | undefined {
-  const receipt = receipts.at(-1)
-  if (receipt === undefined) return undefined
-  const value = optionalObject(receipt.value)
+export function recoverStructuredResult(recovery: ToolReceiptRecovery | undefined, receipts: readonly CapturedToolReceipt[]): Record<string, unknown> | undefined {
+  if (recovery === undefined || receipts.length === 0 || recovery.terminalTools.length === 0) return undefined
+  const terminalTools = new Set(recovery.terminalTools)
+  let latest: CapturedToolReceipt | undefined
+  for (let index = receipts.length - 1; index >= 0; index -= 1) {
+    const candidate = receipts[index]!
+    if (terminalTools.has(candidate.name)) {
+      latest = candidate
+      break
+    }
+  }
+  if (latest === undefined) return undefined
+  const value = optionalObject(latest.value)
   const completion = optionalObject(value?.memoryReceipt)?.completion
   const candidateAction = typeof value?.action === 'string' && WRITE_ACTION_SET.has(value.action) ? value.action : undefined
   const action = typeof completion === 'string' && completion !== 'committed'
     ? WRITE_ACTION_SET.has(completion) ? completion : 'unknown'
-    : candidateAction ?? WRITE_TOOL_FALLBACK_ACTION[receipt.name]
+    : candidateAction ?? WRITE_TOOL_FALLBACK_ACTION[latest.name]
   if (action === undefined) return undefined
   const memoryBodyIds = new Set<string>()
   const documentIds = new Set<string>()
   for (const entry of receipts) {
-    for (const id of receiptMemorySpaceIds(entry)) memoryBodyIds.add(id)
+    if (!terminalTools.has(entry.name)) continue
+    collectReceiptMemorySpaceIds(memoryBodyIds, entry)
     addStrings(documentIds, optionalObject(entry.value)?.documentIds)
   }
   const summary = typeof value?.summary === 'string'
@@ -199,11 +216,4 @@ function recoverWriteResult(receipts: readonly CapturedToolReceipt[]): Record<st
     memoryBodyIds: [...memoryBodyIds],
     ...(documentIds.size === 0 ? {} : { documentIds: [...documentIds] }),
   }
-}
-
-export function recoverStructuredResult(recovery: ToolReceiptRecovery | undefined, receipts: readonly CapturedToolReceipt[]): Record<string, unknown> | undefined {
-  if (recovery === undefined) return undefined
-  const terminalTools = new Set(recovery.terminalTools)
-  const matching = receipts.filter(receipt => terminalTools.has(receipt.name))
-  return recoverWriteResult(matching)
 }

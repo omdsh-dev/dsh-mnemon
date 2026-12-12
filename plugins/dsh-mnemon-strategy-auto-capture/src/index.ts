@@ -19,9 +19,21 @@ export function createAutoCaptureExtension(config: Config = {}) {
   const capture = validateMemoryViewExtension('capture', { instruction: config.instruction ?? instruction,
     actionIds: config.actionIds ?? ['remember'],
     ...(config.sourceKeys === undefined ? {} : { sourceKeys: config.sourceKeys }) })
-  return defineMemoryViewExtension({ typeId: 'auto-capture', packageName: name, slot: 'capture',
-    contribute: (_request, sources) => ({ ...capture, sourceKeys: capture.sourceKeys ?? sources
-      .filter(source => source.role === 'durable-evidence').map(source => source.sourceInstanceKey).sort() }),
+  return defineMemoryViewExtension({
+    typeId: 'auto-capture',
+    packageName: name,
+    slot: 'capture',
+    contribute: capture.sourceKeys !== undefined
+      ? () => capture
+      : (_request, sources) => {
+          const sourceKeys: string[] = []
+          for (let i = 0; i < sources.length; i++) {
+            const source = sources[i]!
+            if (source.role === 'durable-evidence') sourceKeys.push(source.sourceInstanceKey)
+          }
+          if (sourceKeys.length > 1) sourceKeys.sort()
+          return { ...capture, sourceKeys }
+        },
   })
 }
 

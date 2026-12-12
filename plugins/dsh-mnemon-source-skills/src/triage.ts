@@ -1,10 +1,15 @@
 import type { SkillSuggestion, SuggestionTriage, TrajectorySummary } from './contracts.ts'
 
-export function triageSuggestion(suggestion: SkillSuggestion, trajectories: readonly TrajectorySummary[]): SuggestionTriage {
+export function triageSuggestion(
+  suggestion: SkillSuggestion,
+  trajectories: readonly TrajectorySummary[] | ReadonlyMap<string, TrajectorySummary>,
+): SuggestionTriage {
   const windows = new Set<string>()
   const sessions = new Set<string>()
   const steps = new Set<string>()
-  const known = new Map(trajectories.map(trajectory => [trajectory.id, trajectory]))
+  const known = trajectories instanceof Map
+    ? trajectories
+    : new Map((trajectories as readonly TrajectorySummary[]).map(trajectory => [trajectory.id, trajectory]))
   for (const reference of suggestion.evidence) {
     const trajectory = known.get(reference.trajectoryId)
     if (trajectory === undefined) continue

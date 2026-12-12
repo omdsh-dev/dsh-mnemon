@@ -13,10 +13,11 @@ export const memoryPlugin = defineMemoryPlugin({
   provides: [{ id: 'strategy.selection', exclusive: true }],
   requires: ['strategy'],
 })
-const roles = ['working-context', 'narrative', 'durable-evidence']
-const roleRank = (role: string): number => {
-  const index = roles.indexOf(role)
-  return index === -1 ? roles.length : index
+
+const ROLE_RANK: Readonly<Record<string, number>> = {
+  'working-context': 0,
+  narrative: 1,
+  'durable-evidence': 2,
 }
 
 export function createScopedExtension(config: Config = {}) {
@@ -26,13 +27,35 @@ export function createScopedExtension(config: Config = {}) {
   const writable = config.writableSourceKeys === undefined ? undefined : validateMemoryViewExtension('selection', {
     sourceKeys: config.writableSourceKeys, writableSourceKeys: config.writableSourceKeys,
   }).writableSourceKeys
-  return defineMemoryViewExtension({ typeId: 'scoped', packageName: name, slot: 'selection',
-    contribute: (_request, sources) => selection ?? {
-      sourceKeys: [...sources]
-        .sort((a, b) => roleRank(a.role) - roleRank(b.role) || a.sourceInstanceKey.localeCompare(b.sourceInstanceKey))
-        .map(source => source.sourceInstanceKey),
-      ...(writable === undefined ? {} : { writableSourceKeys: writable }),
-    },
+  return defineMemoryViewExtension({
+    typeId: 'scoped',
+    packageName: name,
+    slot: 'selection',
+    contribute: selection !== undefined
+      ? () => selection
+      : (_request, sources) => {
+          const working: string[] = []
+          const narrative: string[] = []
+          const durable: string[] = []
+          const other: string[] = []
+          for (let i = 0; i < sources.length; i++) {
+            const source = sources[i]!
+            const rank = ROLE_RANK[source.role]
+            if (rank === 0) working.push(source.sourceInstanceKey)
+            else if (rank === 1) narrative.push(source.sourceInstanceKey)
+            else if (rank === 2) durable.push(source.sourceInstanceKey)
+            else other.push(source.sourceInstanceKey)
+          }
+          if (working.length > 1) working.sort((a, b) => a.localeCompare(b))
+          if (narrative.length > 1) narrative.sort((a, b) => a.localeCompare(b))
+          if (durable.length > 1) durable.sort((a, b) => a.localeCompare(b))
+          if (other.length > 1) other.sort((a, b) => a.localeCompare(b))
+          const sourceKeys = [...working, ...narrative, ...durable, ...other]
+          return {
+            sourceKeys,
+            ...(writable === undefined ? {} : { writableSourceKeys: writable }),
+          }
+        },
   })
 }
 

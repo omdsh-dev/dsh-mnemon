@@ -8,8 +8,8 @@ import type { ResolvedConfig } from './config.ts'
 import { runProcess, type ProcessRunner } from './process.ts'
 import {
   DOCUMENTS_INDEX_PATH, MnemonPackManager, MNEMON_PACK_MAX_EXPANDED_BYTES, RUNTIME_MEMORIES_PATH,
-  documentVersions, entryKey, parseMachineIdentity, parseManifest as parseManifestJson, parseRuntime, parseTombstones,
-  payloadPrefix, tombstoneCovers, tombstoneKey,
+  createTombstoneIndex, documentVersions, entryKey, entryTombstoneKey, parseMachineIdentity, parseManifest as parseManifestJson, parseRuntime, parseTombstones,
+  payloadPrefix, tombstoneCoversTimestamp, tombstoneKey,
   type RuntimeFile, type StoredRuntimeEntry,
 } from './pack.ts'
 import type {
@@ -20,7 +20,7 @@ import type {
   MnemonSyncLastRun, MnemonSyncPreview, MnemonSyncPullResult, MnemonSyncPushResult, MnemonSyncRemoteIssue,
   MnemonMachineIdentity, MnemonSyncRemoteStatus, MnemonSyncStatus, MnemonTombstone,
 } from './protocol.ts'
-import { RUNTIME_MEMORY_LIMITS, type RuntimeMemoryLimits } from 'dsh-mnemon-source-runtime/contracts'
+import type { RuntimeMemoryLimits } from 'dsh-mnemon-source-runtime/contracts'
 import { MNEMON_PACK_COMPONENTS, MNEMON_SYNC_DEFAULT_AUTHOR_EMAIL, MNEMON_SYNC_DEFAULT_AUTHOR_NAME, MNEMON_SYNC_TOKEN_ENV } from './protocol.ts'
 import { MnemonGitHubAuth } from './github-auth.ts'
 import { MnemonSyncError } from './sync-error.ts'
@@ -55,6 +55,8 @@ const DEFAULT_BACKUP_LIMIT = 20
 const BACKUP_WALK_LIMIT = 200
 const MAX_DIFF_ENTRIES = 200
 const SAFE_CHECKOUT_FLAGS = ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', '-c', 'core.symlinks=false']
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
+const UTF8_ENCODER = new TextEncoder()
 const GIT_LOCATION_ENV = new Set([
   'GIT_DIR',
   'GIT_WORK_TREE',
@@ -229,13 +231,19 @@ function extensionMachine(extension: Record<string, unknown> | undefined): Mnemo
   }
 }
 
+function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
+  return left.byteLength === right.byteLength && Buffer.compare(left, right) === 0
+}
+
 function componentChanged(before: Record<string, Uint8Array>, after: Record<string, Uint8Array>, component: MnemonPackComponent): boolean {
   const prefix = payloadPrefix(component)
-  for (const path of new Set([...Object.keys(before), ...Object.keys(after)])) {
+  for (const [path, published] of Object.entries(before)) {
     if (!path.startsWith(prefix)) continue
-    const published = before[path]
     const mine = after[path]
-    if (published === undefined || mine === undefined || sha256Hex(published) !== sha256Hex(mine)) return true
+    if (mine === undefined || !bytesEqual(published, mine)) return true
+  }
+  for (const path of Object.keys(after)) {
+    if (path.startsWith(prefix) && before[path] === undefined) return true
   }
   return false
 }
@@ -257,7 +265,7 @@ function manifestIdentity(bytes: Uint8Array | undefined): string | undefined {
   if (bytes === undefined) return undefined
   let value: unknown
   try {
-    value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown
+    value = JSON.parse(UTF8_DECODER.decode(bytes)) as unknown
   } catch {
     return undefined
   }
@@ -267,11 +275,13 @@ function manifestIdentity(bytes: Uint8Array | undefined): string | undefined {
 function holdsPayload(published: Record<string, Uint8Array>, entries: Unzipped): boolean {
   const identity = manifestIdentity(entries[MANIFEST])
   if (identity === undefined || manifestIdentity(published[MANIFEST]) !== identity) return false
-  for (const path of new Set([...Object.keys(published), ...Object.keys(entries)])) {
+  for (const [path, remote] of Object.entries(published)) {
     if (path === MANIFEST) continue
-    const remote = published[path]
     const mine = entries[path]
-    if (remote === undefined || mine === undefined || sha256Hex(remote) !== sha256Hex(mine)) return false
+    if (mine === undefined || !bytesEqual(remote, mine)) return false
+  }
+  for (const path of Object.keys(entries)) {
+    if (path !== MANIFEST && published[path] === undefined) return false
   }
   return true
 }
@@ -299,12 +309,12 @@ function emptyRuntime(): RuntimeFile {
 }
 
 function showText(stdout: string): Uint8Array {
-  return new TextEncoder().encode(stdout)
+  return UTF8_ENCODER.encode(stdout)
 }
 
 function parseJson(bytes: Uint8Array, label: string): unknown {
   try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown
+    return JSON.parse(UTF8_DECODER.decode(bytes)) as unknown
   } catch {
     throw new Error(label + ' is not valid JSON')
   }
@@ -362,33 +372,69 @@ function bigramsOf(value: string): Map<string, number> {
   return counts
 }
 
-function similarityOf(left: string, right: string): number {
-  const first = normalizeForSimilarity(left)
-  const second = normalizeForSimilarity(right)
-  if (first === second) return 1
-  if (first.length < 2 || second.length < 2) return 0
-  const mine = bigramsOf(first)
-  const theirs = bigramsOf(second)
-  let mineSize = 0
-  let theirsSize = 0
-  let overlap = 0
-  for (const count of mine.values()) mineSize += count
-  for (const count of theirs.values()) theirsSize += count
-  for (const [gram, count] of mine) overlap += Math.min(count, theirs.get(gram) ?? 0)
-  return (2 * overlap) / (mineSize + theirsSize)
+interface PreparedSimilarityEntry {
+  readonly entry: MnemonSyncDiffEntry
+  readonly normalized: string
+  readonly bigramCount: number
+  bigrams: Map<string, number> | undefined
+}
+
+function prepareSimilarityEntry(entry: MnemonSyncDiffEntry): PreparedSimilarityEntry {
+  const normalized = normalizeForSimilarity(entry.content)
+  return {
+    entry,
+    normalized,
+    bigramCount: normalized.length >= 2 ? normalized.length - 1 : 0,
+    bigrams: undefined,
+  }
 }
 
 function conflictsOf(local: readonly MnemonSyncDiffEntry[], remote: readonly MnemonSyncDiffEntry[]): MnemonSyncDiffConflict[] {
+  if (local.length === 0 || remote.length === 0) return []
+  let localTargets = 0
+  for (const entry of local) localTargets |= entry.target === 'user' ? 1 : 2
+  let remoteTargets = 0
+  for (const entry of remote) remoteTargets |= entry.target === 'user' ? 1 : 2
+  const sharedTargets = localTargets & remoteTargets
+  if (sharedTargets === 0) return []
+
+  const remoteByTarget: Record<'user' | 'memory', PreparedSimilarityEntry[]> = { user: [], memory: [] }
+  for (const entry of remote) {
+    const bit = entry.target === 'user' ? 1 : 2
+    if ((sharedTargets & bit) === 0) continue
+    remoteByTarget[entry.target].push(prepareSimilarityEntry(entry))
+  }
+
   const conflicts: MnemonSyncDiffConflict[] = []
-  for (const mine of local) {
+  for (const rawMine of local) {
+    const candidates = remoteByTarget[rawMine.target]
+    if (candidates.length === 0) continue
+    const mine = prepareSimilarityEntry(rawMine)
     let best: { entry: MnemonSyncDiffEntry; similarity: number } | undefined
-    for (const theirs of remote) {
-      if (theirs.target !== mine.target) continue
-      const similarity = similarityOf(mine.content, theirs.content)
+    for (const theirs of candidates) {
+      let similarity: number
+      if (mine.normalized === theirs.normalized) {
+        similarity = 1
+      } else if (mine.bigramCount === 0 || theirs.bigramCount === 0) {
+        continue
+      } else {
+        const total = mine.bigramCount + theirs.bigramCount
+        const maxSimilarity = (2 * (mine.bigramCount <= theirs.bigramCount ? mine.bigramCount : theirs.bigramCount)) / total
+        if (maxSimilarity < CONFLICT_SIMILARITY || (best !== undefined && maxSimilarity <= best.similarity)) continue
+        const mineBigrams = (mine.bigrams ??= bigramsOf(mine.normalized))
+        const theirsBigrams = (theirs.bigrams ??= bigramsOf(theirs.normalized))
+        const [smaller, larger] = mineBigrams.size <= theirsBigrams.size ? [mineBigrams, theirsBigrams] : [theirsBigrams, mineBigrams]
+        let overlap = 0
+        for (const [gram, count] of smaller) {
+          const other = larger.get(gram)
+          if (other !== undefined) overlap += count <= other ? count : other
+        }
+        similarity = (2 * overlap) / total
+      }
       if (similarity < CONFLICT_SIMILARITY) continue
-      if (best === undefined || similarity > best.similarity) best = { entry: theirs, similarity }
+      if (best === undefined || similarity > best.similarity) best = { entry: theirs.entry, similarity }
     }
-    if (best !== undefined) conflicts.push({ target: mine.target, local: mine, remote: best.entry, similarity: best.similarity })
+    if (best !== undefined) conflicts.push({ target: rawMine.target, local: rawMine, remote: best.entry, similarity: best.similarity })
   }
   return conflicts
 }
@@ -404,15 +450,25 @@ function runtimeOf(files: Record<string, Uint8Array>, limits: RuntimeMemoryLimit
 }
 
 function unappliedRemovals(
-  local: Record<string, Uint8Array>,
-  mine: MnemonTombstone[],
-  theirs: MnemonTombstone[],
+  entries: readonly StoredRuntimeEntry[],
+  mine: readonly MnemonTombstone[],
+  theirs: readonly MnemonTombstone[],
 ): MnemonTombstone[] {
+  if (theirs.length === 0 || entries.length === 0) return []
   const held = new Set(mine.map(tombstoneKey))
-  const entries = runtimeOf(local, RUNTIME_MEMORY_LIMITS, 'the local').entries
-  return theirs.filter(tombstone =>
-    !held.has(tombstoneKey(tombstone)) && entries.some(entry => tombstoneCovers(tombstone, entry)),
-  )
+  const candidates = theirs.filter(tombstone => !held.has(tombstoneKey(tombstone)))
+  if (candidates.length === 0) return []
+  const localByKey = new Map<string, StoredRuntimeEntry[]>()
+  for (const entry of entries) {
+    const key = entryTombstoneKey(entry)
+    const bucket = localByKey.get(key)
+    if (bucket === undefined) localByKey.set(key, [entry])
+    else bucket.push(entry)
+  }
+  return candidates.filter(tombstone => {
+    const bucket = localByKey.get(tombstoneKey(tombstone))
+    return bucket !== undefined && bucket.some(entry => tombstoneCoversTimestamp(tombstone.deletedAt, entry.updated_at))
+  })
 }
 
 function readFiles(root: string, limit = MAX_PAYLOAD_BYTES): Record<string, Uint8Array> {
@@ -644,7 +700,7 @@ export class MnemonGitSync {
       channel: 'git', branch: settings.branch, subdir: settings.subdir, pushedAt: exported.manifest.exportedAt,
       machine: this.machine.read(), tombstones: this.packs.tombstones().tombstones,
     }
-    entries[MANIFEST] = new TextEncoder().encode(JSON.stringify({ ...exported.manifest, [SYNC_EXTENSION]: extension }, null, 2) + '\n')
+    entries[MANIFEST] = UTF8_ENCODER.encode(JSON.stringify({ ...exported.manifest, [SYNC_EXTENSION]: extension }, null, 2) + '\n')
     const before = readFiles(this.payloadRoot(settings.subdir))
     if (prepared.tip === undefined || !holdsPayload(before, entries)) this.writePayload(settings.subdir, entries)
     const staged = await this.git(['add', '--all', '--force', '--', settings.subdir], { cwd: this.store.mirror(), signal })
@@ -720,7 +776,7 @@ export class MnemonGitSync {
   }
 
   private agreementScope(settings: MnemonSyncSettings & { repoUrl: string }): string {
-    return sha256Hex(new TextEncoder().encode(JSON.stringify([settings.repoUrl, settings.branch, settings.subdir])))
+    return sha256Hex(UTF8_ENCODER.encode(JSON.stringify([settings.repoUrl, settings.branch, settings.subdir])))
   }
 
   private async agreedDocuments(settings: MnemonSyncSettings & { repoUrl: string }, tip: string, signal?: AbortSignal): Promise<Record<string, string> | undefined> {
@@ -850,9 +906,11 @@ export class MnemonGitSync {
       const found = conflictsOf(localOnly, remoteOnly).sort((left, right) => right.similarity - left.similarity)
       const conflicts = found.slice(0, MAX_DIFF_CONFLICTS)
       const mineTombstones = this.packs.tombstones().tombstones
-      const heldBack = theirs.entries.filter(entry =>
-        !mineKeys.has(entryKey(entry)) && mineTombstones.some(tombstone => tombstoneCovers(tombstone, entry)),
-      ).length
+      const mineTombstoneIndex = createTombstoneIndex(mineTombstones)
+      let heldBack = 0
+      for (const entry of theirs.entries) {
+        if (!mineKeys.has(entryKey(entry)) && mineTombstoneIndex.covers(entry)) heldBack += 1
+      }
       return {
         repoUrl: settings.repoUrl, branch: settings.branch, subdir: settings.subdir,
         commit: remote.commit, ...(remote.pushedAt === undefined ? {} : { pushedAt: remote.pushedAt }),
@@ -867,7 +925,7 @@ export class MnemonGitSync {
           || theirs.entries.length - shared > remoteOnly.length
           || found.length > conflicts.length,
         heldBack,
-        remoteTombstones: unappliedRemovals(local, mineTombstones, remote.tombstones),
+        remoteTombstones: unappliedRemovals(mine.entries, mineTombstones, remote.tombstones),
       }
     })
   }
@@ -1328,15 +1386,20 @@ function compareFiles(published: Record<string, Uint8Array>, local: Record<strin
   let changed = 0
   let added = 0
   let removed = 0
-  const paths = new Set([...Object.keys(published), ...Object.keys(local)].filter(path => path !== MANIFEST && path !== CHECKSUMS))
-  for (const path of paths) {
-    const remote = published[path]
+  let total = 0
+  for (const [path, remote] of Object.entries(published)) {
+    if (path === MANIFEST || path === CHECKSUMS) continue
+    total += 1
     const mine = local[path]
-    if (remote === undefined) added += 1
-    else if (mine === undefined) removed += 1
-    else if (sha256Hex(remote) !== sha256Hex(mine)) changed += 1
+    if (mine === undefined) removed += 1
+    else if (!bytesEqual(remote, mine)) changed += 1
   }
-  return { total: paths.size, changed, added, removed }
+  for (const path of Object.keys(local)) {
+    if (path === MANIFEST || path === CHECKSUMS || published[path] !== undefined) continue
+    total += 1
+    added += 1
+  }
+  return { total, changed, added, removed }
 }
 
 function processAlive(pid: number): boolean {

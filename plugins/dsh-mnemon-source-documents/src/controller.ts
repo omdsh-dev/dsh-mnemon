@@ -26,6 +26,24 @@ const LOCK_TIMEOUT_MS = 5_000
 const LOCK_RETRY_MS = 20
 const MAX_EXCERPT_CACHE_ENTRIES = 2_048
 const INDEX_EXCERPT_READ_BYTES = 16 * 1024
+const LEGACY_MANAGED_PREFIX = ['.mnemon', DOCUMENTS_DIRECTORY].join('/')
+
+interface CachedSearchDocument {
+  identity: string
+  content: string
+  normalizedContent: string
+  excerpt: string
+  fileRevision: string
+}
+
+interface CachedRecordMeta {
+  title: string
+  description: string
+  updatedAt: string
+  normalizedTitle: string
+  normalizedDescription: string
+  updatedAtMs: number
+}
 
 export class DocumentCapacityError extends Error {
   readonly code = 'document-capacity' as const
@@ -208,9 +226,12 @@ export class DocumentController {
   readonly indexPath: string
   readonly lockPath: string
   private readonly managedRelativePrefix: string
+  private readonly managedRoot: string
   private queue: Promise<unknown> = Promise.resolve()
   private readonly excerpts = new Map<string, { identity: string; value: string }>()
   private readonly indexExcerpts = new Map<string, { identity: string; value: string }>()
+  private readonly searchDocuments = new Map<string, CachedSearchDocument>()
+  private readonly recordMeta = new Map<string, CachedRecordMeta>()
   private indexCache: { identity: string; index: DocumentIndex; revision: string } | undefined
   private readonly indexRevisions = new WeakMap<DocumentIndex, string>()
 
@@ -224,8 +245,9 @@ export class DocumentController {
     if (workspaceIdentity(this.workspaceRoot) === undefined) throw codedError('workspace-unavailable', `document workspace is unavailable: ${this.workspaceRoot}`)
     if (!Number.isSafeInteger(limitBytes) || limitBytes < 1) throw new Error('active document limit must be a positive integer')
     this.storageRoot = storageRoot === undefined ? join(this.workspaceRoot, '.mnemon') : resolve(storageRoot)
-    this.managedRelativePrefix = storageRoot === undefined ? ['.mnemon', DOCUMENTS_DIRECTORY].join('/') : DOCUMENTS_DIRECTORY
+    this.managedRelativePrefix = storageRoot === undefined ? LEGACY_MANAGED_PREFIX : DOCUMENTS_DIRECTORY
     this.directory = join(this.storageRoot, DOCUMENTS_DIRECTORY)
+    this.managedRoot = `${resolve(this.directory)}${sep}`
     this.activeDirectory = join(this.directory, 'active')
     this.archivedDirectory = join(this.directory, 'archived')
     this.indexPath = join(this.directory, DOCUMENTS_INDEX_FILE)
@@ -299,51 +321,53 @@ export class DocumentController {
     const operation = this.queue.then(() => this.withLock(() => {
       const index = this.readIndex()
       const normalized = query.trim().normalize('NFKC').toLocaleLowerCase()
-      const tokens = lexicalSearchTokens(normalized)
+      const tokens = normalized === '' ? [] : lexicalSearchTokens(normalized)
       const requiredTokenMatches = lexicalRequiredMatchCount(tokens)
       const includeArchived = options.includeArchived === true
       const limit = Math.max(1, Math.min(50, Math.trunc(options.limit ?? 20)))
       const allowedIds = options.allowedIds === undefined ? undefined : new Set(options.allowedIds)
-      const ranked = index.documents
-        .filter(record => allowedIds === undefined || allowedIds.has(record.id))
-        .filter(record => includeArchived || record.status === 'active')
-        .flatMap(record => {
-          let view: DocumentView
-          try {
-            view = this.view(record)
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-              this.excerpts.delete(this.pathFor(record))
-              return []
-            }
-            throw error
-          }
-          const title = view.title.normalize('NFKC').toLocaleLowerCase()
-          const description = view.description.normalize('NFKC').toLocaleLowerCase()
-          const content = view.content.normalize('NFKC').toLocaleLowerCase()
-          let score = normalized === '' ? 1 : title.includes(normalized) ? 12 : description.includes(normalized) ? 7 : content.includes(normalized) ? 4 : 0
-          let tokenMatches = 0
-          for (const token of tokens) {
-            const titleMatch = title.includes(token)
-            const descriptionMatch = description.includes(token)
-            const contentMatch = content.includes(token)
-            if (titleMatch || descriptionMatch || contentMatch) tokenMatches += 1
-            score += titleMatch ? 4 : descriptionMatch ? 2 : contentMatch ? 1 : 0
-          }
-          return [{ result: { ...view, score }, tokenMatches }]
-        })
-        .filter(candidate => normalized === '' || (candidate.result.score > 0 && candidate.tokenMatches >= requiredTokenMatches))
-        .sort((left, right) => right.result.score - left.result.score || Date.parse(right.result.updatedAt) - Date.parse(left.result.updatedAt))
-        .slice(0, limit)
-        .map(({ result }) => ({ ...result, excerpt: excerpt(result.content) }))
+      const candidates: Array<{ record: DocumentRecord; body: CachedSearchDocument; score: number; updatedAtMs: number }> = []
+      for (const record of index.documents) {
+        if (allowedIds !== undefined && !allowedIds.has(record.id)) continue
+        if (!includeArchived && record.status !== 'active') continue
+        const body = this.searchEntry(record)
+        if (body === undefined) continue
+        const meta = this.metaFor(record)
+        const title = meta.normalizedTitle
+        const description = meta.normalizedDescription
+        const content = body.normalizedContent
+        let score = normalized === '' ? 1 : title.includes(normalized) ? 12 : description.includes(normalized) ? 7 : content.includes(normalized) ? 4 : 0
+        let tokenMatches = 0
+        for (const token of tokens) {
+          const titleMatch = title.includes(token)
+          const descriptionMatch = description.includes(token)
+          const contentMatch = content.includes(token)
+          if (titleMatch || descriptionMatch || contentMatch) tokenMatches += 1
+          score += titleMatch ? 4 : descriptionMatch ? 2 : contentMatch ? 1 : 0
+        }
+        if (normalized !== '' && (score <= 0 || tokenMatches < requiredTokenMatches)) continue
+        candidates.push({ record, body, score, updatedAtMs: meta.updatedAtMs })
+      }
+      candidates.sort((left, right) => right.score - left.score || right.updatedAtMs - left.updatedAtMs)
+      const ranked = candidates.slice(0, limit).map(({ record, body, score }) => ({
+        ...record,
+        content: body.content,
+        fileRevision: body.fileRevision,
+        score,
+        excerpt: body.excerpt,
+      }))
       if (ranked.length > 0) {
         const accessedAt = this.now().toISOString()
         const ids = new Set(ranked.map(result => result.id))
-        index.documents = index.documents.map(record => ids.has(record.id) ? { ...record, lastAccessedAt: accessedAt } : record)
-        this.persistIndex(index)
+        let changed = false
+        index.documents = index.documents.map(record => {
+          if (!ids.has(record.id) || record.lastAccessedAt === accessedAt) return record
+          changed = true
+          return { ...record, lastAccessedAt: accessedAt }
+        })
+        if (changed) this.persistIndex(index)
       }
-      const result = { query: query.trim(), includeArchived, total: ranked.length, generatedAt: this.now().toISOString(), results: ranked }
-      return result
+      return { query: query.trim(), includeArchived, total: ranked.length, generatedAt: this.now().toISOString(), results: ranked }
     }))
     this.queue = operation.catch(() => undefined)
     return operation
@@ -392,6 +416,7 @@ export class DocumentController {
       }
       rmSync(source, { force: true })
       this.excerpts.delete(source)
+      this.searchDocuments.delete(source)
       return { success: true, action: 'archived', document: { ...updated, content, fileRevision: hash(rendered) }, snapshot: this.snapshotUnlocked(index) }
     }))
     this.queue = operation.catch(() => undefined)
@@ -426,6 +451,8 @@ export class DocumentController {
         throw error
       }
       this.excerpts.delete(path)
+      this.searchDocuments.delete(path)
+      this.recordMeta.delete(current.id)
       return { success: true, action: 'deleted', document: { ...current, content: documentBody(original.toString('utf8')), fileRevision }, snapshot: this.snapshotUnlocked(index) }
     }
     const now = this.now().toISOString()
@@ -446,7 +473,7 @@ export class DocumentController {
       const rendered = renderDocument(record, content)
       record.sizeBytes = Buffer.byteLength(rendered, 'utf8')
       this.assertCapacity(index, record.sizeBytes)
-      this.persistDocument(record, content)
+      this.persistDocument(record, rendered)
       index.documents.push(record)
       this.persistIndex(index)
       return { success: true, action: 'created', document: { ...record, content, fileRevision: hash(rendered) }, snapshot: this.snapshotUnlocked(index) }
@@ -469,7 +496,7 @@ export class DocumentController {
     const rendered = renderDocument(updated, content)
     updated.sizeBytes = Buffer.byteLength(rendered, 'utf8')
     this.assertCapacity(index, updated.sizeBytes - current.sizeBytes, current.id)
-    this.persistDocument(updated, content)
+    this.persistDocument(updated, rendered)
     index.documents = index.documents.map(record => record.id === current.id ? updated : record)
     this.persistIndex(index)
     return { success: true, action: 'updated', document: { ...updated, content, fileRevision: hash(rendered) }, snapshot: this.snapshotUnlocked(index) }
@@ -599,14 +626,95 @@ export class DocumentController {
     return [this.managedRelativePrefix, status, basename(filename)].join('/')
   }
 
+  private metaFor(record: DocumentRecord): CachedRecordMeta {
+    const cached = this.recordMeta.get(record.id)
+    if (cached !== undefined && cached.title === record.title && cached.description === record.description && cached.updatedAt === record.updatedAt) {
+      return cached
+    }
+    const computed: CachedRecordMeta = {
+      title: record.title,
+      description: record.description,
+      updatedAt: record.updatedAt,
+      normalizedTitle: record.title.normalize('NFKC').toLocaleLowerCase(),
+      normalizedDescription: record.description.normalize('NFKC').toLocaleLowerCase(),
+      updatedAtMs: Date.parse(record.updatedAt),
+    }
+    if (!this.recordMeta.has(record.id) && this.recordMeta.size >= MAX_EXCERPT_CACHE_ENTRIES) {
+      const oldest = this.recordMeta.keys().next().value
+      if (oldest !== undefined) this.recordMeta.delete(oldest)
+    }
+    this.recordMeta.set(record.id, computed)
+    return computed
+  }
+
+  private searchEntry(record: DocumentRecord): CachedSearchDocument | undefined {
+    const path = this.pathFor(record)
+    let stat: BigIntStats
+    try {
+      stat = statSync(path, { bigint: true })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.excerpts.delete(path)
+        this.searchDocuments.delete(path)
+        return undefined
+      }
+      throw error
+    }
+    if (!stat.isFile()) {
+      this.searchDocuments.delete(path)
+      const view = this.view(record)
+      return {
+        identity: '',
+        content: view.content,
+        normalizedContent: view.content.normalize('NFKC').toLocaleLowerCase(),
+        excerpt: excerpt(view.content),
+        fileRevision: view.fileRevision!,
+      }
+    }
+    const identity = diskIdentity(stat)
+    const cached = this.searchDocuments.get(path)
+    if (cached?.identity === identity) {
+      this.searchDocuments.delete(path)
+      this.searchDocuments.set(path, cached)
+      return cached
+    }
+    this.searchDocuments.delete(path)
+    let raw: Buffer<ArrayBuffer>
+    try {
+      raw = readFileSync(path)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.excerpts.delete(path)
+        return undefined
+      }
+      throw error
+    }
+    const content = this.readBody(record, raw)
+    const loaded: CachedSearchDocument = {
+      identity,
+      content,
+      normalizedContent: content.normalize('NFKC').toLocaleLowerCase(),
+      excerpt: excerpt(content),
+      fileRevision: hash(raw),
+    }
+    try {
+      if (diskIdentity(statSync(path, { bigint: true })) === identity) {
+        if (this.searchDocuments.size >= MAX_EXCERPT_CACHE_ENTRIES) {
+          const oldest = this.searchDocuments.keys().next().value
+          if (oldest !== undefined) this.searchDocuments.delete(oldest)
+        }
+        this.searchDocuments.set(path, loaded)
+      }
+    } catch { }
+    return loaded
+  }
+
   private pathFor(record: Pick<DocumentRecord, 'relativePath'>): string {
-    const legacyPrefix = ['.mnemon', DOCUMENTS_DIRECTORY].join('/')
-    const relativePath = record.relativePath === legacyPrefix || record.relativePath.startsWith(`${legacyPrefix}/`)
+    const relativePath = record.relativePath === LEGACY_MANAGED_PREFIX || record.relativePath.startsWith(`${LEGACY_MANAGED_PREFIX}/`)
       ? record.relativePath.slice('.mnemon/'.length)
       : record.relativePath
     const path = resolve(this.storageRoot, relativePath)
-    const managedRoot = `${resolve(this.directory)}${sep}`
-    if (!path.startsWith(managedRoot)) throw new Error('document index contains an unsafe managed path')
+    if (!path.startsWith(this.managedRoot)) throw new Error('document index contains an unsafe managed path')
     return path
   }
 
@@ -619,14 +727,20 @@ export class DocumentController {
     return { ...record, content: this.readBody(record, raw), fileRevision: hash(raw) }
   }
 
-  private persistDocument(record: DocumentRecord, content: string): void {
-    this.atomicWrite(this.pathFor(record), renderDocument(record, content))
+  private persistDocument(record: DocumentRecord, rendered: string): void {
+    this.atomicWrite(this.pathFor(record), rendered)
   }
 
   private persistIndex(index: DocumentIndex): void {
     this.indexCache = undefined
     this.indexRevisions.delete(index)
     this.atomicWrite(this.indexPath, `${JSON.stringify(index, null, 2)}\n`)
+    const revision = indexRevision(index)
+    this.indexRevisions.set(index, revision)
+    try {
+      const identity = diskIdentity(statSync(this.indexPath, { bigint: true }))
+      this.indexCache = { identity, index: copyIndex(index), revision }
+    } catch { }
   }
 
   private atomicWrite(path: string, content: string | Uint8Array): void {

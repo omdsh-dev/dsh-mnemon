@@ -1,4 +1,4 @@
-import { useId, useState, type JSX } from 'react'
+import { useId, useMemo, useState, type JSX } from 'react'
 import { Button, Checkbox, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MemoryJsonValue } from '../core/contracts/index.ts'
 import type { MemoryPluginEntryView, MemoryViewDashboard } from '../host/view-protocol.ts'
@@ -76,7 +76,8 @@ export function ComponentOptions(props: ComponentOptionsProps): JSX.Element {
   const results = entry.fields.map(field => ({ field, result: parse(field, draft[field.key]!, t) }))
   const invalid = results.some(({ field, result }) => draft[field.key]!.own && 'error' in result)
   const config: Config = Object.fromEntries(results.flatMap(({ field, result }) => draft[field.key]!.own && 'value' in result ? [[field.key, result.value]] : []))
-  const edited = JSON.stringify(draft) !== JSON.stringify(initial(entry))
+  const initialDraftJson = useMemo(() => JSON.stringify(initial(entry)), [entry])
+  const edited = JSON.stringify(draft) !== initialDraftJson
   const edit = (field: Field, next: Partial<Staged>): void => {
     setConfirmEmptySources(false)
     setDraft(current => ({ ...current, [field.key]: { ...current[field.key]!, ...next, own: true } }))
@@ -86,8 +87,17 @@ export function ComponentOptions(props: ComponentOptionsProps): JSX.Element {
     setDraft(current => ({ ...current, [field.key]: staged(field, undefined, false) }))
   }
   const locked = props.disabled || props.pending
+  const sourceEntryByType = useMemo(() => {
+    const map = new Map<string, MemoryPluginEntryView>()
+    for (const candidate of props.dashboard.entries) {
+      if (candidate.roles.includes('source') && candidate.typeId !== undefined && !map.has(candidate.typeId)) {
+        map.set(candidate.typeId, candidate)
+      }
+    }
+    return map
+  }, [props.dashboard.entries])
   const sourceName = (sourceTypeId: string, fallback: string): string => {
-    const component = props.dashboard.entries.find(candidate => candidate.roles.includes('source') && candidate.typeId === sourceTypeId)
+    const component = sourceEntryByType.get(sourceTypeId)
     return component === undefined ? fallback : componentCopy(component, localePreference).label
   }
 
@@ -140,22 +150,41 @@ export function ComponentOptions(props: ComponentOptionsProps): JSX.Element {
   </div>
 }
 
+const DEFAULT_SOURCE_ROLE_ORDER: ReadonlyMap<string, number> = new Map([
+  ['working-context', 0],
+  ['narrative', 1],
+  ['durable-evidence', 2],
+])
+
 function SourceChoice(props: { field: Field; value: Staged; defaultAll?: boolean; sources: MemoryViewDashboard['sources']; name: (sourceTypeId: string, fallback: string) => string; labelledBy: string; disabled: boolean; t: MnemonTranslate; onChange: (sources: string[]) => void }): JSX.Element {
   const { field, value, t } = props
-  const eligible = props.sources.filter(source => field.sourceRoles === undefined || field.sourceRoles.length === 0 || field.sourceRoles.includes(source.role))
-  const defaultRoles = ['working-context', 'narrative', 'durable-evidence']
-  const selected = !value.own && props.defaultAll ? eligible.filter(source => defaultRoles.includes(source.role))
-    .sort((a, b) => defaultRoles.indexOf(a.role) - defaultRoles.indexOf(b.role) || a.sourceInstanceKey.localeCompare(b.sourceInstanceKey))
-    .map(source => source.sourceInstanceKey) : value.sources
-  const missing = selected.filter(key => !eligible.some(source => source.sourceInstanceKey === key))
-  const several = (sourceTypeId: string): boolean => eligible.filter(source => source.sourceTypeId === sourceTypeId).length > 1
+  const allowedRoles = field.sourceRoles !== undefined && field.sourceRoles.length > 0 ? new Set(field.sourceRoles) : undefined
+  const eligible: Array<{ source: MemoryViewDashboard['sources'][number]; key: string; typeId: string }> = []
+  const eligibleKeySet = new Set<string>()
+  const typeCounts = new Map<string, number>()
+  for (const source of props.sources) {
+    if (allowedRoles !== undefined && !allowedRoles.has(source.role)) continue
+    const key = source.sourceInstanceKey
+    const typeId = source.sourceTypeId
+    eligible.push({ source, key, typeId })
+    eligibleKeySet.add(key)
+    typeCounts.set(typeId, (typeCounts.get(typeId) ?? 0) + 1)
+  }
+  const selected = !value.own && props.defaultAll
+    ? eligible
+      .filter(({ source }) => DEFAULT_SOURCE_ROLE_ORDER.has(source.role))
+      .sort((a, b) => DEFAULT_SOURCE_ROLE_ORDER.get(a.source.role)! - DEFAULT_SOURCE_ROLE_ORDER.get(b.source.role)! || a.key.localeCompare(b.key))
+      .map(item => item.key)
+    : value.sources
+  const selectedSet = new Set(selected)
+  const missing = selected.filter(key => !eligibleKeySet.has(key))
   const toggle = (key: string, on: boolean): void => props.onChange(on ? [...selected, key] : selected.filter(item => item !== key))
   if (eligible.length === 0 && missing.length === 0) return <p className={css.optionEmpty}>{t('options.noSources')}</p>
   return <div className={css.optionChoices} role="group" aria-labelledby={props.labelledBy}>
-    {eligible.map(source => {
-      const label = props.name(source.sourceTypeId, source.label)
-      return <Checkbox key={source.sourceInstanceKey} checked={selected.includes(source.sourceInstanceKey)} disabled={props.disabled}
-        label={several(source.sourceTypeId) ? `${label} · ${source.sourceInstanceKey}` : label} onChange={on => toggle(source.sourceInstanceKey, on)} />
+    {eligible.map(({ source, key, typeId }) => {
+      const label = props.name(typeId, source.label)
+      return <Checkbox key={key} checked={selectedSet.has(key)} disabled={props.disabled}
+        label={(typeCounts.get(typeId) ?? 0) > 1 ? `${label} · ${key}` : label} onChange={on => toggle(key, on)} />
     })}
     {missing.map(key => <Checkbox key={key} checked disabled={props.disabled} label={t('options.sourceUnavailable', { source: key })} onChange={on => toggle(key, on)} />)}
   </div>

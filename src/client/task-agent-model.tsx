@@ -167,10 +167,11 @@ export function TaskAgentModelRows(props: {
   const groups = props.state === 'ready' ? props.catalog?.groups ?? [] : []
   const group = groups.find(candidate => candidate.id === route.provider)
   const fixed = props.mode === 'fixed' && props.state === 'ready'
-  const shared = (name: string): boolean => groups.filter(candidate => candidate.name === name).length > 1
+  const groupNameCounts = new Map<string, number>()
+  for (const candidate of groups) groupNameCounts.set(candidate.name, (groupNameCounts.get(candidate.name) ?? 0) + 1)
   const providers: SettingOption<string>[] = [
     ...(route.provider !== '' && group === undefined ? [{ value: route.provider, label: route.provider }] : []),
-    ...groups.map(candidate => ({ value: candidate.id, label: candidate.name, ...(shared(candidate.name) ? { detail: candidate.id } : {}) })),
+    ...groups.map(candidate => ({ value: candidate.id, label: candidate.name, ...((groupNameCounts.get(candidate.name) ?? 0) > 1 ? { detail: candidate.id } : {}) })),
   ]
   const models: SettingOption<string>[] = [
     ...(route.model !== '' && group?.models.some(model => model.id === route.model) !== true ? [{ value: route.model, label: route.model }] : []),

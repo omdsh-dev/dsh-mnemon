@@ -5,13 +5,18 @@ import type {
   RecallQualityPolicy,
   RecallQualityPolicyContext,
 } from './contracts.ts'
-import { STRICT_RECALL_QUALITY_POLICY } from './policies.ts'
+import { BUILTIN_RECALL_QUALITY_POLICIES, STRICT_RECALL_QUALITY_POLICY } from './policies.ts'
 
 const ACTIONS = new Set(['keep', 'drop'])
 const TIERS = new Set(['high', 'medium', 'ranked', 'low', 'unknown'])
 const REASONS = new Set([
   'high-score', 'medium-score', 'low-score', 'non-positive-score', 'invalid-score', 'native-score', 'out-of-range-score', 'unscaled-score', 'unscored',
 ])
+const TRUSTED_BUILTIN_POLICIES = new Set<RecallQualityPolicy>(BUILTIN_RECALL_QUALITY_POLICIES)
+
+export function isBuiltinRecallQualityPolicy(policy: RecallQualityPolicy): boolean {
+  return TRUSTED_BUILTIN_POLICIES.has(policy)
+}
 
 function assertDecision(decision: RecallQualityDecision): void {
   if (typeof decision !== 'object' || decision === null || !ACTIONS.has(decision.action) || !TIERS.has(decision.tier) || !REASONS.has(decision.reason)) {
@@ -27,6 +32,13 @@ function runPolicy(
   candidates: readonly RecallQualityCandidate[],
   context: RecallQualityPolicyContext,
 ): { evaluated: EvaluatedRecallQualityCandidate[]; selected: EvaluatedRecallQualityCandidate[] } {
+  if (TRUSTED_BUILTIN_POLICIES.has(policy)) {
+    const evaluated = candidates.map(candidate => ({
+      candidate,
+      decision: policy.evaluate(candidate, context),
+    }))
+    return { evaluated, selected: policy.select(evaluated, context) }
+  }
   const evaluated = candidates.map(candidate => {
     const decision = policy.evaluate(candidate, context)
     assertDecision(decision)

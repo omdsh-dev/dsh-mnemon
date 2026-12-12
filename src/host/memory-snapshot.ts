@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Message } from '@deepseek-ai/dsh-llm'
 import type { MemoryWake } from '../core/contracts/index.ts'
-import type { HostSession, HostUserMessage } from './dsh.ts'
+import type { HostSession, HostSessionEvent, HostUserMessage } from './dsh.ts'
 import { mentionsMemoryWriter } from './memory-tools.ts'
 import { prepareBm25Recall, readBm25RecallState, type Bm25RecallState, type Bm25View } from './bm25-recall.ts'
 import { createPluginMessage, isBm25RecallSource, isMnemonMessageSource, MNEMON_PLUGIN_SOURCE } from './plugin-message.ts'
@@ -9,6 +9,7 @@ import { readMemorySnapshotState, retainsSnapshotEntries, type MemorySnapshotSta
 
 const MAX_SNAPSHOTS = 4
 const MAX_SNAPSHOT_BYTES = 64 * 1024
+const RUNTIME_SNAPSHOT_PREFIX = 'MNEMON RUNTIME MEMORY SNAPSHOT\n'
 
 const LEGACY_RUNTIME_SNAPSHOT = /^MNEMON RUNTIME MEMORY SNAPSHOT\n[^\n]+(?:\n[^\n]+)*\n\n(?:USER\.md \(user profile\)|Contents of USER\.md \(user profile; entries: \d+; UTF-8 bytes: \d+\/\d+\))\n<runtime-memory-file name="USER.md">\n(?:(?!\n\nMNEMON (?:RUNTIME MEMORY SNAPSHOT|VIEW ))[\s\S])*?\n<\/runtime-memory-file>\n\n(?:MEMORY\.md \(working reference\)|Contents of MEMORY\.md \(working reference; entries: \d+; UTF-8 bytes: \d+\/\d+\))\n<runtime-memory-file name="MEMORY.md">\n(?:(?!\n\nMNEMON (?:RUNTIME MEMORY SNAPSHOT|VIEW ))[\s\S])*?\n<\/runtime-memory-file>(?:$|\n\n)/u
 
@@ -56,8 +57,8 @@ function snapshotText(message: { role?: unknown; source?: unknown; content?: unk
   const block = content[0] as { type?: unknown; text?: unknown } | undefined
   if (block?.type !== 'text' || typeof block.text !== 'string') return undefined
   if (source?.form === 'memory-snapshot') return block.text
-  if (source?.form !== 'recall' || !(LEGACY_RUNTIME_SNAPSHOT.test(block.text) || isTruncatedRuntimeSnapshot(block.text))) return undefined
-  return block.text
+  if (source?.form !== 'recall' || !block.text.startsWith(RUNTIME_SNAPSHOT_PREFIX)) return undefined
+  return LEGACY_RUNTIME_SNAPSHOT.test(block.text) || isTruncatedRuntimeSnapshot(block.text) ? block.text : undefined
 }
 
 export function runtimeSnapshotRanges(wake: MemoryWake): RuntimeSnapshotRange[] | undefined {
@@ -94,15 +95,37 @@ function isTransientBm25RecallMessage(message: Message): boolean {
 }
 
 export function summaryWithoutTransientMemory(messages: readonly Message[], authority: MemorySnapshotState | undefined): readonly Message[] {
-  const filtered = messages.flatMap((message): Message[] => {
-    if (isTransientBm25RecallMessage(message)) return []
+  let filtered: Message[] | undefined
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]!
+    if (message.role !== 'user') {
+      filtered?.push(message)
+      continue
+    }
+    if (isTransientBm25RecallMessage(message)) {
+      filtered ??= messages.slice(0, index)
+      continue
+    }
     const text = snapshotText(message)
-    if (text === undefined) return [message]
+    if (text === undefined) {
+      filtered?.push(message)
+      continue
+    }
     const source = message.source as { snapshot?: unknown; runtimeRanges?: unknown } | undefined
-    if (authority === undefined || readMemorySnapshotState(source?.snapshot)?.boundary !== authority.boundary) return []
+    if (authority === undefined || readMemorySnapshotState(source?.snapshot)?.boundary !== authority.boundary) {
+      filtered ??= messages.slice(0, index)
+      continue
+    }
     const ranges = readRuntimeRanges(source?.runtimeRanges, text)
-    if (ranges === undefined) return []
-    if (ranges.length === 0) return [message]
+    if (ranges === undefined) {
+      filtered ??= messages.slice(0, index)
+      continue
+    }
+    if (ranges.length === 0) {
+      filtered?.push(message)
+      continue
+    }
+    filtered ??= messages.slice(0, index)
     let kept = ''
     let offset = 0
     for (const [start, end] of ranges) {
@@ -110,10 +133,119 @@ export function summaryWithoutTransientMemory(messages: readonly Message[], auth
       offset = end === text.length ? end : end + 2
     }
     kept += text.slice(offset)
-    if (ranges.at(-1)![1] === text.length && kept.endsWith('\n\n')) kept = kept.slice(0, -2)
-    return kept === '' ? [] : [{ ...message, content: [{ type: 'text', text: kept }] } as Message]
-  })
-  return filtered.length === messages.length && filtered.every((message, index) => message === messages[index]) ? messages : filtered
+    if (ranges[ranges.length - 1]![1] === text.length && kept.endsWith('\n\n')) kept = kept.slice(0, -2)
+    if (kept !== '') filtered.push({ ...message, content: [{ type: 'text', text: kept }] } as Message)
+  }
+  return filtered ?? messages
+}
+
+type ClassifiedEvent =
+  | { kind: 'bm25'; state: Bm25RecallState | undefined }
+  | { kind: 'instructions'; mentionsWriter: boolean }
+  | {
+      kind: 'snapshot'
+      text: string
+      byteLength: number
+      state: MemorySnapshotState | undefined
+      runtimeRanges: RuntimeSnapshotRange[] | undefined
+    }
+  | { kind: 'own' }
+
+type SurfaceNodeEntry = ClassifiedEvent & { seq: number }
+
+interface SurfaceCache {
+  replaceGeneration: number
+  lastSeq: number
+  lastEvent: HostSessionEvent
+  firstSeq: number
+  firstEvent: HostSessionEvent
+  prefixCount: number
+  entries: Map<number, SurfaceNodeEntry>
+}
+
+const EMPTY_SURFACE: ReadonlyMap<number, SurfaceNodeEntry> = new Map()
+const classifiedEvents = new WeakMap<HostSessionEvent, ClassifiedEvent | null>()
+const surfaceCaches = new WeakMap<HostSession, SurfaceCache>()
+
+function classifySurfaceEvent(event: HostSessionEvent | undefined): ClassifiedEvent | null {
+  if (event?.type !== 'user/message') return null
+  const cached = classifiedEvents.get(event)
+  if (cached !== undefined) return cached
+  let result: ClassifiedEvent | null = null
+  if (isBm25RecallSource(event.data.source)) {
+    result = { kind: 'bm25', state: readBm25RecallState(event.data.source) }
+  } else {
+    const source = event.data.source as { form?: unknown; snapshot?: unknown; runtimeRanges?: unknown } | undefined
+    if (isMnemonMessageSource(source)) {
+      if (source?.form === 'instructions') {
+        const mentionsWriter = Array.isArray(event.data.content)
+          && event.data.content.some(block => block.type === 'text' && mentionsMemoryWriter(block.text))
+        result = { kind: 'instructions', mentionsWriter }
+      } else {
+        const text = snapshotText(event.data)
+        result = text === undefined
+          ? { kind: 'own' }
+          : {
+              kind: 'snapshot',
+              text,
+              byteLength: Buffer.byteLength(text, 'utf8'),
+              state: source?.form === 'memory-snapshot' ? readMemorySnapshotState(source.snapshot) : undefined,
+              runtimeRanges: readRuntimeRanges(source?.runtimeRanges, text),
+            }
+      }
+    }
+  }
+  classifiedEvents.set(event, result)
+  return result
+}
+
+function sameEvent(left: HostSessionEvent | undefined, right: HostSessionEvent): boolean {
+  if (left === undefined) return false
+  if (left === right) return true
+  return left.seq !== undefined && left.seq === right.seq && left.type === right.type
+}
+
+function readMnemonSurface(session: HostSession): ReadonlyMap<number, SurfaceNodeEntry> {
+  const { nodes, replaceGeneration } = session.surface
+  if (nodes.length === 0) {
+    surfaceCaches.delete(session)
+    return EMPTY_SURFACE
+  }
+  const previous = surfaceCaches.get(session)
+  const cache = previous !== undefined && previous.replaceGeneration === replaceGeneration
+    && previous.prefixCount <= nodes.length
+    && sameEvent(session.eventAt(previous.firstSeq), previous.firstEvent)
+    && sameEvent(session.eventAt(previous.lastSeq), previous.lastEvent) ? previous : undefined
+  if (cache?.prefixCount === nodes.length) return cache.entries
+
+  const entries = cache?.entries ?? new Map<number, SurfaceNodeEntry>()
+  let firstEvent = cache?.firstEvent
+  let lastEvent: HostSessionEvent | undefined
+  for (let index = cache?.prefixCount ?? 0; index < nodes.length; index += 1) {
+    const seq = nodes[index]!
+    lastEvent = session.eventAt(seq)
+    if (index === 0) firstEvent = lastEvent
+    const classified = classifySurfaceEvent(lastEvent)
+    if (classified !== null) entries.set(seq, { ...classified, seq })
+  }
+  if (replaceGeneration !== undefined && firstEvent !== undefined && lastEvent !== undefined) {
+    surfaceCaches.set(session, {
+      replaceGeneration,
+      firstSeq: cache?.firstSeq ?? nodes[0]!,
+      firstEvent,
+      lastSeq: nodes[nodes.length - 1]!,
+      lastEvent,
+      prefixCount: nodes.length,
+      entries,
+    })
+  } else {
+    surfaceCaches.delete(session)
+  }
+  return entries
+}
+
+export function hasVisibleMnemonMessage(session: HostSession): boolean {
+  return readMnemonSurface(session).size > 0
 }
 
 export interface MemorySnapshotOptions {
@@ -125,6 +257,14 @@ export interface MemorySnapshotOptions {
   recall?: { view: Bm25View; query: string | undefined; checkpoint: boolean }
 }
 
+interface SurfaceSnapshot {
+  seq: number
+  text: string
+  byteLength: number
+  state: MemorySnapshotState | undefined
+  runtimeRanges: RuntimeSnapshotRange[] | undefined
+}
+
 export function prepareMemorySnapshot(session: HostSession, text: string | undefined, state?: MemorySnapshotState, options: MemorySnapshotOptions = {}): {
   message: HostUserMessage | undefined
   recall: HostUserMessage | undefined
@@ -133,28 +273,18 @@ export function prepareMemorySnapshot(session: HostSession, text: string | undef
   const current = text?.trim() === '' ? undefined : text
   const recalls: { seq: number; state: Bm25RecallState }[] = []
   const retiredMessages: number[] = []
-  const snapshots = session.surface.nodes.flatMap(seq => {
-    const event = session.eventAt(seq)
-    if (event?.type !== 'user/message') return []
-    if (isBm25RecallSource(event.data.source)) {
-      const state = readBm25RecallState(event.data.source)
-      if (state === undefined) retiredMessages.push(seq)
-      else recalls.push({ seq, state })
-      return []
+  const snapshots: SurfaceSnapshot[] = []
+  for (const item of readMnemonSurface(session).values()) {
+    if (item.kind === 'bm25') {
+      if (item.state === undefined) retiredMessages.push(item.seq)
+      else recalls.push({ seq: item.seq, state: item.state })
+    } else if (item.kind === 'instructions') {
+      if (options.readOnlyPtc && item.mentionsWriter) retiredMessages.push(item.seq)
+    } else if (item.kind === 'snapshot') {
+      snapshots.push(item)
     }
-    const source = event.data.source as { form?: unknown; snapshot?: unknown; runtimeRanges?: unknown } | undefined
-    if (options.readOnlyPtc && isMnemonMessageSource(source) && source?.form === 'instructions'
-      && Array.isArray(event.data.content) && event.data.content.some(block => block.type === 'text' && mentionsMemoryWriter(block.text))) {
-      retiredMessages.push(seq)
-      return []
-    }
-    const text = snapshotText(event.data)
-    return text === undefined ? [] : [{
-      seq, text, state: source?.form === 'memory-snapshot' ? readMemorySnapshotState(source.snapshot) : undefined,
-      runtimeRanges: readRuntimeRanges(source?.runtimeRanges, text),
-    }]
-  })
-  const latest = snapshots.at(-1)
+  }
+  const latest = snapshots.length === 0 ? undefined : snapshots[snapshots.length - 1]
   const freeze = options.freeze === true
   const frozen = freeze && options.checkpoint !== true && current !== undefined
     && state?.branchVisibility !== undefined && snapshots.length > 0
@@ -168,10 +298,13 @@ export function prepareMemorySnapshot(session: HostSession, text: string | undef
     && (appendOnly || retainsSnapshotEntries(snapshot.state.entries, state.entries)))
   const unchanged = current !== undefined && latest?.text === current
   const count = snapshots.length + (unchanged ? 0 : 1)
-  const withinBudget = appendOnly || (count <= MAX_SNAPSHOTS && (count <= 1
-    || snapshots.reduce((total, snapshot) => total + Buffer.byteLength(snapshot.text, 'utf8'), 0)
-      + (unchanged || current === undefined ? 0 : Buffer.byteLength(current, 'utf8')) <= MAX_SNAPSHOT_BYTES))
-  const retained = current === undefined ? []
+  let totalSnapshotBytes = 0
+  if (!appendOnly && count > 1 && count <= MAX_SNAPSHOTS) {
+    for (const snapshot of snapshots) totalSnapshotBytes += snapshot.byteLength
+    if (!unchanged && current !== undefined) totalSnapshotBytes += Buffer.byteLength(current, 'utf8')
+  }
+  const withinBudget = appendOnly || (count <= MAX_SNAPSHOTS && (count <= 1 || totalSnapshotBytes <= MAX_SNAPSHOT_BYTES))
+  const retained: readonly SurfaceSnapshot[] = current === undefined ? []
     : frozen ? snapshots
     : options.checkpoint === true ? unchanged && state !== undefined && latest?.state?.boundary === state.boundary
       && (!freeze || latest.state.branchVisibility === state.branchVisibility)
@@ -179,8 +312,17 @@ export function prepareMemorySnapshot(session: HostSession, text: string | undef
     : compatible && withinBudget ? snapshots
     : state === undefined && unchanged ? [latest!] : []
   const recall = prepareBm25Recall(recalls, options.recall?.view, options.recall?.query, options.recall?.checkpoint === true)
-  const stale = [...snapshots.filter(snapshot => !retained.includes(snapshot)).map(snapshot => snapshot.seq), ...retiredMessages, ...recall.retire]
-  const message = current === undefined || frozen || (unchanged && retained.includes(latest!))
+  const stale: number[] = []
+  if (retained !== snapshots) {
+    const keepSingle = retained.length === 1 ? retained[0] : undefined
+    for (const snapshot of snapshots) {
+      if (snapshot !== keepSingle) stale.push(snapshot.seq)
+    }
+  }
+  if (retiredMessages.length > 0) stale.push(...retiredMessages)
+  if (recall.retire.length > 0) stale.push(...recall.retire)
+  const latestRetained = retained === snapshots ? latest !== undefined : retained[0] === latest && latest !== undefined
+  const message = current === undefined || frozen || (unchanged && latestRetained)
     ? undefined : createPluginMessage(current, 'memory-snapshot', {
         ...(state === undefined ? {} : { snapshot: state }),
         ...(options.runtimeRanges === undefined ? {} : { runtimeRanges: options.runtimeRanges }),
@@ -189,7 +331,9 @@ export function prepareMemorySnapshot(session: HostSession, text: string | undef
     message,
     recall: recall.message,
     retire(turn, step) {
-      const visible = new Set(session.surface.nodes)
+      if (stale.length === 0) return
+      const visible = readMnemonSurface(session)
+      const cache = surfaceCaches.get(session)
       for (const seq of stale) {
         if (!visible.has(seq)) continue
         if (session.append === undefined) throw new Error('DSH Session append is required to retire superseded memory snapshots')
@@ -200,6 +344,10 @@ export function prepareMemorySnapshot(session: HostSession, text: string | undef
             source: { kind: MNEMON_PLUGIN_SOURCE, form: 'memory-snapshot-retired' },
           },
         }, { surfaceOp: { op: 'replace', startSeq: seq, endSeq: seq }, sourceEventSeqs: [seq] })
+        if (cache !== undefined) {
+          cache.entries.delete(seq)
+          cache.replaceGeneration += 1
+        }
       }
     },
   }

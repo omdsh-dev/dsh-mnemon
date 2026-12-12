@@ -12,5 +12,5 @@ export {
   EXHAUSTIVE_RECALL_QUALITY_POLICY,
   STRICT_RECALL_QUALITY_POLICY,
 } from './policies.ts'
-export { applyRecallQualityPolicy, prepareRecallQualityPolicy, type PreparedRecallQualityPolicy } from './engine.ts'
+export { applyRecallQualityPolicy, isBuiltinRecallQualityPolicy, prepareRecallQualityPolicy, type PreparedRecallQualityPolicy } from './engine.ts'
 export { RecallQualityPolicyRegistry, recallQualityPolicies } from './registry.ts'

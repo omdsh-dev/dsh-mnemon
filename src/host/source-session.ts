@@ -1,8 +1,104 @@
 import { namedToolInstance } from './protocol.ts'
-import type { MemoryActionOffer, MemoryEvidence, MemoryJsonValue, MemoryMutationReceipt, MemoryOperationScope, MemorySourceManagementRequest } from '../core/contracts/index.ts'
+import type {
+  ComposableMemoryView,
+  MemoryActionOffer,
+  MemoryEvidence,
+  MemoryJsonValue,
+  MemoryMutationReceipt,
+  MemoryOperationScope,
+  MemorySourceManagementRequest,
+  MemoryViewRoute,
+} from '../core/contracts/index.ts'
 import type { MemoryGenerationHost } from '../core/index.ts'
 import type { ComposableMemoryTurn, ComposableMemoryTurnManager } from '../core/turns.ts'
 import type { MemoryCompositionGeneration } from '../core/composition.ts'
+
+type GenerationSource = ReturnType<MemoryCompositionGeneration['sourceInstances']>[number]
+
+export interface GenerationSourceIndex {
+  readonly byKey: ReadonlyMap<string, GenerationSource>
+  readonly byType: ReadonlyMap<string, readonly GenerationSource[]>
+  named(typeId: string): GenerationSource | undefined
+}
+
+const generationIndexes = new WeakMap<MemoryCompositionGeneration, GenerationSourceIndex>()
+
+export function generationSourceIndex(generation: MemoryCompositionGeneration): GenerationSourceIndex {
+  const cached = generationIndexes.get(generation)
+  if (cached !== undefined) return cached
+  const byKey = new Map<string, GenerationSource>()
+  const byType = new Map<string, GenerationSource[]>()
+  const namedCache = new Map<string, GenerationSource | null>()
+  for (const source of generation.sourceInstances()) {
+    byKey.set(source.sourceInstanceKey, source)
+    let bucket = byType.get(source.sourceTypeId)
+    if (bucket === undefined) {
+      bucket = []
+      byType.set(source.sourceTypeId, bucket)
+    }
+    bucket.push(source)
+  }
+  const built: GenerationSourceIndex = {
+    byKey,
+    byType,
+    named(typeId: string) {
+      const hit = namedCache.get(typeId)
+      if (hit !== undefined) return hit ?? undefined
+      const selected = namedToolInstance(byType.get(typeId) ?? [], typeId)
+      namedCache.set(typeId, selected ?? null)
+      return selected
+    },
+  }
+  generationIndexes.set(generation, built)
+  return built
+}
+
+interface ViewDispatchLookup {
+  route(sourceInstanceKey: string, routeId: string): MemoryViewRoute | undefined
+  offer(sourceInstanceKey: string, actionId: string): MemoryActionOffer | undefined
+  offerById(offerId: string): MemoryActionOffer | undefined
+}
+
+const viewDispatches = new WeakMap<ComposableMemoryView, ViewDispatchLookup>()
+
+export function viewDispatchLookup(view: ComposableMemoryView): ViewDispatchLookup {
+  const cached = viewDispatches.get(view)
+  if (cached !== undefined) return cached
+  let routesByPair: Map<string, MemoryViewRoute> | undefined
+  let offersByPair: Map<string, MemoryActionOffer> | undefined
+  let offersById: Map<string, MemoryActionOffer> | undefined
+  const built: ViewDispatchLookup = {
+    route(sourceInstanceKey: string, routeId: string) {
+      if (routesByPair === undefined) {
+        routesByPair = new Map()
+        for (const item of view.routes ?? []) {
+          const key = `${item.sourceInstanceKey}\0${item.sourceRouteId}`
+          if (!routesByPair.has(key)) routesByPair.set(key, item)
+        }
+      }
+      return routesByPair.get(`${sourceInstanceKey}\0${routeId}`)
+    },
+    offer(sourceInstanceKey: string, actionId: string) {
+      if (offersByPair === undefined) {
+        offersByPair = new Map()
+        for (const item of view.actionOffers ?? []) {
+          const key = `${item.sourceInstanceKey}\0${item.sourceActionId}`
+          if (!offersByPair.has(key)) offersByPair.set(key, item)
+        }
+      }
+      return offersByPair.get(`${sourceInstanceKey}\0${actionId}`)
+    },
+    offerById(offerId: string) {
+      if (offersById === undefined) {
+        offersById = new Map()
+        for (const item of view.actionOffers ?? []) offersById.set(item.id, item)
+      }
+      return offersById.get(offerId)
+    },
+  }
+  viewDispatches.set(view, built)
+  return built
+}
 
 export class SourceSession {
   constructor(
@@ -47,7 +143,7 @@ export class SourceSession {
   async route(routeId: string, input: unknown, signal?: AbortSignal): Promise<MemoryEvidence> {
     const turn = this.requireTurn()
     const source = await this.selected(turn)
-    const route = turn.view.routes.find(item => item.sourceInstanceKey === source.sourceInstanceKey && item.sourceRouteId === routeId)
+    const route = viewDispatchLookup(turn.view).route(source.sourceInstanceKey, routeId)
     if (route === undefined) throw new Error('Source Route is not offered by the current View: ' + this.typeId + '/' + routeId)
     this.assertTurn(turn)
     return this.turns.executeRoute(turn.turnId, route.id, json(input), signal)
@@ -63,7 +159,7 @@ export class SourceSession {
   }
   private async offeredAction(turn: ComposableMemoryTurn, actionId: string): Promise<MemoryActionOffer> {
     const source = await this.selected(turn)
-    const offer = turn.view.actionOffers.find(item => item.sourceInstanceKey === source.sourceInstanceKey && item.sourceActionId === actionId)
+    const offer = viewDispatchLookup(turn.view).offer(source.sourceInstanceKey, actionId)
     if (offer === undefined) throw new Error('Source Action is not offered by the current View: ' + this.typeId + '/' + actionId)
     this.assertTurn(turn)
     return offer
@@ -88,10 +184,16 @@ export class SourceSession {
     const lease = this.generations.acquire(turn?.view.runtimeGeneration)
     try { return await this.select(lease.generation) } finally { lease.release() }
   }
-  private select(generation: import('../core/composition.ts').MemoryCompositionGeneration) {
-    const candidates = generation.sourceInstances().filter(source => source.sourceTypeId === this.typeId)
-    const source = this.instanceKey !== undefined ? candidates.find(source => source.sourceInstanceKey === this.instanceKey)
-      : namedToolInstance(candidates, this.typeId)
+  private select(generation: MemoryCompositionGeneration) {
+    const index = generationSourceIndex(generation)
+    const candidates = index.byType.get(this.typeId) ?? []
+    let source: GenerationSource | undefined
+    if (this.instanceKey !== undefined) {
+      const candidate = index.byKey.get(this.instanceKey)
+      source = candidate?.sourceTypeId === this.typeId ? candidate : undefined
+    } else {
+      source = index.named(this.typeId)
+    }
     if (source === undefined) throw new Error('Source ' + this.typeId + ' is ' + (candidates.length === 0 ? 'not installed' : 'ambiguous; select an explicit instance'))
     return source
   }
@@ -119,6 +221,8 @@ export class SourceSession {
 }
 
 function json(input: unknown): MemoryJsonValue {
+  if (input === null || typeof input === 'string' || typeof input === 'boolean') return input
+  if (typeof input === 'number' && Number.isFinite(input)) return input
   return JSON.parse(JSON.stringify(input)) as MemoryJsonValue
 }
 

@@ -24,6 +24,11 @@ function safeFailureReasonCode(cause: unknown): string | undefined {
   return undefined
 }
 
+function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
+  return ((typeof value === 'object' && value !== null) || typeof value === 'function')
+    && typeof (value as { then?: unknown }).then === 'function'
+}
+
 export class SourceReadFailure extends Error {
   readonly diagnostic: MemoryCompositionDiagnostic
   readonly reasonCode: string | undefined
@@ -53,6 +58,19 @@ export async function readSource<T>(
 ): Promise<T> {
   signal?.throwIfAborted()
   const controller = new AbortController()
+  let initial: T | Promise<T>
+  try {
+    initial = execute(controller.signal)
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason
+    if (controller.signal.aborted) throw controller.signal.reason
+    throw new SourceReadFailure(sourceInstanceKey, phase, false, error)
+  }
+  if (!isPromiseLike(initial)) {
+    signal?.throwIfAborted()
+    if (controller.signal.aborted) throw controller.signal.reason
+    return initial
+  }
   let interrupt!: (reason: unknown) => void
   const interrupted = new Promise<never>((_resolve, reject) => { interrupt = reject })
   const cancel = (reason: unknown) => {
@@ -60,13 +78,14 @@ export async function readSource<T>(
     controller.abort(reason)
   }
   const abort = () => cancel(signal!.reason)
-  signal?.addEventListener('abort', abort, { once: true })
+  if (signal?.aborted) {
+    cancel(signal.reason)
+  } else {
+    signal?.addEventListener('abort', abort, { once: true })
+  }
   const timer = setTimeout(() => cancel(new SourceReadFailure(sourceInstanceKey, phase, true)), timeoutMs)
   try {
-    const operation = Promise.resolve().then(() => {
-      controller.signal.throwIfAborted()
-      return execute(controller.signal)
-    }).catch(error => {
+    const operation = Promise.resolve(initial).catch(error => {
       if (controller.signal.aborted) throw controller.signal.reason
       throw new SourceReadFailure(sourceInstanceKey, phase, false, error)
     })

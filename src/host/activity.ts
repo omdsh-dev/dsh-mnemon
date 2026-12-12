@@ -38,16 +38,22 @@ export class TurnActivityProjection {
   private lastEventSeq: number | undefined
   private readonly pending = new Map<string, PendingCall>()
   private readonly byTurn = new Map<number, TurnMemoryActivity>()
+  private readonly snapshotCache = new Map<number, TurnMemoryActivity>()
+  private maxTurn = -Infinity
+  private monotonicTurns = true
 
   reset(): void {
     this.eventCount = 0
     this.lastEventSeq = undefined
     this.pending.clear()
     this.byTurn.clear()
+    this.snapshotCache.clear()
+    this.maxTurn = -Infinity
+    this.monotonicTurns = true
   }
 
   snapshot(events: readonly HostSessionEvent[]): TurnMemoryActivitySnapshot {
-    const currentLastSeq = events.at(-1)?.seq
+    const currentLastSeq = events.length === 0 ? undefined : events[events.length - 1]!.seq
     if (events.length < this.eventCount || (events.length === this.eventCount && this.lastEventSeq !== currentLastSeq)) this.reset()
 
     for (let index = this.eventCount; index < events.length; index += 1) this.consume(events[index]!)
@@ -61,15 +67,32 @@ export class TurnActivityProjection {
     return this.result(this.cursor.consume(session, event => this.consume(event), () => this.reset()))
   }
 
+  turnSnapshot(session: HostSession, turn: number): TurnMemoryActivity | undefined {
+    this.cursor.consume(session, event => this.consume(event), () => this.reset())
+    const activity = this.byTurn.get(turn)
+    return activity === undefined ? undefined : this.cloneActivity(activity)
+  }
+
+  private cloneActivity(activity: TurnMemoryActivity): TurnMemoryActivity {
+    let cached = this.snapshotCache.get(activity.turn)
+    if (cached === undefined) {
+      cached = {
+        ...activity,
+        names: [...activity.names],
+        retrieved: activity.retrieved.map(read => ({ ...read, items: read.items.map(item => ({ ...item })) })),
+        writebacks: activity.writebacks.map(write => ({ ...write, item: { ...write.item } })),
+      }
+      this.snapshotCache.set(activity.turn, cached)
+    }
+    return cached
+  }
+
   private result(cursor: number): TurnMemoryActivitySnapshot {
+    const ordered = [...this.byTurn.values()]
+    if (!this.monotonicTurns) ordered.sort((left, right) => left.turn - right.turn)
     return {
       cursor,
-      activities: [...this.byTurn.values()]
-        .sort((left, right) => left.turn - right.turn)
-        .map(activity => ({ ...activity, names: [...activity.names],
-          retrieved: activity.retrieved.map(read => ({ ...read, items: read.items.map(item => ({ ...item })) })),
-          writebacks: activity.writebacks.map(write => ({ ...write, item: { ...write.item } })),
-        })),
+      activities: ordered.map(activity => this.cloneActivity(activity)),
     }
   }
 
@@ -94,6 +117,10 @@ export class TurnActivityProjection {
     if (activity === undefined) {
       activity = emptyActivity(call.turn)
       this.byTurn.set(call.turn, activity)
+      if (call.turn < this.maxTurn) this.monotonicTurns = false
+      else this.maxTurn = call.turn
+    } else {
+      this.snapshotCache.delete(call.turn)
     }
     activity.count += 1
     activity.names.push(call.name)

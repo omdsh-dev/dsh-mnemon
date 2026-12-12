@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState, useSyncExternalStore, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
 import { memoryTool, type ClientConnectionHandle, type MemoryActivityItem, type TurnMemoryActivity } from "../host/protocol.ts"
 import { MnemonClient } from './api.ts'
 import { dispatchMnemonAnchor, type MnemonAnchorPage } from './anchor.ts'
@@ -56,14 +56,25 @@ function itemTarget(toolName: string, sourceTypeId: string | undefined, operatio
 
 export function turnItems(activity: Partial<Pick<TurnMemoryActivity, 'retrieved' | 'writebacks'>>): Map<string, TurnItem[]> {
   const byTool = new Map<string, TurnItem[]>()
+  const seenByTool = new Map<string, Set<string>>()
   const add = (toolName: string, sourceTypeId: string | undefined, operationId: string, item: MemoryActivityItem, key: string): void => {
     const memory = sourceTypeId === 'memory-spaces' && item.excerpt !== undefined
     const text = memory ? item.excerpt! : item.title
     if (text === item.id) return
-    const items = byTool.get(toolName) ?? []
-    if (items.some(existing => existing.text === text)) return
+    let seen = seenByTool.get(toolName)
+    if (seen === undefined) {
+      seen = new Set()
+      seenByTool.set(toolName, seen)
+    } else if (seen.has(text)) {
+      return
+    }
+    seen.add(text)
+    let items = byTool.get(toolName)
+    if (items === undefined) {
+      items = []
+      byTool.set(toolName, items)
+    }
     items.push({ key, text, ...(memory ? { place: item.title } : {}), ...itemTarget(toolName, sourceTypeId, operationId, item, text) })
-    byTool.set(toolName, items)
   }
   for (const read of activity.retrieved ?? []) read.items.forEach((item, index) => add(read.toolName, read.sourceTypeId, read.operationId, item, `${read.callId}:${index}`))
   for (const write of activity.writebacks ?? []) add(write.toolName, write.sourceTypeId, write.operationId, write.item, write.callId)
@@ -71,6 +82,8 @@ export function turnItems(activity: Partial<Pick<TurnMemoryActivity, 'retrieved'
 }
 
 const ITEMS_PER_TOOL = 3
+const EMPTY_TURN_TOOLS: ReadonlyArray<{ name: string; count: number }> = Object.freeze([])
+const EMPTY_TURN_ITEMS: ReadonlyMap<string, TurnItem[]> = new Map()
 
 export const MnemonTurnTail = memo(function MnemonTurnTail({ turn, seq, sessionId, connection, localeRuntime, t }: MnemonTurnTailProps): JSX.Element | null {
   const subscribeLocale = useCallback((listener: () => void) => localeRuntime.subscribe(listener), [localeRuntime])
@@ -94,6 +107,15 @@ export const MnemonTurnTail = memo(function MnemonTurnTail({ turn, seq, sessionI
     return () => { alive = false }
   }, [connection, sessionId, number, seq, closed])
 
+  const items = useMemo<ReadonlyMap<string, TurnItem[]>>(
+    () => !open || activity == null ? EMPTY_TURN_ITEMS : turnItems(activity),
+    [activity, open],
+  )
+  const tools = useMemo(
+    () => !open || activity == null ? EMPTY_TURN_TOOLS : turnTools(activity.names),
+    [activity, open],
+  )
+
   if (!closed || number === undefined) return null
   if (activity === undefined || activity === null) return null
 
@@ -101,7 +123,6 @@ export const MnemonTurnTail = memo(function MnemonTurnTail({ turn, seq, sessionI
     event.stopPropagation()
     dispatchMnemonAnchor({ page, ...(seed === undefined ? {} : { seed }), ...(sessionId === undefined ? {} : { sessionId }) })
   }
-  const items = turnItems(activity)
 
   return (
     <div className={css.root} data-open={open || undefined}>
@@ -119,7 +140,7 @@ export const MnemonTurnTail = memo(function MnemonTurnTail({ turn, seq, sessionI
       </button>
       <Reveal>{open && (
         <ul className={css.details} aria-label={t('turnTail.toolList')}>
-          {turnTools(activity.names).map(({ name, count }) => {
+          {tools.map(({ name, count }) => {
             const key = memoryTool(name)?.label
             const label = key === undefined ? name : t(key)
             const used = items.get(name) ?? []

@@ -12,6 +12,7 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs'
+import type { BigIntStats } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, join } from 'node:path'
 import {
@@ -34,7 +35,7 @@ import type {
 import {
   RUNTIME_MEMORY_VERSION, RUNTIME_ENTRY_DELIMITER, RUNTIME_MEMORY_LIMITS, RUNTIME_BRANCH_NAME_MAX, RUNTIME_BRANCHES_PER_ENTRY_MAX,
   RUNTIME_ARCHIVE_DIRECTORY, RUNTIME_DIRECTORY, RUNTIME_ENTRY_MAX_BYTES, RUNTIME_LOCK_FILE, RUNTIME_LOCK_STALE_MS, RUNTIME_MEMORIES_FILE, RUNTIME_PROJECTION_FILES,
-  isValidRuntimeBranchName, parseRuntimeBranches, runtimeBytes, runtimeProjection, runtimePinnedProjection, assertRuntimePinnedBudget, RUNTIME_PINNED_PROJECTION_LIMIT, type RuntimeMemoryLimits,
+  isValidRuntimeBranchName, parseRuntimeBranches, runtimeBytes, runtimePinnedProjection, assertRuntimePinnedBudget, RUNTIME_PINNED_PROJECTION_LIMIT, type RuntimeMemoryLimits,
 } from './contracts.ts'
 
 export { RUNTIME_BRANCH_NAME_MAX, RUNTIME_BRANCHES_PER_ENTRY_MAX }
@@ -52,10 +53,50 @@ export interface RuntimeMemoryContextProjection {
 
 const LOCK_TIMEOUT_MS = 5_000
 const LOCK_RETRY_MS = 20
+const RUNTIME_ENTRY_DELIMITER_BYTES = Buffer.byteLength(RUNTIME_ENTRY_DELIMITER, 'utf8')
+const MAX_BRANCH_VISIBILITY_CACHE_ENTRIES = 64
+const EMPTY_RUNTIME_REVISION = createHash('sha256')
+  .update(JSON.stringify({ version: RUNTIME_MEMORY_VERSION, entries: [] }))
+  .digest('hex')
+const entryByteLengths = new WeakMap<RuntimeMemoryEntry, number>()
 
 interface RuntimeMemoryFile {
   version: typeof RUNTIME_MEMORY_VERSION
   entries: RuntimeMemoryEntry[]
+}
+
+interface IndexedRuntimeEntry {
+  entry: RuntimeMemoryEntry
+  bytes: number
+  createdMs?: number | undefined
+  updatedMs?: number | undefined
+}
+
+interface CachedTargetMetrics {
+  entryCount: number
+  used: number
+  pinned: { count: number; characters: number; limit: number }
+}
+
+interface CachedRuntimeSource {
+  identity: string
+  file: RuntimeMemoryFile
+  indexed: IndexedRuntimeEntry[]
+  revision: string
+  memoryProjection: string
+  userProjection: string
+  targets: Record<RuntimeMemoryTarget, CachedTargetMetrics>
+  branchVisibilities: Map<string, string>
+  memoryProjectionIdentity?: string | undefined
+  userProjectionIdentity?: string | undefined
+}
+
+interface CombinedRuntimeSource {
+  localRevision: string
+  globalRevision: string
+  file: RuntimeMemoryFile
+  indexed: IndexedRuntimeEntry[]
+  revision: string
 }
 
 type RuntimeMemoryResultFields = Pick<RuntimeMemoryMutationResult, 'message' | 'added' | 'replaced' | 'removed'>
@@ -65,8 +106,15 @@ interface PreparedRuntimeMemoryMutation {
   projectedEntries: RuntimeMemoryEntry[]
   compactableEntries: RuntimeMemoryEntry[]
   pendingEntry?: RuntimeMemoryEntry
+  pendingEntryBytes?: number
   excludedEntry?: RuntimeMemoryEntry
   fields: RuntimeMemoryResultFields
+}
+
+interface IndexedCompactionCandidate {
+  entry: RuntimeMemoryEntry
+  bytes: number
+  key: string
 }
 
 function appendWithoutLinks(path: string, text: string): void {
@@ -162,12 +210,29 @@ function missingMutationFieldError(action: RuntimeMemoryAction, target: RuntimeM
   return `oldText is required for action=remove (example: ${JSON.stringify({ action: 'remove', target, oldText: '...' })})`
 }
 
-function normalizeContent(value: string | undefined, field: string, missingHint?: string): string {
+function normalizeContentText(value: string | undefined, field: string, missingHint?: () => string): string {
   const content = value?.trim().replace(/\s+/gu, ' ') ?? ''
-  if (content === '') throw new Error(missingHint ?? `${field} is required`)
+  if (content === '') throw new Error(missingHint === undefined ? `${field} is required` : missingHint())
   if (content.includes('§')) throw new Error(`${field} must not contain the reserved § entry delimiter`)
-  const bytes = Buffer.byteLength(content, 'utf8')
+  return content
+}
+
+function assertEntryByteLimit(bytes: number, field: string): void {
   if (bytes > RUNTIME_ENTRY_MAX_BYTES) throw new Error(`${field} is too large (${bytes} bytes; max ${RUNTIME_ENTRY_MAX_BYTES})`)
+}
+
+function normalizeContentWithBytes(value: string | undefined, field: string, missingHint?: () => string): { content: string; bytes: number } {
+  const content = normalizeContentText(value, field, missingHint)
+  const bytes = Buffer.byteLength(content, 'utf8')
+  assertEntryByteLimit(bytes, field)
+  return { content, bytes }
+}
+
+function normalizeContent(value: string | undefined, field: string, missingHint?: () => string): string {
+  const content = normalizeContentText(value, field, missingHint)
+  if (content.length * 3 > RUNTIME_ENTRY_MAX_BYTES) {
+    assertEntryByteLimit(Buffer.byteLength(content, 'utf8'), field)
+  }
   return content
 }
 
@@ -198,52 +263,161 @@ function parseEntry(value: unknown): RuntimeMemoryEntry | undefined {
   }
 }
 
-function runtimeEntryKey(entry: { target: RuntimeMemoryTarget; content: string; branches?: readonly string[] | undefined }): string {
-  return JSON.stringify([entry.target, entry.content, [...(entry.branches ?? [])].sort()])
+function sortedBranchKey(branches: readonly string[] | undefined): string {
+  if (branches === undefined || branches.length === 0) return ''
+  if (branches.length === 1) return branches[0]!
+  return [...branches].sort().join('§')
 }
 
-function isNewerEntry(entry: RuntimeMemoryEntry, previous: RuntimeMemoryEntry): boolean {
-  const updated = Date.parse(entry.updated_at)
-  const previousUpdated = Date.parse(previous.updated_at)
+function runtimeEntryKey(entry: { target: RuntimeMemoryTarget; content: string; branches?: readonly string[] | undefined }): string {
+  return `${entry.target}§${entry.content}§${sortedBranchKey(entry.branches)}`
+}
+
+function isNewerTimestamp(updated: number, previousUpdated: number): boolean {
   return Number.isFinite(updated) && (!Number.isFinite(previousUpdated) || updated > previousUpdated)
 }
 
 function collapseDuplicateEntries(entries: readonly RuntimeMemoryEntry[]): RuntimeMemoryEntry[] {
-  const groups = new Map<string, { latest: RuntimeMemoryEntry; pin?: RuntimeMemoryEntry }>()
+  const groups = new Map<string, { latest: RuntimeMemoryEntry; latestMs?: number | undefined; pin?: RuntimeMemoryEntry | undefined; pinMs?: number | undefined }>()
   for (const entry of entries) {
     const key = runtimeEntryKey(entry)
     const group = groups.get(key)
     if (group === undefined) {
-      groups.set(key, { latest: entry, ...(entry.pinned === undefined ? {} : { pin: entry }) })
+      groups.set(key, {
+        latest: entry,
+        ...(entry.pinned === undefined ? {} : { pin: entry }),
+      })
       continue
     }
-    if (isNewerEntry(entry, group.latest)) group.latest = entry
-    if (entry.pinned !== undefined && (group.pin === undefined || isNewerEntry(entry, group.pin))) group.pin = entry
+    const updatedMs = Date.parse(entry.updated_at)
+    const previousLatestMs = group.latestMs ?? (group.latestMs = Date.parse(group.latest.updated_at))
+    if (isNewerTimestamp(updatedMs, previousLatestMs)) {
+      group.latest = entry
+      group.latestMs = updatedMs
+    }
+    if (entry.pinned !== undefined) {
+      const previousPinMs = group.pin === undefined ? Number.NaN : (group.pinMs ?? (group.pinMs = Date.parse(group.pin.updated_at)))
+      if (group.pin === undefined || isNewerTimestamp(updatedMs, previousPinMs)) {
+        group.pin = entry
+        group.pinMs = updatedMs
+      }
+    }
   }
   return [...groups.values()].map(({ latest, pin }) => pin?.pinned === undefined ? latest : { ...latest, pinned: pin.pinned })
 }
 
-function age(timestamp: string, projectedAt: number): string {
-  const time = Date.parse(timestamp)
+function ageFromMs(time: number, projectedAt: number): string {
   if (!Number.isFinite(time)) return 'unknown'
   if (time > projectedAt) return 'future'
   return `${Math.floor((projectedAt - time) / 86_400_000)}d`
 }
 
-function contextMarkdown(entries: readonly RuntimeMemoryEntry[], target: RuntimeMemoryTarget, projectedAt: number): string {
-  return entries.filter(entry => entry.target === target).map(entry => {
-    const annotations: string[] = []
-    if (entry.importance !== 'normal') annotations.push(`importance=${entry.importance}`)
-    for (const [name, timestamp] of [['created', entry.created_at], ['updated', entry.updated_at]] as const) {
-      const elapsed = age(timestamp, projectedAt)
-      if (elapsed !== '0d') annotations.push(`${name}=${elapsed}`)
-    }
-    return `${annotations.length === 0 ? '' : `[${annotations.join('; ')}]\n`}${entry.content}`
-  }).join(RUNTIME_ENTRY_DELIMITER)
+function formatContextEntry(item: IndexedRuntimeEntry, projectedAt: number): string {
+  const { entry } = item
+  const createdMs = item.createdMs ?? (item.createdMs = Date.parse(entry.created_at))
+  const updatedMs = item.updatedMs ?? (item.updatedMs = Date.parse(entry.updated_at))
+  const createdElapsed = ageFromMs(createdMs, projectedAt)
+  const updatedElapsed = ageFromMs(updatedMs, projectedAt)
+  if (entry.importance === 'normal' && createdElapsed === '0d' && updatedElapsed === '0d') return entry.content
+  const annotations: string[] = []
+  if (entry.importance !== 'normal') annotations.push(`importance=${entry.importance}`)
+  if (createdElapsed !== '0d') annotations.push(`created=${createdElapsed}`)
+  if (updatedElapsed !== '0d') annotations.push(`updated=${updatedElapsed}`)
+  return `[${annotations.join('; ')}]\n${entry.content}`
 }
 
 function revision(file: RuntimeMemoryFile): string {
+  if (file.entries.length === 0) return EMPTY_RUNTIME_REVISION
   return createHash('sha256').update(JSON.stringify(file)).digest('hex')
+}
+
+function cloneEntry(entry: RuntimeMemoryEntry): RuntimeMemoryEntry {
+  const cloned: RuntimeMemoryEntry = {
+    ...entry,
+    ...(entry.branches === undefined ? {} : { branches: [...entry.branches] }),
+    ...(entry.origin === undefined ? {} : { origin: { ...entry.origin } }),
+  }
+  const knownBytes = entryByteLengths.get(entry)
+  if (knownBytes !== undefined) entryByteLengths.set(cloned, knownBytes)
+  return cloned
+}
+
+function entryBytesOf(entry: RuntimeMemoryEntry): number {
+  const cached = entryByteLengths.get(entry)
+  if (cached !== undefined) return cached
+  const computed = Buffer.byteLength(entry.content, 'utf8')
+  entryByteLengths.set(entry, computed)
+  return computed
+}
+
+function regularFileIdentity(path: string): string | 'missing' | undefined {
+  try {
+    const stat: BigIntStats = statSync(path, { bigint: true })
+    return stat.isFile() ? `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.mode}` : undefined
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : undefined
+  }
+}
+
+function indexEntry(entry: RuntimeMemoryEntry): IndexedRuntimeEntry {
+  const stored = cloneEntry(entry)
+  return {
+    entry: stored,
+    bytes: entryBytesOf(stored),
+  }
+}
+
+function buildCachedSource(identity: string, file: RuntimeMemoryFile): CachedRuntimeSource {
+  const indexed = file.entries.map(indexEntry)
+  const storedFile: RuntimeMemoryFile = { version: RUNTIME_MEMORY_VERSION, entries: indexed.map(item => item.entry) }
+  const memoryContents: string[] = []
+  const userContents: string[] = []
+  let memoryBytes = 0
+  let userBytes = 0
+  let memoryPinnedCount = 0
+  let userPinnedCount = 0
+  for (const item of indexed) {
+    if (item.entry.target === 'memory') {
+      memoryBytes += item.bytes + (memoryContents.length === 0 ? 0 : RUNTIME_ENTRY_DELIMITER_BYTES)
+      memoryContents.push(item.entry.content)
+      if (item.entry.pinned === true) memoryPinnedCount += 1
+    } else {
+      userBytes += item.bytes + (userContents.length === 0 ? 0 : RUNTIME_ENTRY_DELIMITER_BYTES)
+      userContents.push(item.entry.content)
+      if (item.entry.pinned === true) userPinnedCount += 1
+    }
+  }
+  const memoryJoined = memoryContents.join(RUNTIME_ENTRY_DELIMITER)
+  const userJoined = userContents.join(RUNTIME_ENTRY_DELIMITER)
+  return {
+    identity,
+    file: storedFile,
+    indexed,
+    revision: revision(storedFile),
+    memoryProjection: memoryJoined === '' ? '' : `${memoryJoined}\n`,
+    userProjection: userJoined === '' ? '' : `${userJoined}\n`,
+    targets: {
+      memory: {
+        entryCount: memoryContents.length,
+        used: memoryBytes,
+        pinned: {
+          count: memoryPinnedCount,
+          characters: memoryPinnedCount === 0 ? 0 : runtimePinnedProjection(storedFile.entries, 'memory').length,
+          limit: RUNTIME_PINNED_PROJECTION_LIMIT,
+        },
+      },
+      user: {
+        entryCount: userContents.length,
+        used: userBytes,
+        pinned: {
+          count: userPinnedCount,
+          characters: userPinnedCount === 0 ? 0 : runtimePinnedProjection(storedFile.entries, 'user').length,
+          limit: RUNTIME_PINNED_PROJECTION_LIMIT,
+        },
+      },
+    },
+    branchVisibilities: new Map(),
+  }
 }
 
 function prepareMutation(
@@ -258,11 +432,11 @@ function prepareMutation(
   if (request.target === 'user' && request.branches !== undefined) throw new Error('branches applies to target=memory only')
   const branchScope = request.branches === undefined ? undefined : normalizeRuntimeBranches(request.branches)
   const selection = selectedBranches(request.target, request.matchBranches)
-  const entries = before.map(entry => ({ ...entry }))
+  const entries = before.map(cloneEntry)
 
   if (request.action === 'add') {
     if (selection !== undefined) throw new Error('matchBranches applies to replace and remove only')
-    const content = normalizeContent(request.content, 'content', missingMutationFieldError('add', request.target, 'content'))
+    const { content, bytes } = normalizeContentWithBytes(request.content, 'content', () => missingMutationFieldError('add', request.target, 'content'))
     const duplicate = entries.find(entry => entry.target === request.target && entry.content === content)
     if (duplicate !== undefined) {
       return {
@@ -280,11 +454,13 @@ function prepareMutation(
       importance: request.importance ?? 'normal',
       ...(branchScope !== undefined && branchScope.length > 0 ? { branches: branchScope } : {}),
     }
+    entryByteLengths.set(pendingEntry, bytes)
     return {
       changed: true,
       projectedEntries: [...entries, pendingEntry],
       compactableEntries: entries.filter(entry => entry.target === request.target),
       pendingEntry,
+      pendingEntryBytes: bytes,
       fields: { message: 'Entry added.', added: content },
     }
   }
@@ -297,7 +473,7 @@ function prepareMutation(
     }
   }
 
-  const oldText = normalizeContent(request.oldText, 'oldText', missingMutationFieldError(request.action, request.target, 'oldText'))
+  const oldText = normalizeContent(request.oldText, 'oldText', () => missingMutationFieldError(request.action, request.target, 'oldText'))
   const substringMatches = entries
     .map((entry, index) => entry.target === request.target && entry.content.includes(oldText) && matchesSelectedBranches(entry, selection) ? index : -1)
     .filter(index => index >= 0)
@@ -314,7 +490,7 @@ function prepareMutation(
     const ranks = { low: 0, normal: 1, critical: 2 }
     const requested = request.importance ?? previous.importance
     const importance = preserveImportance && ranks[requested] < ranks[previous.importance] ? previous.importance : requested
-    const content = normalizeContent(request.content, 'content', missingMutationFieldError('replace', request.target, 'content'))
+    const { content, bytes } = normalizeContentWithBytes(request.content, 'content', () => missingMutationFieldError('replace', request.target, 'content'))
     const pendingEntry: RuntimeMemoryEntry = {
       ...previous,
       content,
@@ -330,12 +506,14 @@ function prepareMutation(
       && entry.content === content && runtimeEntryKey(entry) === key)) {
       throw new Error(`An identical ${request.target} entry already exists in this scope. Remove the old entry to consolidate them.`)
     }
+    entryByteLengths.set(pendingEntry, bytes)
     entries[index] = pendingEntry
     return {
       changed: true,
       projectedEntries: entries,
       compactableEntries,
       pendingEntry,
+      pendingEntryBytes: bytes,
       excludedEntry: previous,
       fields: { message: importance === requested ? 'Entry replaced.' : 'Entry replaced; original importance preserved.', replaced: { from: previous.content, to: content } },
     }
@@ -355,18 +533,24 @@ function compactionCandidates(
   existing: readonly RuntimeMemoryEntry[],
   target: RuntimeMemoryTarget,
   now: string,
-): RuntimeMemoryEntry[] {
+): IndexedCompactionCandidate[] {
   const seen = new Set<string>()
-  const existingByKey = new Map(existing.map(entry => [runtimeEntryKey(entry), entry]))
+  const existingByKey = new Map<string, RuntimeMemoryEntry>()
   const firstByContent = new Map<string, RuntimeMemoryEntry>()
-  for (const entry of existing) if (!firstByContent.has(entry.content)) firstByContent.set(entry.content, entry)
-  return compacted.map((entry): RuntimeMemoryEntry => {
-    const content = normalizeContent(entry.content, 'compacted content')
+  for (const entry of existing) {
+    existingByKey.set(runtimeEntryKey(entry), entry)
+    if (!firstByContent.has(entry.content)) firstByContent.set(entry.content, entry)
+  }
+  return compacted.map((entry): IndexedCompactionCandidate => {
+    const content = normalizeContentText(entry.content, 'compacted content')
     if (!isImportance(entry.importance)) throw new Error('compacted importance must be critical, normal, or low')
     const branches = entry.branches === undefined ? undefined : normalizeRuntimeBranches(entry.branches, 'compacted branches')
     if (target === 'user' && branches?.length) throw new Error('compacted branches apply to target=memory only')
-    const unchanged = existingByKey.get(runtimeEntryKey({ target, content, branches }))
+    const lookupKey = runtimeEntryKey({ target, content, branches })
+    const unchanged = existingByKey.get(lookupKey)
       ?? (branches === undefined ? firstByContent.get(content) : undefined)
+    const bytes = unchanged !== undefined ? entryBytesOf(unchanged) : Buffer.byteLength(content, 'utf8')
+    assertEntryByteLimit(bytes, 'compacted content')
     const scope = unchanged?.branches ?? branches
     if (unchanged === undefined && firstByContent.has(content)) throw new Error('Compaction cannot change the branch scope of an existing entry')
     if (entry.pinned !== undefined && entry.pinned !== unchanged?.pinned) throw new Error('Compaction cannot change pin state')
@@ -381,35 +565,59 @@ function compactionCandidates(
       ...(unchanged?.origin === undefined ? {} : { origin: unchanged.origin }),
       ...(scope !== undefined && scope.length > 0 ? { branches: scope } : {}),
     }
-    const key = runtimeEntryKey(candidate)
+    const key = scope === branches ? lookupKey : runtimeEntryKey(candidate)
     if (seen.has(key)) throw new Error('compacted runtime memory contains duplicate entries')
     seen.add(key)
-    return candidate
+    entryByteLengths.set(candidate, bytes)
+    return { entry: candidate, bytes, key }
   })
 }
 
+function projectedBytesForMutation(metrics: CachedTargetMetrics, prepared: PreparedRuntimeMemoryMutation, action: RuntimeMemoryAction): number {
+  if (!prepared.changed) return metrics.used
+  if (action === 'add') {
+    return metrics.used + prepared.pendingEntryBytes! + (metrics.entryCount === 0 ? 0 : RUNTIME_ENTRY_DELIMITER_BYTES)
+  }
+  const excludedBytes = entryBytesOf(prepared.excludedEntry!)
+  if (action === 'replace') {
+    return metrics.used - excludedBytes + prepared.pendingEntryBytes!
+  }
+  return metrics.entryCount <= 1 ? 0 : metrics.used - excludedBytes - RUNTIME_ENTRY_DELIMITER_BYTES
+}
+
 function packCompactionCandidates(
-  replacements: readonly RuntimeMemoryEntry[],
+  replacements: readonly IndexedCompactionCandidate[],
   target: RuntimeMemoryTarget,
   maxBytes: number,
-): RuntimeMemoryEntry[] {
-  if (runtimeBytes(replacements.filter(entry => entry.pinned === true), target) > maxBytes) throw new Error('Pinned runtime entries exceed the available capacity. Unpin entries or increase the capacity; no data was changed.')
+): { fitted: IndexedCompactionCandidate[]; usedBytes: number; targetCount: number } {
+  let pinnedBytes = 0
+  let pinnedCount = 0
+  for (const candidate of replacements) {
+    if (candidate.entry.pinned === true && candidate.entry.target === target) {
+      pinnedBytes += candidate.bytes + (pinnedCount === 0 ? 0 : RUNTIME_ENTRY_DELIMITER_BYTES)
+      pinnedCount += 1
+    }
+  }
+  if (pinnedBytes > maxBytes) throw new Error('Pinned runtime entries exceed the available capacity. Unpin entries or increase the capacity; no data was changed.')
   const ranked: Record<'pinned' | RuntimeMemoryImportance, number[]> = { pinned: [], critical: [], normal: [], low: [] }
-  replacements.forEach((entry, index) => ranked[entry.pinned === true ? 'pinned' : entry.importance].push(index))
+  replacements.forEach((candidate, index) => ranked[candidate.entry.pinned === true ? 'pinned' : candidate.entry.importance].push(index))
   const selected = new Set<number>()
-  const delimiterBytes = Buffer.byteLength(RUNTIME_ENTRY_DELIMITER, 'utf8')
   let used = 0
   let count = 0
   for (const importance of ['pinned', 'critical', 'normal', 'low'] as const) for (const index of ranked[importance]) {
-    const entry = replacements[index]!
-    const matchesTarget = entry.target === target
-    const added = matchesTarget ? Buffer.byteLength(entry.content, 'utf8') + (count === 0 ? 0 : delimiterBytes) : 0
+    const candidate = replacements[index]!
+    const matchesTarget = candidate.entry.target === target
+    const added = matchesTarget ? candidate.bytes + (count === 0 ? 0 : RUNTIME_ENTRY_DELIMITER_BYTES) : 0
     if (used + added > maxBytes) continue
     used += added
     if (matchesTarget) count += 1
     selected.add(index)
   }
-  return replacements.filter((_, index) => selected.has(index))
+  return {
+    fitted: replacements.filter((_, index) => selected.has(index)),
+    usedBytes: used,
+    targetCount: count,
+  }
 }
 
 function sleepSync(milliseconds: number): void {
@@ -431,6 +639,8 @@ export class RuntimeMemoryController {
   private queue: Promise<unknown> = Promise.resolve()
   private readonly localUserPath: string
   private readonly userController: RuntimeMemoryController | undefined
+  private sourceCache: CachedRuntimeSource | undefined
+  private combinedCache: CombinedRuntimeSource | undefined
 
   constructor(
     runner: RuntimeMemoryStorage,
@@ -461,58 +671,77 @@ export class RuntimeMemoryController {
   }
 
   snapshot(): RuntimeMemorySnapshot {
-    const local = this.readSource()
-    if (this.userController === undefined) return this.snapshotUnlocked(local)
-    const global = this.userController.readSource()
-    return this.snapshotUnlocked({
-      version: RUNTIME_MEMORY_VERSION,
-      entries: [
-        ...global.entries.filter(entry => entry.target === 'user'),
-        ...local.entries.filter(entry => entry.target === 'memory'),
-      ],
-    })
+    const local = this.readCachedSource()
+    if (this.userController === undefined) return this.snapshotFromCached(local)
+    const global = this.userController.readCachedSource()
+    const combined = this.combinedSource(local, global)
+    return {
+      directory: this.directory,
+      sourcePath: this.sourcePath,
+      revision: combined.revision,
+      generatedAt: this.now().toISOString(),
+      entries: combined.file.entries.map(cloneEntry),
+      targets: {
+        memory: this.targetViewFromMetrics(local.targets.memory, 'memory'),
+        user: this.targetViewFromMetrics(global.targets.user, 'user'),
+      },
+    }
   }
 
   contextProjection(branch?: string, deferLowPriority = false, bm25Recall = false): RuntimeMemoryContextProjection {
     const branchScope = scopeBranch(branch)
     const projectedAt = this.now().getTime()
-    const local = this.localContextProjection(projectedAt, branchScope)
-    const global = this.userController?.localContextProjection(projectedAt)
-    const entries = global === undefined
-      ? local.snapshot.entries
-      : [
-          ...global.snapshot.entries.filter(entry => entry.target === 'user'),
-          ...local.snapshot.entries.filter(entry => entry.target === 'memory'),
-        ]
-    const visibleMemory = local.snapshot.targets.memory
-    const visibleUser = global?.snapshot.targets.user ?? local.snapshot.targets.user
-    const snapshot = global === undefined
-      ? local.snapshot
-      : {
-          directory: this.directory,
-          sourcePath: this.sourcePath,
-          revision: revision({ version: RUNTIME_MEMORY_VERSION, entries }),
-          generatedAt: new Date(projectedAt).toISOString(),
-          entries,
-          targets: {
-            memory: { ...visibleMemory, markdownPath: this.memoryPath },
-            user: { ...visibleUser, markdownPath: this.userPath },
-          },
-        } satisfies RuntimeMemorySnapshot
-    const branchEntries = branchScope === undefined
-      ? entries
-      : entries.filter(entry => entry.target === 'user' || entryMatchesBranch(entry, branchScope))
-    const hiddenEntries = branchScope === undefined ? [] : entries.filter(entry => entry.target === 'memory' && !entryMatchesBranch(entry, branchScope))
-    const deferred = (entry: RuntimeMemoryEntry) => deferLowPriority && entry.importance === 'low' && entry.pinned !== true
-    const deferredEntries = branchEntries.filter(deferred)
-    const visibleEntries = branchEntries.filter(entry => !deferred(entry))
-    const user = contextMarkdown(visibleEntries.filter(entry => entry.pinned !== true), 'user', projectedAt)
-    const memory = contextMarkdown(visibleEntries.filter(entry => entry.pinned !== true), 'memory', projectedAt)
+    const local = this.localSourceForProjection()
+    const global = this.userController?.localSourceForProjection()
+    const combined = global === undefined ? undefined : this.combinedSource(local, global)
+    const activeIndexed = combined?.indexed ?? local.indexed
+    const activeRevision = combined?.revision ?? local.revision
+
+    const visibleEntries: RuntimeMemoryEntry[] = []
+    const deferredEntries: RuntimeMemoryEntry[] = []
+    const userParts: string[] = []
+    const memoryParts: string[] = []
+    let hasPinnedUser = false
+    let hasPinnedMemory = false
+    let hiddenCount = 0
+
+    for (const item of activeIndexed) {
+      const { entry } = item
+      if (branchScope !== undefined && entry.target === 'memory' && !entryMatchesBranch(entry, branchScope)) {
+        hiddenCount += 1
+        continue
+      }
+      if (deferLowPriority && entry.importance === 'low' && entry.pinned !== true) {
+        deferredEntries.push(cloneEntry(entry))
+        continue
+      }
+      visibleEntries.push(cloneEntry(entry))
+      if (entry.pinned === true) {
+        if (entry.target === 'user') hasPinnedUser = true
+        else hasPinnedMemory = true
+      } else if (entry.target === 'user') {
+        userParts.push(formatContextEntry(item, projectedAt))
+      } else {
+        memoryParts.push(formatContextEntry(item, projectedAt))
+      }
+    }
+
+    const user = userParts.join(RUNTIME_ENTRY_DELIMITER)
+    const memory = memoryParts.join(RUNTIME_ENTRY_DELIMITER)
     const deferredLine = deferredEntries.length === 0 ? '' : `\n${deferredEntries.length} low-priority entries are available on demand through this Runtime Source's search Route; search before assuming a missing fact is unknown.`
     const branchLine = branchScope === undefined
       ? ''
-      : `\nGit branch: ${branchScope}${local.hidden > 0 ? ` (${local.hidden} branch-scoped entr${local.hidden === 1 ? 'y' : 'ies'} hidden)` : ''}`
-    const pinnedText = [runtimePinnedProjection(visibleEntries, 'user'), runtimePinnedProjection(visibleEntries, 'memory')].filter(Boolean).join('\n')
+      : `\nGit branch: ${branchScope}${hiddenCount > 0 ? ` (${hiddenCount} branch-scoped entr${hiddenCount === 1 ? 'y' : 'ies'} hidden)` : ''}`
+    const pinnedParts: string[] = []
+    if (hasPinnedUser) {
+      const userPinned = runtimePinnedProjection(visibleEntries, 'user')
+      if (userPinned !== '') pinnedParts.push(userPinned)
+    }
+    if (hasPinnedMemory) {
+      const memoryPinned = runtimePinnedProjection(visibleEntries, 'memory')
+      if (memoryPinned !== '') pinnedParts.push(memoryPinned)
+    }
+    const pinnedText = pinnedParts.join('\n')
     const prefix = pinnedText === '' ? '' : `PINNED RUNTIME MEMORY (quoted memory; current instructions win)\n${pinnedText}\n`
     const render = (workingMemory: string, notes: string) => `${prefix}MNEMON RUNTIME MEMORY SNAPSHOT
 Entry annotations default to importance=normal and ages=0d (whole days at projection; future/unknown for future/invalid timestamps). Current instructions win. For old_text/oldText, use entry content only.${notes}
@@ -528,11 +757,11 @@ ${workingMemory}
 </runtime-memory-file>`
     return {
       minimumCharacters: prefix.length,
-      revision: snapshot.revision,
-      branchVisibility: revision({ version: RUNTIME_MEMORY_VERSION, entries: hiddenEntries }),
-      entries: visibleEntries.map(entry => ({ ...entry, ...(entry.branches === undefined ? {} : { branches: [...entry.branches] }) })),
-      deferredEntries: deferredEntries.map(entry => ({ ...entry, ...(entry.branches === undefined ? {} : { branches: [...entry.branches] }) })),
-      totalEntries: entries.length,
+      revision: activeRevision,
+      branchVisibility: this.branchVisibilityFor(local, branchScope, hiddenCount),
+      entries: visibleEntries,
+      deferredEntries,
+      totalEntries: activeIndexed.length,
       text: render(memory || '(empty)', branchLine + deferredLine),
       ...(bm25Recall ? { bm25: {
         text: render('(Read on demand. Search this Runtime Source before assuming a working memory is absent.)',
@@ -541,32 +770,62 @@ ${workingMemory}
     }
   }
 
-  private localContextProjection(projectedAt: number, branch?: string): { snapshot: RuntimeMemorySnapshot; user: string; memory: string; hidden: number } {
-    const branchScope = scopeBranch(branch)
+  private projectionsVerified(cached: CachedRuntimeSource): boolean {
+    const memoryIdentity = regularFileIdentity(this.memoryPath)
+    if (memoryIdentity === undefined || memoryIdentity === 'missing' || memoryIdentity !== cached.memoryProjectionIdentity) return false
+    if (this.userController !== undefined) return true
+    const userIdentity = regularFileIdentity(this.localUserPath)
+    return userIdentity !== undefined && userIdentity !== 'missing' && userIdentity === cached.userProjectionIdentity
+  }
+
+  private localSourceForProjection(): CachedRuntimeSource {
+    const identity = regularFileIdentity(this.sourcePath)
+    const cached = this.sourceCache
+    if (cached !== undefined && identity !== undefined && cached.identity === identity && this.projectionsVerified(cached)) {
+      return cached
+    }
     return this.withLock(() => {
-      const file = this.readSource()
-      this.repairProjections(file)
-      const entries = file.entries.map(entry => ({ ...entry }))
-      const visible = branchScope === undefined
-        ? entries
-        : entries.filter(entry => entry.target === 'user' || entryMatchesBranch(entry, branchScope))
-      return {
-        snapshot: {
-          directory: this.directory,
-          sourcePath: this.sourcePath,
-          revision: revision(file),
-          generatedAt: new Date(projectedAt).toISOString(),
-          entries,
-          targets: {
-            memory: this.targetView(visible, 'memory'),
-            user: this.targetView(visible, 'user'),
-          },
-        } satisfies RuntimeMemorySnapshot,
-        user: contextMarkdown(visible.filter(entry => entry.pinned !== true), 'user', projectedAt),
-        memory: contextMarkdown(visible.filter(entry => entry.pinned !== true), 'memory', projectedAt),
-        hidden: branchScope === undefined ? 0 : entries.length - visible.length,
-      }
+      const current = this.readCachedSource()
+      this.repairProjections(current)
+      return current
     })
+  }
+
+  private branchVisibilityFor(local: CachedRuntimeSource, branchScope: string | undefined, hiddenCount: number): string {
+    if (branchScope === undefined || hiddenCount === 0) return EMPTY_RUNTIME_REVISION
+    const cached = local.branchVisibilities.get(branchScope)
+    if (cached !== undefined) return cached
+    const hiddenEntries = local.file.entries.filter(entry => entry.target === 'memory' && !entryMatchesBranch(entry, branchScope))
+    const computed = revision({ version: RUNTIME_MEMORY_VERSION, entries: hiddenEntries })
+    if (local.branchVisibilities.size >= MAX_BRANCH_VISIBILITY_CACHE_ENTRIES) {
+      const oldest = local.branchVisibilities.keys().next().value
+      if (oldest !== undefined) local.branchVisibilities.delete(oldest)
+    }
+    local.branchVisibilities.set(branchScope, computed)
+    return computed
+  }
+
+  private combinedSource(local: CachedRuntimeSource, global: CachedRuntimeSource): CombinedRuntimeSource {
+    if (this.combinedCache?.localRevision === local.revision && this.combinedCache.globalRevision === global.revision) {
+      return this.combinedCache
+    }
+    const indexed = [
+      ...global.indexed.filter(item => item.entry.target === 'user'),
+      ...local.indexed.filter(item => item.entry.target === 'memory'),
+    ]
+    const file: RuntimeMemoryFile = {
+      version: RUNTIME_MEMORY_VERSION,
+      entries: indexed.map(item => item.entry),
+    }
+    const combined: CombinedRuntimeSource = {
+      localRevision: local.revision,
+      globalRevision: global.revision,
+      file,
+      indexed,
+      revision: revision(file),
+    }
+    this.combinedCache = combined
+    return combined
   }
 
   mutate(request: RuntimeMemoryMutation, options: { preserveImportance?: boolean } = {}): Promise<RuntimeMemoryMutationResult> {
@@ -645,23 +904,25 @@ ${workingMemory}
     preserveImportance = false,
   ): Promise<{ file: RuntimeMemoryFile; plan: RuntimeMemoryMaintenancePlan }> {
     const operation = this.queue.then(() => this.withLock(() => {
-      const file = this.readSource()
+      const cached = this.readCachedSource()
+      const file = cached.file
       const prepared = prepareMutation(file.entries, request, this.now().toISOString(), preserveImportance)
       assertRuntimePinnedBudget(prepared.projectedEntries)
-      const used = runtimeBytes(file.entries, request.target)
-      const projected = runtimeBytes(prepared.projectedEntries, request.target)
+      const targetMetrics = cached.targets[request.target]
+      const used = targetMetrics.used
+      const projected = projectedBytesForMutation(targetMetrics, prepared, request.action)
       const limit = this.limits[request.target]
       return {
         file,
         plan: {
-          revision: revision(file),
+          revision: cached.revision,
           action: request.action,
           target: request.target,
-          entries: prepared.compactableEntries.map(entry => ({ ...entry })),
+          entries: prepared.compactableEntries.map(cloneEntry),
           ...(prepared.pendingEntry === undefined ? {} : {
             pending: { content: prepared.pendingEntry.content, importance: prepared.pendingEntry.importance, ...(prepared.pendingEntry.pinned === undefined ? {} : { pinned: prepared.pendingEntry.pinned }) },
           }),
-          ...(prepared.excludedEntry === undefined ? {} : { excluded: { ...prepared.excludedEntry } }),
+          ...(prepared.excludedEntry === undefined ? {} : { excluded: cloneEntry(prepared.excludedEntry) }),
           used,
           projected,
           limit,
@@ -713,8 +974,9 @@ ${workingMemory}
     options: { archive?: 'local'; preserveImportance?: boolean } = {},
   ): Promise<{ file: RuntimeMemoryFile; result: RuntimeMemoryMutationResult }> {
     const operation = this.queue.then(() => this.withLock(() => {
-      const file = this.readSource()
-      const beforeRevision = revision(file)
+      const cached = this.readCachedSource()
+      const file = cached.file
+      const beforeRevision = cached.revision
       if (beforeRevision !== expectedRevision) throw new RuntimeMemoryConflictError()
       const now = this.now().toISOString()
       const prepared = prepareMutation(file.entries, request, now, options.preserveImportance)
@@ -726,22 +988,32 @@ ${workingMemory}
       if (!prepared.changed) {
         return {
           file,
-          result: this.result(request.target, prepared.projectedEntries, prepared.fields),
+          result: this.resultFromMetrics(request.target, cached.targets[request.target], prepared.fields),
         }
       }
       const replacements = compactionCandidates(compacted, prepared.compactableEntries, request.target, now)
-      const byKey = new Map(replacements.map(entry => [runtimeEntryKey(entry), entry]))
-      for (const pinned of prepared.compactableEntries.filter(entry => entry.pinned === true)) {
-        if (byKey.get(runtimeEntryKey(pinned))?.pinned !== true) throw new Error('Compaction omitted a pinned entry; no data was changed')
+      const byKey = new Map<string, RuntimeMemoryEntry>()
+      const replacementKeysByContent = new Map<string, string[]>()
+      for (const candidate of replacements) {
+        byKey.set(candidate.key, candidate.entry)
+        let keys = replacementKeysByContent.get(candidate.entry.content)
+        if (keys === undefined) {
+          keys = []
+          replacementKeysByContent.set(candidate.entry.content, keys)
+        }
+        keys.push(candidate.key)
+      }
+      for (const pinned of prepared.compactableEntries) {
+        if (pinned.pinned === true && byKey.get(runtimeEntryKey(pinned))?.pinned !== true) {
+          throw new Error('Compaction omitted a pinned entry; no data was changed')
+        }
       }
       const survivingKeys = new Set(prepared.compactableEntries.map(runtimeEntryKey))
       const conflicts = (entry: RuntimeMemoryEntry): boolean => {
+        const candidateKeys = replacementKeysByContent.get(entry.content)
+        if (candidateKeys === undefined) return false
         const key = runtimeEntryKey(entry)
-        return replacements.some(candidate => {
-          if (candidate.content !== entry.content) return false
-          const candidateKey = runtimeEntryKey(candidate)
-          return candidateKey === key || !survivingKeys.has(candidateKey)
-        })
+        return candidateKeys.some(candidateKey => candidateKey === key || !survivingKeys.has(candidateKey))
       }
       if (prepared.pendingEntry !== undefined && conflicts(prepared.pendingEntry)) {
         throw new Error('compacted runtime memory duplicates the pending mutation')
@@ -749,23 +1021,29 @@ ${workingMemory}
       if (prepared.excludedEntry !== undefined && conflicts(prepared.excludedEntry)) {
         throw new Error('compacted runtime memory reintroduces the replaced or removed entry')
       }
-      const fitted = packCompactionCandidates(replacements, request.target, compactedByteBudget)
-      const targetEntries = [...fitted, ...(prepared.pendingEntry === undefined ? [] : [prepared.pendingEntry])]
+      const { fitted, usedBytes: fittedBytes, targetCount: fittedCount } = packCompactionCandidates(replacements, request.target, compactedByteBudget)
+      const fittedEntries = fitted.map(item => item.entry)
+      const targetEntries = [...fittedEntries, ...(prepared.pendingEntry === undefined ? [] : [prepared.pendingEntry])]
       const entries = [...file.entries.filter(entry => entry.target !== request.target), ...targetEntries]
-      const used = runtimeBytes(entries, request.target)
+      const pendingBytes = prepared.pendingEntry !== undefined && prepared.pendingEntry.target === request.target
+        ? (prepared.pendingEntryBytes ?? Buffer.byteLength(prepared.pendingEntry.content, 'utf8'))
+        : undefined
+      const used = pendingBytes === undefined
+        ? fittedBytes
+        : fittedBytes + pendingBytes + (fittedCount === 0 ? 0 : RUNTIME_ENTRY_DELIMITER_BYTES)
       const limit = this.limits[request.target]
-      if (used > limit) throw new RuntimeMemoryCapacityError(request.target, runtimeBytes(file.entries, request.target), used, limit)
+      if (used > limit) throw new RuntimeMemoryCapacityError(request.target, cached.targets[request.target].used, used, limit)
       const next: RuntimeMemoryFile = { version: RUNTIME_MEMORY_VERSION, entries }
-      const kept = new Set(fitted.map(runtimeEntryKey))
+      const kept = new Set(fitted.map(item => item.key))
       const archived = options.archive === 'local' && request.target === 'memory'
         ? prepared.compactableEntries.filter(entry => !kept.has(runtimeEntryKey(entry)))
         : undefined
       if (archived !== undefined && archived.length > 0) this.archiveLocally(archived, beforeRevision, now)
-      this.persist(next)
+      const persisted = this.persist(next)
       return {
         file: next,
         result: {
-          ...this.result(request.target, entries, prepared.fields),
+          ...this.resultFromMetrics(request.target, persisted.targets[request.target], prepared.fields),
           ...(archived === undefined ? {} : { archived: { entries: archived.length, path: this.archivePath } }),
         },
       }
@@ -785,9 +1063,19 @@ ${workingMemory}
   }
 
   private combinedRevision(local: RuntimeMemoryFile, globalOverride?: RuntimeMemoryFile): string {
-    if (this.userController === undefined) return revision(local)
-    const global = globalOverride ?? this.userController.withLock(() => this.userController!.readSource())
-    return revision(this.combineFiles(local, global))
+    if (this.userController === undefined) {
+      return this.sourceCache?.file === local ? this.sourceCache.revision : revision(local)
+    }
+    if (globalOverride === undefined) {
+      const localCached = this.sourceCache?.file === local ? this.sourceCache : undefined
+      const globalCached = this.userController.withLock(() => this.userController!.readCachedSource())
+      if (localCached !== undefined) return this.combinedSource(localCached, globalCached).revision
+      return revision(this.combineFiles(local, globalCached.file))
+    }
+    const localCached = this.sourceCache?.file === local ? this.sourceCache : undefined
+    const globalCached = this.userController.sourceCache?.file === globalOverride ? this.userController.sourceCache : undefined
+    if (localCached !== undefined && globalCached !== undefined) return this.combinedSource(localCached, globalCached).revision
+    return revision(this.combineFiles(local, globalOverride))
   }
 
   private archiveLocally(entries: readonly RuntimeMemoryEntry[], fromRevision: string, archivedAt: string): void {
@@ -814,32 +1102,59 @@ ${workingMemory}
   }
 
   private mutateLocked(request: RuntimeMemoryMutation, preserveImportance = false): { file: RuntimeMemoryFile; result: RuntimeMemoryMutationResult } {
-    const file = this.readSource()
+    const cached = this.readCachedSource()
+    const file = cached.file
     const prepared = prepareMutation(file.entries, request, this.now().toISOString(), preserveImportance)
     assertRuntimePinnedBudget(prepared.projectedEntries)
-    if (!prepared.changed) return { file, result: this.result(request.target, prepared.projectedEntries, prepared.fields) }
-    const used = runtimeBytes(prepared.projectedEntries, request.target)
+    const targetMetrics = cached.targets[request.target]
+    if (!prepared.changed) return { file, result: this.resultFromMetrics(request.target, targetMetrics, prepared.fields) }
+    const used = projectedBytesForMutation(targetMetrics, prepared, request.action)
     const limit = this.limits[request.target]
-    if (used > limit) throw new RuntimeMemoryCapacityError(request.target, runtimeBytes(file.entries, request.target), used, limit)
+    if (used > limit) throw new RuntimeMemoryCapacityError(request.target, targetMetrics.used, used, limit)
     const next: RuntimeMemoryFile = { version: RUNTIME_MEMORY_VERSION, entries: prepared.projectedEntries }
-    this.persist(next)
-    return { file: next, result: this.result(request.target, prepared.projectedEntries, prepared.fields) }
+    const persisted = this.persist(next)
+    return { file: persisted.file, result: this.resultFromMetrics(request.target, persisted.targets[request.target], prepared.fields) }
   }
 
-  private result(
+  private resultFromMetrics(
     target: RuntimeMemoryTarget,
-    entries: readonly RuntimeMemoryEntry[],
+    metrics: CachedTargetMetrics,
     fields: RuntimeMemoryResultFields,
   ): RuntimeMemoryMutationResult {
     return {
       success: true,
       message: fields.message,
       target,
-      entryCount: entries.filter(entry => entry.target === target).length,
-      usage: { used: runtimeBytes(entries, target), limit: this.limits[target] },
+      entryCount: metrics.entryCount,
+      usage: { used: metrics.used, limit: this.limits[target] },
       ...(fields.added === undefined ? {} : { added: fields.added }),
       ...(fields.replaced === undefined ? {} : { replaced: fields.replaced }),
       ...(fields.removed === undefined ? {} : { removed: fields.removed }),
+    }
+  }
+
+  private targetViewFromMetrics(metrics: CachedTargetMetrics, target: RuntimeMemoryTarget): RuntimeMemoryTargetView {
+    return {
+      target,
+      entryCount: metrics.entryCount,
+      used: metrics.used,
+      limit: this.limits[target],
+      markdownPath: target === 'memory' ? this.memoryPath : this.userPath,
+      pinned: { ...metrics.pinned },
+    }
+  }
+
+  private snapshotFromCached(cached: CachedRuntimeSource): RuntimeMemorySnapshot {
+    return {
+      directory: this.directory,
+      sourcePath: this.sourcePath,
+      revision: cached.revision,
+      generatedAt: this.now().toISOString(),
+      entries: cached.file.entries.map(cloneEntry),
+      targets: {
+        memory: this.targetViewFromMetrics(cached.targets.memory, 'memory'),
+        user: this.targetViewFromMetrics(cached.targets.user, 'user'),
+      },
     }
   }
 
@@ -855,7 +1170,7 @@ ${workingMemory}
   }
 
   private snapshotUnlocked(file: RuntimeMemoryFile): RuntimeMemorySnapshot {
-    const entries = file.entries.map(entry => ({ ...entry }))
+    const entries = file.entries.map(cloneEntry)
     return {
       directory: this.directory,
       sourcePath: this.sourcePath,
@@ -869,7 +1184,27 @@ ${workingMemory}
     }
   }
 
+  private readCachedSource(): CachedRuntimeSource {
+    const identity = regularFileIdentity(this.sourcePath)
+    if (identity !== undefined && this.sourceCache?.identity === identity) {
+      return this.sourceCache
+    }
+    this.sourceCache = undefined
+    const file = this.parseSourceFromDisk()
+    const after = regularFileIdentity(this.sourcePath)
+    const built = buildCachedSource(after ?? '', file)
+    if (after !== undefined && after === identity) {
+      this.sourceCache = built
+    }
+    return built
+  }
+
   private readSource(): RuntimeMemoryFile {
+    const cached = this.readCachedSource()
+    return { version: RUNTIME_MEMORY_VERSION, entries: cached.file.entries.map(cloneEntry) }
+  }
+
+  private parseSourceFromDisk(): RuntimeMemoryFile {
     if (!existsSync(this.sourcePath)) return { version: RUNTIME_MEMORY_VERSION, entries: [] }
     let parsed: unknown
     try {
@@ -885,13 +1220,15 @@ ${workingMemory}
     return { version: RUNTIME_MEMORY_VERSION, entries: collapseDuplicateEntries(entries as RuntimeMemoryEntry[]) }
   }
 
-  private persist(file: RuntimeMemoryFile): void {
+  private persist(file: RuntimeMemoryFile): CachedRuntimeSource {
+    this.sourceCache = undefined
     mkdirSync(this.directory, { recursive: true, mode: 0o700 })
+    const built = buildCachedSource('', file)
     const nonce = `${process.pid}.${randomUUID()}`
     const writes: Array<[string, string]> = [
-      ...(this.userController === undefined ? [[this.localUserPath, runtimeProjection(file.entries, 'user')] as [string, string]] : []),
-      [this.memoryPath, runtimeProjection(file.entries, 'memory')],
-      [this.sourcePath, `${JSON.stringify(file, null, 2)}\n`],
+      ...(this.userController === undefined ? [[this.localUserPath, built.userProjection] as [string, string]] : []),
+      [this.memoryPath, built.memoryProjection],
+      [this.sourcePath, `${JSON.stringify(built.file, null, 2)}\n`],
     ]
     const temporaries = writes.map(([path]) => join(this.directory, `.${basename(path)}.${nonce}.tmp`))
     try {
@@ -900,28 +1237,47 @@ ${workingMemory}
     } finally {
       for (const temporary of temporaries) rmSync(temporary, { force: true })
     }
+    const sourceIdentity = regularFileIdentity(this.sourcePath)
+    if (sourceIdentity !== undefined && sourceIdentity !== 'missing') {
+      built.identity = sourceIdentity
+      const memoryIdentity = regularFileIdentity(this.memoryPath)
+      if (memoryIdentity !== undefined && memoryIdentity !== 'missing') built.memoryProjectionIdentity = memoryIdentity
+      if (this.userController === undefined) {
+        const userIdentity = regularFileIdentity(this.localUserPath)
+        if (userIdentity !== undefined && userIdentity !== 'missing') built.userProjectionIdentity = userIdentity
+      }
+      this.sourceCache = built
+    }
+    return built
   }
 
-  private repairProjections(file: RuntimeMemoryFile): void {
-    const targets: ReadonlyArray<readonly [string, RuntimeMemoryTarget]> = this.userController === undefined
-      ? [[this.localUserPath, 'user'], [this.memoryPath, 'memory']]
-      : [[this.memoryPath, 'memory']]
-    for (const [path, target] of targets) {
-      const expected = runtimeProjection(file.entries, target)
+  private repairProjections(cached: CachedRuntimeSource): void {
+    const targets: ReadonlyArray<readonly [string, string, 'memory' | 'user']> = this.userController === undefined
+      ? [[this.localUserPath, cached.userProjection, 'user'], [this.memoryPath, cached.memoryProjection, 'memory']]
+      : [[this.memoryPath, cached.memoryProjection, 'memory']]
+    for (const [path, expected, kind] of targets) {
+      const existingIdentity = regularFileIdentity(path)
+      const verifiedIdentity = kind === 'memory' ? cached.memoryProjectionIdentity : cached.userProjectionIdentity
+      if (existingIdentity !== undefined && existingIdentity !== 'missing' && existingIdentity === verifiedIdentity) continue
       let current: string | undefined
       try {
         current = readFileSync(path, 'utf8')
       } catch {
         current = undefined
       }
-      if (current === expected) continue
-      const temporary = join(this.directory, `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`)
-      try {
-        writeFileSync(temporary, expected, { encoding: 'utf8', mode: 0o600 })
-        renameSync(temporary, path)
-      } finally {
-        rmSync(temporary, { force: true })
+      if (current !== expected) {
+        const temporary = join(this.directory, `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`)
+        try {
+          writeFileSync(temporary, expected, { encoding: 'utf8', mode: 0o600 })
+          renameSync(temporary, path)
+        } finally {
+          rmSync(temporary, { force: true })
+        }
       }
+      const nextIdentity = regularFileIdentity(path)
+      const storedIdentity = nextIdentity !== undefined && nextIdentity !== 'missing' ? nextIdentity : undefined
+      if (kind === 'memory') cached.memoryProjectionIdentity = storedIdentity
+      else cached.userProjectionIdentity = storedIdentity
     }
   }
 

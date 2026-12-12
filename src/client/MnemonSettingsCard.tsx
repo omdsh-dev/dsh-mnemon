@@ -14,6 +14,7 @@ import { MnemonClient } from './api.ts'
 import { isRemoteConnection } from './remote-rpc.ts'
 import { CompositionBoard, compositionUnavailable, usePageTrail, type ComponentSettingsRenderer, type LayerSettings } from './CompositionBoard.tsx'
 import { subscribeComponentPage, takeComponentPageRequest } from './component-page-request.ts'
+import { entryByPackage } from './component-model.ts'
 import { componentCopy } from './component-copy.ts'
 import { useViewFeedback } from './view-feedback.tsx'
 import { SelectRow, ToggleRow } from './settings-controls.tsx'
@@ -96,18 +97,18 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
   const sharedClient = useMemo(() => connection === undefined ? undefined : new MnemonClient(connection, sessionId, workspaceId), [connection, sessionId, workspaceId])
   const view = useViewStore(sharedClient, dataRevision)
   const pages = usePageTrail()
-  const entries = view.state.dashboard?.entries
+  const dashboard = view.state.dashboard
   const openPage = pages.open
   useEffect(() => {
-    if (entries === undefined || component !== undefined) return
+    if (dashboard === null || component !== undefined) return
     const take = (): void => {
       const requested = takeComponentPageRequest()
-      const entry = requested === undefined ? undefined : entries.find(candidate => candidate.packageName === requested.packageName)
+      const entry = requested === undefined ? undefined : entryByPackage(dashboard, requested.packageName)
       if (entry !== undefined) openPage(entry.entryId, 'configuration', requested?.section)
     }
     take()
     return subscribeComponentPage(take)
-  }, [entries, component, openPage])
+  }, [dashboard, component, openPage])
   const layerSettings = useMemo<LayerSettings>(() => ({
     set: async (layerId, enabled) => {
       await scope.mutate([{ op: 'set', path: ['memoryTopology', 'layers', layerId, 'enabled'], value: enabled }])
