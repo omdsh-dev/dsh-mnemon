@@ -5,7 +5,7 @@ import type { HostSession, HostSessionEvent, HostUserMessage } from './dsh.ts'
 import { mentionsMemoryWriter } from './memory-tools.ts'
 import { prepareBm25Recall, readBm25RecallState, type Bm25RecallState, type Bm25View } from './bm25-recall.ts'
 import { createPluginMessage, isBm25RecallSource, isMnemonMessageSource, MNEMON_PLUGIN_SOURCE } from './plugin-message.ts'
-import { readMemorySnapshotState, retainsSnapshotEntries, type MemorySnapshotState, type RuntimeSnapshotRange } from './memory-snapshot-state.ts'
+import { documentPrefix, readMemorySnapshotState, retainsSnapshotEntries, type BoundDocuments, type DocumentPrefix, type MemorySnapshotState, type RuntimeSnapshotRange } from './memory-snapshot-state.ts'
 
 const MAX_SNAPSHOTS = 4
 const MAX_SNAPSHOT_BYTES = 64 * 1024
@@ -144,6 +144,7 @@ type ClassifiedEvent =
   | { kind: 'instructions'; mentionsWriter: boolean }
   | {
       kind: 'snapshot'
+      id: unknown
       text: string
       byteLength: number
       state: MemorySnapshotState | undefined
@@ -166,6 +167,7 @@ interface SurfaceCache {
 const EMPTY_SURFACE: ReadonlyMap<number, SurfaceNodeEntry> = new Map()
 const classifiedEvents = new WeakMap<HostSessionEvent, ClassifiedEvent | null>()
 const surfaceCaches = new WeakMap<HostSession, SurfaceCache>()
+const documentPrefixes = new WeakMap<HostSession, DocumentPrefix>()
 
 function classifySurfaceEvent(event: HostSessionEvent | undefined): ClassifiedEvent | null {
   if (event?.type !== 'user/message') return null
@@ -187,6 +189,7 @@ function classifySurfaceEvent(event: HostSessionEvent | undefined): ClassifiedEv
           ? { kind: 'own' }
           : {
               kind: 'snapshot',
+              id: event.data.id,
               text,
               byteLength: Buffer.byteLength(text, 'utf8'),
               state: source?.form === 'memory-snapshot' ? readMemorySnapshotState(source.snapshot) : undefined,
@@ -249,6 +252,7 @@ export function hasVisibleMnemonMessage(session: HostSession): boolean {
 }
 
 export interface MemorySnapshotOptions {
+  documents?: BoundDocuments
   readOnlyPtc?: boolean
   deferRetirement?: boolean
   checkpoint?: boolean
@@ -258,11 +262,20 @@ export interface MemorySnapshotOptions {
 }
 
 interface SurfaceSnapshot {
+  id: unknown
   seq: number
   text: string
   byteLength: number
   state: MemorySnapshotState | undefined
   runtimeRanges: RuntimeSnapshotRange[] | undefined
+}
+
+function sameRuntime(snapshot: SurfaceSnapshot, state: MemorySnapshotState, ranges: RuntimeSnapshotRange[]): boolean {
+  const prior = snapshot.state
+  return prior !== undefined && prior.branchVisibility === state.branchVisibility
+    && prior.entries.length === state.entries.length && prior.entries.every((entry, i) => entry === state.entries[i])
+    && snapshot.runtimeRanges?.length === ranges.length
+    && snapshot.runtimeRanges.every(([start, end], i) => ranges[i]![0] === start && ranges[i]![1] === end)
 }
 
 export function prepareMemorySnapshot(session: HostSession, text: string | undefined, state?: MemorySnapshotState, options: MemorySnapshotOptions = {}): {
@@ -293,10 +306,20 @@ export function prepareMemorySnapshot(session: HostSession, text: string | undef
   const appendOnly = options.deferRetirement === true && state?.branchVisibility !== undefined
     && (options.runtimeRanges?.length ?? 0) > 0 && snapshots.every(snapshot =>
       snapshot.state?.branchVisibility === state.branchVisibility && (snapshot.runtimeRanges?.length ?? 0) > 0)
-  const compatible = state !== undefined && snapshots.every(snapshot => snapshot.state?.boundary === state.boundary
+  const unchanged = current !== undefined && latest?.text === current
+  const documents = !freeze && !options.checkpoint && !options.deferRetirement && !options.recall
+    && state?.branchVisibility !== undefined && options.runtimeRanges?.length ? options.documents : undefined
+  const previous = documentPrefixes.get(session)
+  const tracked = previous !== undefined && snapshots.length === 1 && latest?.id === previous.messageId
+  let prefix: DocumentPrefix | undefined
+  if (tracked && documents && previous.source === documents.source && unchanged && state
+    && options.runtimeRanges && sameRuntime(latest, state, options.runtimeRanges)) {
+    prefix = previous.boundary === state.boundary ? previous : documentPrefix(documents, previous.messageId, state.boundary, previous)
+  }
+  const advanced = tracked && previous.boundary !== latest.state?.boundary
+  const compatible = state !== undefined && !advanced && snapshots.every(snapshot => snapshot.state?.boundary === state.boundary
     && (!freeze || snapshot.state.branchVisibility === state.branchVisibility)
     && (appendOnly || retainsSnapshotEntries(snapshot.state.entries, state.entries)))
-  const unchanged = current !== undefined && latest?.text === current
   const count = snapshots.length + (unchanged ? 0 : 1)
   let totalSnapshotBytes = 0
   if (!appendOnly && count > 1 && count <= MAX_SNAPSHOTS) {
@@ -305,7 +328,7 @@ export function prepareMemorySnapshot(session: HostSession, text: string | undef
   }
   const withinBudget = appendOnly || (count <= MAX_SNAPSHOTS && (count <= 1 || totalSnapshotBytes <= MAX_SNAPSHOT_BYTES))
   const retained: readonly SurfaceSnapshot[] = current === undefined ? []
-    : frozen ? snapshots
+    : frozen || prefix !== undefined ? snapshots
     : options.checkpoint === true ? unchanged && state !== undefined && latest?.state?.boundary === state.boundary
       && (!freeze || latest.state.branchVisibility === state.branchVisibility)
       && retainsSnapshotEntries(latest.state.entries, state.entries) ? [latest] : []
@@ -327,6 +350,9 @@ export function prepareMemorySnapshot(session: HostSession, text: string | undef
         ...(state === undefined ? {} : { snapshot: state }),
         ...(options.runtimeRanges === undefined ? {} : { runtimeRanges: options.runtimeRanges }),
       })
+  if (message && documents && state) prefix = documentPrefix(documents, message.id, state.boundary)
+  if (prefix) documentPrefixes.set(session, prefix)
+  else if (previous) documentPrefixes.delete(session)
   return {
     message,
     recall: recall.message,

@@ -13,6 +13,8 @@ import * as runtime from 'dsh-mnemon-source-runtime'
 import * as scoped from 'dsh-mnemon-strategy-scoped'
 import * as lightContext from 'dsh-mnemon-strategy-light-context'
 import { expect, it, vi } from 'vitest'
+import type { ComposableMemoryView } from '../src/core/contracts/index.ts'
+import { memorySnapshotState } from '../src/host/memory-snapshot-state.ts'
 import type { HostContextShape } from '../src/host/dsh.ts'
 import { MnemonLifecycle } from '../src/host/lifecycle.ts'
 import { MnemonSubagentCoordinator } from '../src/host/subagent.ts'
@@ -96,10 +98,12 @@ async function fixture(mode: Mode, start = true, runtimeMemory?: RuntimeMemoryCo
     const requests: Array<{ sessionId: string; turn: number | undefined; viewId: string | undefined; strategyType: string | undefined; grantSources: string[]; text: string; messages: GenerateOptions['messages']; tools: GenerateOptions['tools']; system: GenerateOptions['system']; purpose: GenerateOptions['purpose'] }> = []
     const receipts: Array<{ sessionId: string; name: string; isError: boolean; text: string }> = []
     const errors: unknown[] = []
+    const views: ComposableMemoryView[] = []
     ctx.on('agent/error', ({ error }) => { errors.push(error); return undefined })
     const calls = new Map<string, number>()
     ctx.llm.registerAdapter(['fixture'], new ScriptedAdapter(options => {
       const pin = f.graph.composableTurns.activeTurn(String(options.sessionId))
+      if (pin !== undefined && views.at(-1) !== pin.view) views.push(pin.view)
       requests.push({ sessionId: String(options.sessionId), turn: pin === undefined ? undefined : Number(pin.turnId.split(':').at(-1)), viewId: pin?.view.id,
         strategyType: pin?.view.strategyTypeId, grantSources: pin?.view.readGrants.map(grant => grant.sourceInstanceKey) ?? [],
         text: JSON.stringify(options.messages.filter(message => message.role === 'user')), messages: options.messages, tools: options.tools, system: options.system, purpose: options.purpose })
@@ -124,7 +128,7 @@ async function fixture(mode: Mode, start = true, runtimeMemory?: RuntimeMemoryCo
       await agent.whenIdle()
       if (errors.length > 0) throw errors.shift()
     }
-    return { ...f, ctx, compactionContext, lifecycle, requests, receipts, startLifecycle, stopLifecycle, create, turn, close, unmountScoped }
+    return { ...f, ctx, compactionContext, lifecycle, requests, receipts, views, startLifecycle, stopLifecycle, create, turn, close, unmountScoped }
   } catch (error) { await close(); throw error }
 }
 
@@ -930,6 +934,39 @@ it('appends age annotations without changing the preceding model request', async
     expect(handle.agent.session.surface.contentGeneration).toBe(generation)
     expect(f.requests[3]!.text).toContain('created=1d')
   } finally { await handle.dispose(); await f.close(); vi.useRealTimers() }
+})
+
+it.each(['native', 'ptc'] as const)('preserves the %s prefix only for growth of the bound document set (#826)', async mode => {
+  const f = await fixture(mode)
+  const handle = await f.create()
+  try {
+    const documents = f.graph.source('documents')
+    await f.turn(handle.agent)
+    const before = f.requests.at(-1)!.messages
+    const original = snapshots(before)[0]!
+    const view = f.views.at(-1)!
+    const prior = memorySnapshotState(view)!
+    const generation = f.graph.memoryComposition.generation(view.runtimeGeneration)!
+    const route = view.routes.find(route => route.sourceRouteId === 'search' && route.sourceInstanceKey === 'source:mnemon-source-documents')!
+    await documents.mutate('mutate', { action: 'create', title: 'Glacier operations', content: 'Glacier document.' })
+    expect((await generation.executeRoute(view, route.id, { query: 'glacier' })).items).toEqual([])
+    await f.turn(handle.agent)
+    expect(memorySnapshotState(f.views.at(-1)!)!.boundary).not.toBe(prior.boundary)
+    expect(snapshots(f.requests[3]!.messages)[0]!.content).toEqual(original.content)
+    expect(f.requests[3]!.messages.slice(0, before.length)).toEqual(before)
+    await f.turn(handle.agent)
+    expect(snapshots(f.requests.at(-1)!.messages)).toEqual([original])
+    const { document } = await documents.mutate<{ document: { id: string } }>('mutate', {
+      action: 'create', title: 'Synthetic glacier operations', content: 'Synthetic glacier document.',
+    })
+    await f.turn(handle.agent)
+    expect(f.receipts.filter(r => r.name === 'mnemon_document_search').at(-1)?.text).toContain('Synthetic glacier operations')
+    expect(snapshots(f.requests.at(-1)!.messages)).toEqual([original])
+    await documents.mutate('archive', { id: document.id })
+    await f.turn(handle.agent)
+    expect(snapshots(f.requests.at(-1)!.messages)[0]!.id).not.toBe(original.id)
+    expect(f.receipts.filter(r => r.name === 'mnemon_document_search').at(-1)?.text).not.toContain('Synthetic glacier operations')
+  } finally { await handle.dispose(); await f.close() }
 })
 
 it('checkpoints a withdrawn ReadGrant even when the full model snapshot is identical', async () => {

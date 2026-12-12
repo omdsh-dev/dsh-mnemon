@@ -550,7 +550,7 @@ describe('memory snapshot authority boundaries', () => {
     expect(memorySnapshotState(routeRemoved, 'session-start')!.boundary).not.toBe(memorySnapshotState(first, 'session-start')!.boundary)
   })
 
-  it('keeps session-start boundary stable across routed Document and Memory Space revisions while keeping on-change and fail-closed boundaries strict', () => {
+  function routedView() {
     const first = view()
     first.projection[0]!.provenance = { sourceTypeId: 'runtime', snapshot: {
       version: 1, scope: 'a'.repeat(64), entries: ['b'.repeat(64)], branchVisibility: 'c'.repeat(64),
@@ -614,6 +614,55 @@ describe('memory snapshot authority boundaries', () => {
       },
     )
 
+    return first
+  }
+
+  it('limits document growth reuse to a live presentation with unchanged grants, runtime and bindings (#826)', () => {
+    const first = routedView()
+    const next = structuredClone(first)
+    const grant = next.readGrants[1]!
+    const value = { workspaceRoot: '/synthetic/workspace', documentIds: ['doc-1'], archivedDocumentIds: [] }
+    grant.value = value
+    grant.id = next.routes[1]!.readGrantId = 'documents/grant/doc-rev-2'
+    grant.revision = next.projection[1]!.revision = 'doc-rev-2'
+    const text = 'Synthetic full state.\n\nSearch bound.'
+    const plan = (session: Session, view: ComposableMemoryView, state = memorySnapshotState(view)!, end = text.indexOf('\n')) =>
+      prepareMemorySnapshot(session as unknown as HostSession, text, state, {
+        documents: { view, source: 'documents', agent: {} as HostAgent }, runtimeRanges: [[0, end]],
+      })
+    const open = () => {
+      const session = createEphemeralSession('routed-docs') as Session
+      const message = plan(session, first).message!
+      session.append('user/message', message as never, { surfaceOp: 'append' })
+      return session
+    }
+    const live = open()
+    expect(plan(live, next).message).toBeUndefined()
+    expect(summaryWithoutTransientMemory(live.deriveMessages(), memorySnapshotState(next))).toEqual([])
+    expect(plan(live, first).message).toBeDefined()
+    const restored = createEphemeralSession('restored') as Session
+    restored.append('user/message', open().deriveMessages()[0] as never, { surfaceOp: 'append' })
+    expect(plan(restored, next).message).toBeDefined()
+    expect(plan(open(), next, memorySnapshotState(next), text.length).message).toBeDefined()
+    expect(plan(open(), next, { ...memorySnapshotState(next)!, entries: [] }).message).toBeDefined()
+    expect(plan(open(), next, { ...memorySnapshotState(next)!, branchVisibility: 'd'.repeat(64) }).message).toBeDefined()
+    for (const mutate of [
+      (v: ComposableMemoryView) => { v.readGrants[1]!.value = { ...value, archivedDocumentIds: ['archived'] } },
+      (v: ComposableMemoryView) => { v.readGrants[1]!.value = { ...value, workspaceRoot: '/other' } },
+      (v: ComposableMemoryView) => { v.readGrants[1]!.value = { ...value, access: 'restricted' } },
+      (v: ComposableMemoryView) => { v.readGrants[1]!.value = { ...value, documentIds: ['doc-1', 'doc-1'] } },
+      (v: ComposableMemoryView) => { v.readGrants[2]!.revision = 'other' },
+      (v: ComposableMemoryView) => { v.routes.splice(1, 1) },
+      (v: ComposableMemoryView) => { v.actionOffers.length = 0 },
+    ]) {
+      const changed = structuredClone(next)
+      mutate(changed)
+      expect(plan(open(), changed).message).toBeDefined()
+    }
+  })
+
+  it('keeps session-start boundary stable across routed Document and Memory Space revisions while keeping on-change and fail-closed boundaries strict', () => {
+    const first = routedView()
     const updated = structuredClone(first)
     updated.projection[1]!.text = '1 active project Document available through the documents/search route.'
     updated.projection[1]!.revision = 'doc-rev-2'

@@ -27,7 +27,7 @@ import { confineReadOnlyPolicy, idleReviewBlockReason } from './review-tools.ts'
 import { TurnActivityProjection, type TurnMemoryActivity, type TurnMemoryActivitySnapshot } from './activity.ts'
 import { applyMemoryViewGuidance, READ_ONLY_ROUTING, scopedInstruction } from './guidance.ts'
 import { isPtcRootRegistry, ptcBindingVisible, ptcGuidance, readOnlyPtcMemory } from './tool-execution.ts'
-import { modelMemoryWake } from './view-presentation.ts'
+import { documentSearchSource, modelMemoryWake } from './view-presentation.ts'
 import { strategyDrives, viewStrategy } from './strategy-workflows.ts'
 import { mainStrategyTypeId } from './main-strategy.ts'
 import { MEMORY_TOOLS } from './protocol.ts'
@@ -35,11 +35,11 @@ import { WORKSPACE_MEMORY_EXCLUDED } from './workspace-exclusion.ts'
 import { AgentMemoryTurn, openAgentStep, openAgentTurn, type DelegatedMemoryView } from './agent-memory-turn.ts'
 import type { AssistantMessageText, IdleReviewGlobalDeferReason, LifecycleAgentSnapshot, LifecycleCounters, LifecyclePhase, LifecycleSnapshot, ReviewActivityScore, SkillActivitySnapshot, SupervisedWritebackResult, TaskAgentModelCatalog } from "./protocol.ts"
 import type { PreparedMemoryPlacement } from 'dsh-mnemon-source-memory-spaces/contracts'
-import type { MemoryWake } from "../core/contracts/index.ts"
 import { agentScope, type MnemonAgentRuntimeSource } from './runtime.ts'
 import { createPluginMessage, isMnemonMessageSource, MNEMON_PLUGIN_SOURCE } from './plugin-message.ts'
 import { bm25View, readBm25RecallState } from './bm25-recall.ts'
 import { hasVisibleMnemonMessage, prepareMemorySnapshot, runtimeSnapshotRanges, type MemorySnapshotOptions } from './memory-snapshot.ts'
+import type { MemoryWake } from '../core/contracts/index.ts'
 import { memorySnapshotState, retainsSnapshotEntries } from './memory-snapshot-state.ts'
 import { bindSnapshotAuthority, takeSnapshotCompactionStep, takeSummaryAuthority, type SnapshotAuthority } from './snapshot-compaction.ts'
 import type { SkillEvolution } from './skill-evolution.ts'
@@ -566,8 +566,14 @@ class MnemonAgentLifecycle {
     const wake = this.config.lifecycleEnabled && !this.memoryTurn?.excluded ? this.memoryWake(presentation) : undefined
     const ranges = wake === undefined ? undefined : runtimeSnapshotRanges(wake)
     const refresh = this.config.runtimeMemory.snapshotRefresh
-    return prepareMemorySnapshot(this.agent.session, wake?.text, wake === undefined ? undefined : memorySnapshotState(view, refresh, this.agent),
-      { ...options, readOnlyPtc: readOnlyPtcMemory(this.agent), freeze: refresh === 'session-start', ...(ranges === undefined ? {} : { runtimeRanges: ranges }) })
+    const source = wake === undefined ? undefined : documentSearchSource(wake)
+    const documents = refresh === 'on-change' && view?.strategyTypeId === 'default-three-tier' && source !== undefined
+      ? { view, agent: this.agent, source } : undefined
+    return prepareMemorySnapshot(this.agent.session, wake?.text, wake === undefined ? undefined : memorySnapshotState(view, refresh, this.agent), {
+      ...options, readOnlyPtc: readOnlyPtcMemory(this.agent), freeze: refresh === 'session-start',
+      ...(ranges === undefined ? {} : { runtimeRanges: ranges }),
+      ...(documents === undefined ? {} : { documents }),
+    })
   }
 
   private restoreSnapshotAfterCompaction(active: PendingMemorySnapshot, authority: SnapshotAuthority | undefined): void {
