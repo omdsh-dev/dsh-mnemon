@@ -66,7 +66,7 @@ export interface MemoryViewDashboard {
   current?: MemoryViewInspection
   activity?: TurnMemoryActivity
   currentUnavailable?: 'no-session' | 'unaligned' | 'not-generated'
-  sources: Array<{ sourceInstanceKey: string; sourceTypeId: string; packageName: string; role: string; label: string }>
+  sources: Array<{ sourceInstanceKey: string; sourceTypeId: string; packageName: string; role: string; label: string; readOnlyRoute?: boolean }>
   pluginInstallation: MemoryPluginInstallationEnvironment
   diagnostics: string[]
 }

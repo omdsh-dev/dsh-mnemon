@@ -172,6 +172,8 @@ Starter 会安装这三个包并注册为停用的 DSH Entry，因此开关始�
 
 `scoped` 的 Source key 若包含 Loader 的 include 前缀，应使用实例目录中的完整 key；省略配置时按角色/key 确定性组合现有实例，不创建新的存储。面板的**选项**可编辑包声明的字段；Profile 配置仍可用于自动化。
 
+默认分层策略的「额外只读源」默认留空。安装有自定义角色的只读源后，可在分层策略选项里勾选，或将该策略的 `routedSourceKeys` 设为完整实例键列表，例如 `["source:todo"]`。保留 Loader 前缀。只接纳无写入、维护等变更能力且没有 Action 的源，只开放 `read` 路由。源的 `project` 收到 `includeProjection: false` 时应返回当前 ReadGrant 和空的 `fragments`。原三层优先分配预算，额外源不占常驻字符。启用 `scoped` 时还必须在选择范围内。清空列表后，新回合恢复默认行为。
+
 `scoped` 的 `sourceKeys` 表示优先顺序，`writableSourceKeys` 限定可写子集。自动容量整理同样受本轮可写范围限制；被禁止时保留原数据并报错，不绕过范围向其他 Source 迁移。只有显式人工管理走独立的管理授权。
 
 ```ts

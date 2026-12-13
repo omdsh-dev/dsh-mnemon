@@ -5,7 +5,7 @@ import type { MemoryJsonValue } from '../core/contracts/index.ts'
 import type { MemoryPluginEntryView, MemoryViewDashboard } from '../host/view-protocol.ts'
 import { isExperimental, isShipped, nameList } from './component-copy.ts'
 import { relationsOf, switchPlan } from './component-model.ts'
-import { ComponentOptions } from './component-options.tsx'
+import { ComponentOptions, componentOptionSources } from './component-options.tsx'
 import type { MnemonTranslate } from './locales.ts'
 import css from './MnemonSettingsCard.module.css'
 import type { RowHeadTargets } from './row-head.tsx'
@@ -85,6 +85,7 @@ export function ComponentPage(props: Omit<ComponentDetailsProps, 'onClose'>): JS
       observer.disconnect()
     }
   }, [props.section, entry.entryId])
+  const optionSources = componentOptionSources(entry, dashboard.sources)
   const relations = relationsOf(dashboard, entry)
   const names = (entries: readonly MemoryPluginEntryView[]): string => nameList(entries.map(name), t)
   const plan = entry.roles.includes('strategy') ? undefined : switchPlan(dashboard, entry, !entry.enabled)
@@ -144,9 +145,9 @@ export function ComponentPage(props: Omit<ComponentDetailsProps, 'onClose'>): JS
       </dl>
       {effect !== undefined && <p className={css.detailsEffect}>{effect}</p>}
     </section>}
-    {entry.fields.length > 0 && <section className={css.detailsSection} aria-label={t('details.options')}>
+    {optionSources !== undefined && <section className={css.detailsSection} aria-label={t('details.options')}>
       <Heading>{t('details.options')}</Heading>
-      <ComponentOptions key={entry.entryId + JSON.stringify(entry.config)} entry={entry} name={name(entry)} dashboard={dashboard} language={props.language} t={t}
+      <ComponentOptions key={entry.entryId + JSON.stringify(entry.config)} entry={entry} name={name(entry)} dashboard={{ sources: optionSources, entries: dashboard.entries }} language={props.language} t={t}
         disabled={!props.writable || !entry.writable} pending={props.applying} onApply={props.onApply} />
     </section>}
     {props.settings !== undefined && props.settings !== null && <div className={css.detailsContributed}>{props.settings}</div>}

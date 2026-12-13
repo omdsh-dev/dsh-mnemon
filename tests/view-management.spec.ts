@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { AgentMemoryTurn } from '../src/host/agent-memory-turn.ts'
 import type { HostAgent, HostContextShape } from '../src/host/dsh.ts'
 import { MemoryPluginManagement } from '../src/host/plugin-management.ts'
+import { modelMemoryWake } from '../src/host/view-presentation.ts'
 import { createViewHandler } from '../src/host/view-rpc.ts'
 import { createRuntimeGraph, LiveMnemonRuntime } from '../src/host/runtime.ts'
 import type { MemoryViewConfigurationRequest, MemoryViewPreferences } from '../src/host/view-protocol.ts'
@@ -10,7 +11,7 @@ import { viewManagementFixture, type ViewManagementFixtureOptions } from './fixt
 import type { RuntimeMemorySnapshot } from 'dsh-mnemon-source-runtime/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 import { COMPOSABLE_MEMORY_API_VERSION } from 'dsh-mnemon/contracts'
-import { defineMemoryStrategy, defineMemoryStrategyConfiguration, installMemory } from 'dsh-mnemon/extension-sdk'
+import { defineMemorySource, defineMemoryStrategy, defineMemoryStrategyConfiguration, installMemory } from 'dsh-mnemon/extension-sdk'
 import { sessionLog } from './fixtures/session-log.ts'
 
 type Fixture = Awaited<ReturnType<typeof viewManagementFixture>>
@@ -125,6 +126,40 @@ describe('View configuration with the real pinned DSH Cordis Loader', () => {
     expect(catalog.entries.find(item => item.entryId === 'light')).toMatchObject({ enabled: false, config: { maxProjectionCharacters: 700 } })
     expect(catalog.entries.find(item => item.entryId === 'capture')).toMatchObject({ enabled: true, active: true, config: { instruction: 'Remember only user-approved preferences.' } })
     expect(f.treeWrite).not.toHaveBeenCalled()
+  })
+
+  it('applies and removes a layered read route through the Loader without replacing the standard layers (#504)', async () => {
+    const f = await fixture()
+    const name = 'dsh-mnemon-source-todo'
+    const source = defineMemorySource({
+      manifest: { apiVersion: COMPOSABLE_MEMORY_API_VERSION, kind: 'source', packageName: name, typeId: 'todo', role: 'tasks',
+        capabilities: ['read'], consistency: 'exact-snapshot',
+        routes: [{ id: 'open', description: 'Read open tasks.', capability: 'read', maxCalls: 1, inputSchema: { type: 'object' } }] },
+      create: ({ sourceInstanceKey }) => ({
+        facts: () => ({ sourceInstanceKey, sourceTypeId: 'todo', role: 'tasks', availability: 'ready', revision: 'r1',
+          capabilities: ['read'], routeIds: ['open'], actionIds: [] }),
+        project: () => ({ fragments: [], readGrant: { sourceInstanceKey, id: 'todo', schema: 'todo/v1', revision: 'r1', value: {}, consistency: 'exact-snapshot' } }),
+        query: input => ({ sourceInstanceKey, viewId: input.view.id, id: 'tasks', routeId: input.route.id,
+          observedAt: new Date().toISOString(), items: [], truncated: false }),
+      }),
+    })
+    f.modules[name] = { name, inject: ['mnemonMemory'], apply: (ctx: Context) => installMemory(ctx, { sources: [source] }) }
+    await f.loader.root.update([...f.loader.entries()].map(entry => entry.options).concat({ id: 'todo', name }))
+    const dashboard = await createViewHandler(f.live, f.engine, f.management, 'read')('dashboard', { workspaceId: 'workspace' })
+    expect(dashboard).toMatchObject({ ok: true, value: { sources: expect.arrayContaining([{ sourceInstanceKey: 'source:todo', sourceTypeId: 'todo',
+      label: 'todo', packageName: name, role: 'tasks', readOnlyRoute: true }]) } })
+    const strategyId = 'mnemon-strategy-default-three-tier'
+    const enable = await request(f, { [strategyId]: { enabled: true, config: { routedSourceKeys: ['source:todo'] } } })
+    const before = await f.graph.composableTurns.beginTurn('before-extra', scope(f))
+    await f.management.apply(f.config, scope(f), enable)
+    const after = await f.graph.composableTurns.beginTurn('with-extra', scope(f))
+    expect(after.view.routes.map(route => route.id)).toEqual([...before.view.routes.map(route => route.id), 'source:todo/open'])
+    expect(after.view.projection).toEqual(before.view.projection)
+    expect(modelMemoryWake(f.graph, after).text).toContain('source:todo/open')
+    await expect(f.graph.composableTurns.executeRoute(after.turnId, 'source:todo/open', {})).resolves.toMatchObject({ id: 'tasks' })
+    await f.management.apply(f.config, scope(f), await request(f, { [strategyId]: { enabled: true, config: {} } }))
+    const reset = await f.graph.composableTurns.beginTurn('reset-extra', scope(f))
+    expect(reset.view.routes.map(route => route.id)).toEqual(before.view.routes.map(route => route.id))
   })
 
   it('selects another complete Strategy and can return without uninstalling the previous composition', async () => {

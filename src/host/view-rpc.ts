@@ -57,9 +57,12 @@ export function createViewHandler(runtime: LiveMnemonRuntime, engine: MemoryRunt
         const value: MemoryViewDashboard = { ...catalog, strategyTypeId: mainStrategyTypeId(config),
           ...(current === undefined ? { currentUnavailable: sessionId === undefined ? 'no-session' as const : !aligned ? 'unaligned' as const : 'not-generated' as const } : { current }),
           ...(activity === undefined ? {} : { activity }),
-          sources: snapshot.sources.map(source => ({ sourceInstanceKey: source.instanceKey, sourceTypeId: source.definition.manifest.typeId,
-            packageName: source.definition.manifest.packageName, role: source.definition.manifest.role,
-            label: source.definition.manifest.management?.label ?? source.definition.manifest.typeId })),
+          sources: snapshot.sources.map(({ instanceKey, definition: { manifest } }) => ({
+            sourceInstanceKey: instanceKey, sourceTypeId: manifest.typeId, packageName: manifest.packageName,
+            role: manifest.role, label: manifest.management?.label ?? manifest.typeId,
+            ...(!manifest.actions?.length && manifest.routes?.some(route => route.capability === 'read')
+              && !manifest.capabilities.some(capability => capability === 'write' || capability === 'maintain') && { readOnlyRoute: true }),
+          })),
           pluginInstallation: installation?.environment() ?? { supported: false, reason: 'loader-unavailable', suggestions: [] },
         }
         return { ok: true, value }
