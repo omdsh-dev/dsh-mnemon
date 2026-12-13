@@ -50,6 +50,25 @@ describe('Mnemon Documents control plane', () => {
     expect((await controller.search('storage schema', { allowedIds: [original[0]!.id] })).results[0]?.id).toBe(original[0]!.id)
   })
 
+  it('keeps the projection stable across access updates while rejecting stale management writes', async () => {
+    const root = workspace()
+    let now = new Date('2026-10-01T00:00:00.000Z')
+    const writer = new DocumentController(root, 1024 * 1024, () => now)
+    const reader = new DocumentController(root)
+    const { document } = await writer.mutate({ action: 'create', title: 'Guide', content: 'Instructions' })
+    const initial = reader.catalog()
+    now = new Date('2026-10-02T00:00:00.000Z')
+    await writer.search('Guide')
+    const accessed = reader.catalog()
+    expect(accessed.documents[0]!.lastAccessedAt).toBe(now.toISOString())
+    expect(accessed.revision).not.toBe(initial.revision)
+    expect(accessed.projectionRevision).toBe(initial.projectionRevision)
+    const edit = { action: 'update' as const, id: document.id, title: 'Revised guide' }
+    await expect(writer.mutate(edit, initial.revision)).rejects.toBeInstanceOf(DocumentConflictError)
+    await writer.mutate(edit, accessed.revision)
+    expect(reader.catalog().projectionRevision).not.toBe(initial.projectionRevision)
+  })
+
   it('reads no bodies for revision/catalog, one for a single read, and reuses verified UI excerpts', async () => {
     const controller = new DocumentController(workspace())
     for (let index = 0; index < 24; index++) await controller.mutate({ action: 'create', title: `Record ${index}`, content: `Original ${index}` })

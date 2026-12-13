@@ -163,7 +163,7 @@ export function createDocumentsMemorySource(config: Config = {}): MemorySourceDe
         if (current.revision !== request.expectedRevision) throw new Error('Documents projection revision changed during composition')
         const active = current.documents.filter(document => document.status === 'active' && document.healthy).sort((a, b) => a.id.localeCompare(b.id))
         const readGrant: MemoryReadGrant = {
-          id: `${context.sourceInstanceKey}/grant/${current.revision}`,
+          id: `${context.sourceInstanceKey}/grant/${current.projectionRevision}`,
           sourceInstanceKey: context.sourceInstanceKey,
           schema: 'dsh-mnemon.documents/v1',
           value: { workspaceRoot: root, documentIds: active.map(document => document.id),
@@ -178,14 +178,14 @@ export function createDocumentsMemorySource(config: Config = {}): MemorySourceDe
               }),
             } } : {}),
           },
-          revision: current.revision,
+          revision: current.projectionRevision,
           consistency: 'namespace-pinned-live-read',
         }
         return {
           fragments: request.includeProjection ? [{
             id: `${context.sourceInstanceKey}/projection`, sourceInstanceKey: context.sourceInstanceKey, mode: request.mode,
             text: truncate(`${active.length} active project Document${active.length === 1 ? '' : 's'} available through the documents/search route.`, request.maxCharacters),
-            revision: current.revision,
+            revision: current.projectionRevision,
             provenance: { sourceTypeId: 'documents' },
           }] : [],
           readGrant,
