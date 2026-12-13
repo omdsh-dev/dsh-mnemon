@@ -17,7 +17,7 @@ import {
   type Trajectory, type TrajectorySummary, type TrashEntry, type TrashRestoreInput, type TrashRestorePreview,
 } from './contracts.ts'
 import { activeSkill, catalogFingerprint, findSkill, linkedSkill, readCatalog, readSkillDocument, requireNoDiscoveryLinks, requireWritableRoot, requireWritableSkill, rootPath, sha256, type SkillRootOptions } from './catalog.ts'
-import { snapshotResourcePreview, snapshotBundleFiles, changedBundleSnapshot, restoreBundleFiles, applyBundleFileChanges, extractConcreteBundleReferences, prepareDraftFileChanges, readBundleResourceState } from './bundle-files.ts'
+import { snapshotResourcePreview, snapshotBundleFiles, snapshotScope, draftBundleSnapshots, changedBundleSnapshot, restoreBundleFiles, applyBundleFileChanges, extractConcreteBundleReferences, prepareDraftFileChanges, readBundleResourceState } from './bundle-files.ts'
 import { legacySuggestionWorkspace, sameSuggestionSkill, skillOrigin, validOrigin } from './identity.ts'
 import { isSkillName, setFrontmatterKey, skillTemplate, validateSkillContent, withInvocation } from './frontmatter.ts'
 import { admitReview, expireSuggestions, OPEN_STATUSES, policyFrom, similarCase, trajectorySummary } from './policy.ts'
@@ -1263,7 +1263,7 @@ export class SkillsService {
       validateSkillContent(content, skill.name)
       const targetResources = skill.layout === 'bundle' ? this.store.versionResources(version) : undefined
       const previousResources = skill.layout === 'bundle' && targetResources !== undefined
-        ? snapshotBundleFiles(dirname(path))
+        ? snapshotBundleFiles(dirname(path), snapshotScope(targetResources))
         : undefined
       let bundleApplied: ReturnType<typeof restoreBundleFiles> | undefined
       if (targetResources !== undefined && skill.layout === 'bundle') {
@@ -1655,10 +1655,11 @@ export class SkillsService {
         if (hasFileChanges && base.layout !== 'bundle') {
           throw new Error(`${base.name} is a single .md file and cannot adopt supporting files`)
         }
-        const previousResources = hasFileChanges ? snapshotBundleFiles(dirname(path)) : undefined
-        const currentResources = previousResources === undefined ? undefined : changedBundleSnapshot(previousResources, draft.files!)
         let bundleApplied: { rollback(): void } | undefined
-        if (hasFileChanges) bundleApplied = applyBundleFileChanges(dirname(path), draft.files!)
+        if (hasFileChanges) {
+          versionBundles = draftBundleSnapshots(dirname(path), draft.files!)
+          bundleApplied = applyBundleFileChanges(dirname(path), draft.files!)
+        }
         try {
           this.writeSkillFile(path, draft.content)
         } catch (error) {
@@ -1666,13 +1667,7 @@ export class SkillsService {
           this.invalidateCatalog()
           throw error
         }
-        if (hasFileChanges) {
-          this.invalidateCatalog()
-          versionBundles = {
-            ...(previousResources === undefined ? {} : { previous: previousResources }),
-            current: currentResources!,
-          }
-        }
+        if (hasFileChanges) this.invalidateCatalog()
         key = base.key
         updated = findSkill(this.catalog(original.origin?.workspace), key)
       } else {

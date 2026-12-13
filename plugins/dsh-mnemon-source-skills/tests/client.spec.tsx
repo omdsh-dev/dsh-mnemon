@@ -102,6 +102,25 @@ function page(navigationInput: { seed: string; nonce: number } = { seed: 'skill:
 }
 
 describe('Skills page', () => {
+  it.each([true, false])('honors write access for a file-only restore from a large bundle (writable=%s, #717)', async writable => {
+    const bundle = join(directory, 'dsh', 'skills', 'release-notes')
+    writeFileSync(join(bundle, 'large.bin'), Buffer.alloc(16 * 1024 * 1024 + 1))
+    writeFileSync(join(bundle, 'note.txt'), 'before')
+    const draft = await mutate('draft-record', { skillName: 'release-notes', content: SKILL, notes: '', changes: [], guidance: [],
+      files: [{ path: 'note.txt', action: 'upsert', content: 'after' }] }) as { id: string }
+    await mutate('draft-adopt', { id: draft.id })
+    expect(readFileSync(join(bundle, 'note.txt'), 'utf8')).toBe('after')
+    render(<SkillsSourcePage sourceTypeId="skills" sourceInstanceKey="source:skills" sourceInstances={[]} locale="en" writable={writable}
+      management={management} navigationInput={{ seed: 'skill:user-dsh:release-notes', nonce: 1 }} />)
+    fireEvent.click(await screen.findByRole('button', { name: named(t('versions.title'), '2') }))
+    const restore = await screen.findByRole('button', { name: t('versions.restore') })
+    expect(restore.title).toContain('note.txt')
+    expect(restore).toHaveProperty('disabled', !writable)
+    fireEvent.click(restore)
+    await waitFor(() => expect(readFileSync(join(bundle, 'note.txt'), 'utf8')).toBe(writable ? 'before' : 'after'))
+    expect(readFileSync(skillPath(), 'utf8')).toBe(SKILL)
+  })
+
   it('offers configured creation roots and writes a new skill into the selected Agents directory (#658)', async () => {
     await runner.dispose()
     runner = new MemoryCompositionRunner()
