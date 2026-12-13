@@ -41,6 +41,7 @@ dsh-mnemon 为 DeepSeek Harness 提供三类记忆：每一轮都会用到的**�
 
 ## 最新变化
 
+- 大技能包可按草案改动范围备份和恢复。分层策略可选用额外只读源。文档检索仅更新访问时间时，保留原有提示词前缀。 [v0.5.68](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.68)
 - 已排除的工作区也能在记忆源加载期间恢复会话。新增可检索文档时可复用原有提示词前缀。Windows 支持从 pnpm 和 npm 自定义目录查找命令。 [v0.5.67](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.67)
 - 新增对 DSH 0.3.0-alpha.1 的支持，保留对现有 0.2.x 宿主的兼容。现在可以改名或合并本地技能、指定技能目录，以及限制跨会话的空闲复盘。 [v0.5.66](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.66)
 - 记忆宿主已卸载时，当前回合可以继续。PTC 空闲复盘误发直接工具调用后，可以改用 `run_code` 重试，并在外层调用成功后记录结果。 [v0.5.65](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.65)
