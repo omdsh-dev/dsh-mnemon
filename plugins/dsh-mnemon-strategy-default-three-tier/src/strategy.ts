@@ -1,6 +1,6 @@
 import * as projectionSDK from 'dsh-mnemon/extension-sdk'
 import { defineMemoryStrategy, type MemorySourceFacts } from 'dsh-mnemon/extension-sdk'
-import { COMPOSABLE_MEMORY_API_VERSION, type MemoryAvailableSource, type MemoryCompositionDiagnostic, type MemoryViewRequest, type MemoryViewSourceSpec, type MemoryViewSpec } from 'dsh-mnemon/contracts'
+import { COMPOSABLE_MEMORY_API_VERSION, type MemoryAvailableSource, type MemoryCompositionDiagnostic, type MemoryJsonValue, type MemoryStrategyDefinition, type MemoryViewRequest, type MemoryViewSourceSpec, type MemoryViewSpec } from 'dsh-mnemon/contracts'
 import { createThreeTierTurn } from './retrieval.ts'
 import { boundedRuntimeMemoryProtocol, classicRuntimeGuidance, SCOPED_READ_ONLY_RUNTIME_MEMORY_PROTOCOL, SCOPED_RUNTIME_MEMORY_PROTOCOL } from './guidance.ts'
 import { threeTierContributions, type ThreeTierExtensionValues } from './extension-sdk.ts'
@@ -11,6 +11,7 @@ const VIEW_ROLE_SET = new Set<string>(VIEW_ROLES)
 const ALLOWED_ROUTES = new Set(['inspect', 'search', 'recall', 'related'])
 const CAPTURE_CAPABILITIES = new Set(['write', 'maintain'])
 const MAX_DIAGNOSTICS = 32
+const READ_ONLY_CAPABILITIES = new Set(['status', 'project', 'read', 'search', 'recall', 'browse', 'graph', 'related'])
 
 interface KeyedSource {
   readonly key: string
@@ -23,6 +24,7 @@ interface PartitionedSources {
   readonly narrative: KeyedSource[]
   readonly durableEvidence: KeyedSource[]
   readonly diagnostics: MemoryCompositionDiagnostic[]
+  readonly routed: Map<string, string[]> | undefined
 }
 
 function hasMinimumProjectionHint(source: MemorySourceFacts): boolean {
@@ -30,7 +32,14 @@ function hasMinimumProjectionHint(source: MemorySourceFacts): boolean {
   return hints !== undefined && hints !== null && typeof hints === 'object' && !Array.isArray(hints) && hints.minimumProjectionCharacters !== undefined
 }
 
-function partitionSources(sources: readonly MemoryAvailableSource[], indexByKey: boolean, hasReserve: boolean): PartitionedSources {
+function readRouteIds(source: MemoryAvailableSource): string[] {
+  if (source.actionIds.length > 0 || !source.capabilities.includes('read')
+    || !source.capabilities.every(capability => READ_ONLY_CAPABILITIES.has(capability))) return []
+  return source.routes.filter(route => route.capability === 'read').map(route => route.id)
+}
+
+function partitionSources(sources: readonly MemoryAvailableSource[], indexByKey: boolean, hasReserve: boolean, routedKeys?: readonly string[]): PartitionedSources {
+  const routed = routedKeys && new Map<string, string[]>()
   const byKey = new Map<string, KeyedSource>()
   const workingContext: KeyedSource[] = []
   const narrative: KeyedSource[] = []
@@ -49,7 +58,11 @@ function partitionSources(sources: readonly MemoryAvailableSource[], indexByKey:
     if (source.role === 'working-context') workingContext.push(entry)
     else if (source.role === 'narrative') narrative.push(entry)
     else if (source.role === 'durable-evidence') durableEvidence.push(entry)
-    else unsupported.push({ key, role: source.role })
+    else {
+      const ids = routedKeys?.includes(key) ? readRouteIds(source) : []
+      if (routed && ids.length > 0) routed.set(key, ids)
+      else unsupported.push({ key, role: source.role })
+    }
   }
 
   let diagnostics: MemoryCompositionDiagnostic[] = []
@@ -61,7 +74,9 @@ function partitionSources(sources: readonly MemoryAvailableSource[], indexByKey:
       const item = unsupported[i]!
       diagnostics[i] = {
         code: 'unsupported-source-role',
-        message: `Installed Source ${item.key} declares the role "${item.role}", which the default-three-tier Strategy does not admit, so it contributes no projection, Routes or Actions to this View. Use the general Strategy to compose it.`,
+        message: routedKeys?.includes(item.key)
+          ? `Source ${item.key} requires a read Route and read-only capabilities without Actions to join the layered View.`
+          : `Installed Source ${item.key} declares the role "${item.role}", which the default-three-tier Strategy does not admit, so it contributes no projection, Routes or Actions to this View. Use the general Strategy to compose it.`,
       }
     }
     if (reportCount < unsupported.length) {
@@ -72,7 +87,7 @@ function partitionSources(sources: readonly MemoryAvailableSource[], indexByKey:
     }
   }
 
-  return { byKey, workingContext, narrative, durableEvidence, diagnostics }
+  return { byKey, workingContext, narrative, durableEvidence, diagnostics, routed }
 }
 
 function soleEntry(matches: readonly KeyedSource[], role: AdmittedRole): KeyedSource | undefined {
@@ -95,17 +110,57 @@ export const DEFAULT_THREE_TIER_VIEW_STRATEGY = defineMemoryStrategy({
     extensionSlots: ['selection', 'projection', 'capture'],
     workflows: ['idle-review', 'runtime-capacity'],
   },
-  compose(request, sources, contributions = []) {
+  compose: composeView(),
+})
+
+export function layeredStrategy(keys: MemoryJsonValue | undefined): MemoryStrategyDefinition {
+  if (keys === undefined) return DEFAULT_THREE_TIER_VIEW_STRATEGY
+  const { sourceKeys } = projectionSDK.validateMemoryViewExtension('selection', { sourceKeys: keys })
+  if (sourceKeys.length === 0) return DEFAULT_THREE_TIER_VIEW_STRATEGY
+  return defineMemoryStrategy({
+    ...DEFAULT_THREE_TIER_VIEW_STRATEGY,
+    manifest: { ...DEFAULT_THREE_TIER_VIEW_STRATEGY.manifest, supportedSourceRoles: ['*'] },
+    compose: composeView(sourceKeys),
+  })
+}
+
+function withReadRoutes(
+  spec: MemoryViewSpec, keys: readonly string[], routed: ReadonlyMap<string, string[]>,
+  maxRoutes: number, diagnostics: MemoryCompositionDiagnostic[],
+): MemoryViewSpec {
+  const limits = DEFAULT_THREE_TIER_VIEW_STRATEGY.manifest
+  const sources = [...spec.sources]
+  let remaining = Math.min(limits.maxRoutes, maxRoutes)
+  for (const entry of sources) remaining -= entry.routeIds?.length ?? 0
+  for (const key of keys) {
+    const routeIds = routed.get(key)
+    if (!routeIds) continue
+    if (sources.length >= limits.maxSources || remaining < routeIds.length) {
+      if (diagnostics.length < MAX_DIAGNOSTICS) diagnostics.push({ code: 'route-budget-exhausted', message: `No room for read Routes from ${key} in this View.` })
+      continue
+    }
+    sources.push({ sourceInstanceKey: key, required: false, routeIds, actionIds: [] })
+    remaining -= routeIds.length
+  }
+  return { ...spec, sources, ...(diagnostics.length > 0 && { diagnostics }) }
+}
+
+function composeView(routedKeys?: readonly string[]): MemoryStrategyDefinition['compose'] {
+  return (request, sources, contributions = []) => {
     const hasReserve = typeof projectionSDK.reserveMemoryProjection === 'function'
     const hasContributions = contributions.length > 0
     const policies = hasContributions ? threeTierContributions(contributions) : undefined
-    const partitioned = partitionSources(sources, policies?.selection !== undefined || policies?.capture !== undefined, hasReserve)
+    const partitioned = partitionSources(sources, policies?.selection !== undefined || policies?.capture !== undefined, hasReserve, routedKeys)
     const diagnostics = partitioned.diagnostics
 
     const finalize = (composed: { spec: MemoryViewSpec; selected: readonly KeyedSource[]; needsReservation: boolean }, budget: number): MemoryViewSpec => {
       const reserved = composed.needsReservation && hasReserve
         ? projectionSDK.reserveMemoryProjection(composed.spec, composed.selected.map(item => item.source), budget)
         : composed.spec
+      if (routedKeys && partitioned.routed?.size) {
+        const keys = policies?.selection?.sourceKeys ?? routedKeys
+        return withReadRoutes(reserved, keys, partitioned.routed, request.budget.maxRoutes, diagnostics)
+      }
       return diagnostics.length === 0 ? reserved : { ...reserved, diagnostics }
     }
 
@@ -122,7 +177,7 @@ export const DEFAULT_THREE_TIER_VIEW_STRATEGY = defineMemoryStrategy({
 
     const composed = policies.selection === undefined
       ? composeThreeTier(boundedRequest, partitioned)
-      : composeSelected(boundedRequest, partitioned.byKey, policies.selection)
+      : composeSelected(boundedRequest, partitioned.byKey, policies.selection, routedKeys !== undefined)
     const spec = finalize(composed, effectiveBudget)
 
     if (policies.capture !== undefined) {
@@ -130,7 +185,7 @@ export const DEFAULT_THREE_TIER_VIEW_STRATEGY = defineMemoryStrategy({
       const allowedSources = capturePolicy.sourceKeys === undefined ? undefined : new Set(capturePolicy.sourceKeys)
       const allowedActions = new Set(capturePolicy.actionIds)
       const targetKeys: string[] = []
-      for (let i = 0; i < spec.sources.length; i++) {
+      for (let i = 0; i < composed.selected.length; i++) {
         const selectedSpec = spec.sources[i]!
         const entry = composed.selected[i]!
         if (allowedSources !== undefined && !allowedSources.has(entry.key)) continue
@@ -157,8 +212,8 @@ export const DEFAULT_THREE_TIER_VIEW_STRATEGY = defineMemoryStrategy({
       }
     }
     return spec
-  },
-})
+  }
+}
 
 function composeThreeTier(
   request: MemoryViewRequest,
@@ -230,6 +285,7 @@ function composeSelected(
   request: MemoryViewRequest,
   sourcesByKey: ReadonlyMap<string, KeyedSource>,
   selection: ThreeTierExtensionValues['selection'],
+  handleCustomRolesSeparately: boolean,
 ): { spec: MemoryViewSpec; selected: readonly KeyedSource[]; needsReservation: boolean } {
   const selected: KeyedSource[] = []
   for (let i = 0; i < selection.sourceKeys.length; i++) {
@@ -237,6 +293,7 @@ function composeSelected(
     const entry = sourcesByKey.get(key)
     if (entry === undefined) throw new Error(`scoped three-tier Source is not installed: ${key}`)
     if (!VIEW_ROLE_SET.has(entry.source.role)) {
+      if (handleCustomRolesSeparately) continue
       throw new Error(`unsupported scoped three-tier Source role: ${entry.source.role} (${entry.key}); default-three-tier admits ${VIEW_ROLES.join(', ')} only, so remove it from the selection or select the general Strategy`)
     }
     if (entry.source.availability !== 'unavailable') selected.push(entry)

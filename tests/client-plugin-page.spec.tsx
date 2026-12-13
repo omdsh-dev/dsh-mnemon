@@ -31,6 +31,7 @@ import { MemorySpacesSettings } from 'dsh-mnemon-source-memory-spaces/client'
 import { MnemonActionSeat } from '../src/client/action-seat.ts'
 import { createComponentHosts } from '../src/client/component-host.ts'
 import { MnemonComponentListSeat } from '../src/client/component-list-seat.ts'
+import { ComponentPage } from '../src/client/component-details.tsx'
 import { ComponentOptions } from '../src/client/component-options.tsx'
 import { installShippedComponentSettings, MEMORY_SPACES_PACKAGE, RUNTIME_PACKAGE, THREE_TIER_PACKAGE } from '../src/client/component-settings.tsx'
 import { DOCUMENTS_PACKAGE, installShippedComponentStatus } from '../src/client/component-status.tsx'
@@ -358,6 +359,38 @@ describe('reads the settings make across a configuration change', () => {
     expect(page.ui.queryByRole('group', { name: `Mem0 ${t('config.providerServiceTitle')}` })).toBeNull()
     expect((page.lent.retained.get('provider-services') as { providers: { id: string }[] }).providers.map(provider => provider.id)).toEqual(['openviking'])
   })
+})
+
+it('offers only extra read-only Sources and keeps a missing selection removable (#504)', () => {
+  const entry: MemoryPluginEntryView = {
+    entryId: 'layered', packageName: THREE_TIER_PACKAGE, typeId: 'default-three-tier', roles: ['strategy'],
+    label: { en: 'Layered', 'zh-CN': '分层' }, description: { en: '', 'zh-CN': '' },
+    provides: [], requires: [], requiredBy: [], enabled: true, active: true, writable: true, config: {},
+    fields: [{ key: 'routedSourceKeys', input: 'source-list', label: { en: 'Read-only Sources', 'zh-CN': '只读源' } }],
+  }
+  const todo = { sourceInstanceKey: 'source:todo', sourceTypeId: 'todo', packageName: 'test-todo', role: 'todo', label: 'Tasks', readOnlyRoute: true }
+  const dashboard: MemoryViewDashboard = {
+    revision: 'r1', writable: true, strategyTypeId: 'default-three-tier', entries: [entry], diagnostics: [],
+    pluginInstallation: { supported: false, suggestions: [] },
+    sources: [{ ...todo, sourceInstanceKey: 'source:docs', role: 'narrative' }, { ...todo, sourceInstanceKey: 'source:other', readOnlyRoute: false }],
+  }
+  const onApply = vi.fn().mockResolvedValue(true)
+  const page = (value: MemoryViewDashboard) => <ComponentPage entry={entry} dashboard={value} name={() => 'Layered'}
+    hint="" state={undefined} control={null} writable applying={false} language="en" t={translateEn} onOpen={vi.fn()} onApply={onApply} />
+  const view = render(page(dashboard))
+  expect(screen.queryByText('Read-only Sources')).toBeNull()
+  view.rerender(page({ ...dashboard, sources: [...dashboard.sources, todo] }))
+  const choice = screen.getByRole('checkbox')
+  expect((choice as HTMLInputElement).checked).toBe(false)
+  fireEvent.click(choice)
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  expect(onApply).toHaveBeenCalledWith({ routedSourceKeys: ['source:todo'] })
+  entry.config = { routedSourceKeys: ['source:todo'] }
+  view.rerender(page(dashboard))
+  expect(screen.getByText('Read-only Sources')).not.toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: translateEn('options.reset') }))
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  expect(onApply).toHaveBeenLastCalledWith({})
 })
 
 describe('scoped component options', () => {

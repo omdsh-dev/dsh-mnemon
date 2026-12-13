@@ -71,16 +71,18 @@ capture guidance is not a background worker or a guarantee of model behavior.
 
 ## Sources with another role
 
-An installed Source whose role is not `working-context`, `narrative` or
-`durable-evidence` is not a failure and is not admitted either: the strategy
-keeps composing the three tiers and returns one `unsupported-source-role`
-entry per such Source in `ViewSpec.diagnostics`. The Host validates those
-entries and merges them into `view.diagnostics`, so the turn's
-`MNEMON VIEW AVAILABILITY` line and the View inspection name the Source and its
-role. A diagnostic is an explanation, never authority: the Source still gets no
-projection, Route or ActionOffer. Select the general Strategy to compose it;
-an explicit `selection` still rejects unsupported roles. An unavailable Source keeps
-the Host's own diagnostic instead.
+By default, an available Source outside `working-context`, `narrative` and
+`durable-evidence` receives an `unsupported-source-role` diagnostic. An explicit
+selection alone cannot enable it.
+
+To add a read-only Source, select **Additional read-only Sources** in the Layered
+strategy options or set `routedSourceKeys` to exact instance keys such as
+`["source:todo"]`. Preserve any Loader prefix. Only `read` routes are offered.
+The Source must have no write or maintenance capability and no Actions.
+Its `project` method must honor `includeProjection: false`, returning a pinned
+read grant and empty fragments. The three tiers keep their original budgets and
+route priority. Scoped selection can narrow this list. Clear it to disable the
+extra routes for new turns.
 
 Its own directory is a standalone project: install its declared dependencies,
 then run `pnpm verify`. When developing against an unreleased Mnemon, install a

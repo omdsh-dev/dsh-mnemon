@@ -172,6 +172,8 @@ The Starter installs all three packages and registers their DSH Entries disabled
 
 Source keys in `scoped` must retain any Loader include prefix. Omitting its configuration deterministically selects existing instances by role/key and creates no storage. The board's **Options** panel edits the fields the package declares; Profile configuration remains available for automation.
 
+The Layered strategy leaves **Additional read-only Sources** empty by default. Select a read-only Source with a custom role there or set the strategy's `routedSourceKeys` to exact instance keys such as `["source:todo"]`, including any Loader prefix. Sources must have no mutating capabilities or Actions. Only `read` routes are offered. On `includeProjection: false`, return a pinned ReadGrant and empty `fragments`. The standard tiers retain budget priority and extra routes consume no resident characters. A `scoped` selection can narrow the list. Clearing it restores the defaults for new turns.
+
 `scoped.sourceKeys` expresses priority and `writableSourceKeys` narrows the writable subset. Automatic capacity maintenance also checks the current View's write scope; a denied operation preserves the original data and fails instead of migrating around the restriction. Explicit operator management remains separately authorized.
 
 ```ts

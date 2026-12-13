@@ -156,6 +156,13 @@ const DEFAULT_SOURCE_ROLE_ORDER: ReadonlyMap<string, number> = new Map([
   ['durable-evidence', 2],
 ])
 
+export function componentOptionSources(entry: MemoryPluginEntryView, sources: MemoryViewDashboard['sources']) {
+  if (entry.fields.length === 0) return undefined
+  if (entry.typeId !== 'default-three-tier' || !entry.fields.some(field => field.key === 'routedSourceKeys')) return sources
+  const eligible = sources.filter(source => source.readOnlyRoute && !DEFAULT_SOURCE_ROLE_ORDER.has(source.role))
+  return eligible.length > 0 || entry.config.routedSourceKeys !== undefined ? eligible : undefined
+}
+
 function SourceChoice(props: { field: Field; value: Staged; defaultAll?: boolean; sources: MemoryViewDashboard['sources']; name: (sourceTypeId: string, fallback: string) => string; labelledBy: string; disabled: boolean; t: MnemonTranslate; onChange: (sources: string[]) => void }): JSX.Element {
   const { field, value, t } = props
   const allowedRoles = field.sourceRoles !== undefined && field.sourceRoles.length > 0 ? new Set(field.sourceRoles) : undefined
