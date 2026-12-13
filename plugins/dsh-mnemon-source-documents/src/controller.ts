@@ -93,8 +93,14 @@ function hash(value: string | Uint8Array): string {
   return createHash('sha256').update(value).digest('hex')
 }
 
-function indexRevision(index: DocumentIndex): string {
-  return hash(JSON.stringify({ version: index.version, documents: index.documents.map(parseRecord) }))
+function indexRevision(index: DocumentIndex, scope: 'management' | 'projection' = 'management'): string {
+  const documents = index.documents.map(record => {
+    const normalized = parseRecord(record)!
+    if (scope === 'management') return normalized
+    const { lastAccessedAt: _access, ...projected } = normalized
+    return projected
+  })
+  return hash(JSON.stringify({ version: index.version, documents }))
 }
 
 function copyIndex(index: DocumentIndex): DocumentIndex {
@@ -232,7 +238,7 @@ export class DocumentController {
   private readonly indexExcerpts = new Map<string, { identity: string; value: string }>()
   private readonly searchDocuments = new Map<string, CachedSearchDocument>()
   private readonly recordMeta = new Map<string, CachedRecordMeta>()
-  private indexCache: { identity: string; index: DocumentIndex; revision: string } | undefined
+  private indexCache: { identity: string; index: DocumentIndex; revision: string; projectionRevision?: string } | undefined
   private readonly indexRevisions = new WeakMap<DocumentIndex, string>()
 
   constructor(
@@ -259,8 +265,14 @@ export class DocumentController {
     return this.withLock(() => this.snapshotUnlocked(this.readIndex()))
   }
 
-  catalog(includeIndexExcerpts = false): DocumentSnapshot {
-    return this.withLock(() => this.snapshotUnlocked(this.readIndex(), includeIndexExcerpts ? 'index' : false))
+  catalog(includeIndexExcerpts = false): DocumentSnapshot & { projectionRevision: string } {
+    return this.withLock(() => {
+      const index = this.readIndex()
+      const snapshot = this.snapshotUnlocked(index, includeIndexExcerpts ? 'index' : false)
+      const projectionRevision = this.indexCache?.projectionRevision ?? indexRevision(index, 'projection')
+      if (this.indexCache) this.indexCache.projectionRevision = projectionRevision
+      return { ...snapshot, projectionRevision }
+    })
   }
 
   revision(): string {

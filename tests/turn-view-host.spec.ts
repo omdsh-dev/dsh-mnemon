@@ -969,6 +969,34 @@ it.each(['native', 'ptc'] as const)('preserves the %s prefix only for growth of 
   } finally { await handle.dispose(); await f.close() }
 })
 
+it.each(['native', 'ptc'] as const)('preserves the %s request prefix after a document search and checkpoints a body edit', async mode => {
+  const f = await fixture(mode)
+  const handle = await f.create()
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    const source = f.graph.source('documents')
+    const { document } = await source.mutate<documents.DocumentMutationResult>('mutate', {
+      action: 'create', title: 'Synthetic manual', content: 'Original instructions.',
+    })
+    vi.setSystemTime(Date.now() + 1_000)
+    await f.turn(handle.agent)
+    expect(f.receipts.find(r => r.name === 'mnemon_document_search')?.text).toContain('Original instructions.')
+    const nextTurn = f.requests.length
+    const before = f.requests.at(-1)!.messages
+    const original = snapshots(before)[0]!
+    await f.turn(handle.agent)
+    const continued = f.requests[nextTurn]!.messages
+    expect(snapshots(continued)).toEqual([original])
+    expect(continued.slice(0, before.length)).toEqual(before)
+
+    await source.mutate('mutate', { action: 'update', id: document.id, content: 'Revised instructions.' })
+    const editedTurn = f.requests.length
+    await f.turn(handle.agent)
+    expect(snapshots(f.requests[editedTurn]!.messages)[0]!.id).not.toBe(original.id)
+    expect(f.receipts.filter(r => r.name === 'mnemon_document_search').at(-1)?.text).toContain('Revised instructions.')
+  } finally { vi.useRealTimers(); await handle.dispose(); await f.close() }
+})
+
 it('checkpoints a withdrawn ReadGrant even when the full model snapshot is identical', async () => {
   const f = await fixture('native')
   const handle = await f.create()
