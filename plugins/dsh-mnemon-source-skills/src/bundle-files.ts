@@ -3,10 +3,9 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync }
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { SkillBundleSnapshot } from './store.ts'
 import type { SkillDraftFileChange, SkillResourceFile, SkillSummary } from './contracts.ts'
-import { MAX_BUNDLE_SNAPSHOT_BYTES, MAX_BUNDLE_SNAPSHOT_FILES, writeFileAtomic } from './store.ts'
-export { MAX_BUNDLE_SNAPSHOT_BYTES } from './store.ts'
+import { MAX_BUNDLE_SNAPSHOT_BYTES, MAX_BUNDLE_SNAPSHOT_FILES, MAX_DRAFT_FILE_OPS, writeFileAtomic } from './store.ts'
+export { MAX_BUNDLE_SNAPSHOT_BYTES, MAX_DRAFT_FILE_OPS } from './store.ts'
 
-export const MAX_DRAFT_FILE_OPS = 20
 export const MAX_RESOURCE_TEXT_BYTES = 32 * 1024
 export const MAX_TOTAL_RESOURCE_TEXT_BYTES = 96 * 1024
 export const MAX_DRAFT_RESOURCE_FILE_BYTES = 256 * 1024
@@ -128,18 +127,44 @@ function topLevelBucket(relPath: string): string {
   return slash === -1 ? relPath : `${relPath.slice(0, slash)}/`
 }
 
+class BundleBackupOverflow extends Error {}
+
 function backupOverflowError(reason: 'bytes' | 'files', path: string, totals: Map<string, { bytes: number; count: number }>): Error {
   const largest = [...totals.entries()].sort((a, b) => reason === 'bytes' ? b[1].bytes - a[1].bytes : b[1].count - a[1].count)[0]?.[0]
   const limit = reason === 'bytes' ? 'over 16 MiB' : `over ${MAX_BUNDLE_SNAPSHOT_FILES} files`
   const detail = largest === undefined ? `${limit} at ${path}` : `${limit} at ${path}; largest: ${largest}`
-  return new Error(`Skill supporting-file backup exceeds 16 MiB or 1024 files (${detail}); no files were changed`)
+  return new BundleBackupOverflow(`Skill supporting-file backup exceeds 16 MiB or 1024 files (${detail}); no files were changed`)
 }
 
-export function snapshotBundleFiles(bundleDir: string): SkillBundleSnapshot {
+function* scopedBundleFiles(root: string, paths: readonly string[]) {
+  for (const path of paths) {
+    if (normalizeBundleRelativePath(path) !== path) throw new Error('Invalid supporting-file version path')
+    const full = ensureContainedParents(root, path)
+    let info
+    try { info = lstatSync(full) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      throw error
+    }
+    if (!info.isFile() || info.isSymbolicLink() || !insideDirectory(root, realpathSync(full))) throw new Error('Invalid supporting file: ' + path)
+    yield { path, full, bytes: info.size, mode: info.mode & 0o777 }
+  }
+}
+
+function snapshotWithScope(files: SkillBundleSnapshot['files'], paths?: readonly string[]): SkillBundleSnapshot {
+  if (paths === undefined) return { version: 1, complete: true, files }
+  return { version: 2, complete: false, files, absent: paths.filter(path => !Object.hasOwn(files, path)) }
+}
+
+export function snapshotScope(snapshot: SkillBundleSnapshot): string[] | undefined {
+  return snapshot.version === 2 ? [...Object.keys(snapshot.files), ...snapshot.absent] : undefined
+}
+
+export function snapshotBundleFiles(bundleDir: string, paths?: readonly string[]): SkillBundleSnapshot {
   const files: SkillBundleSnapshot['files'] = Object.create(null)
   const totals = new Map<string, { bytes: number; count: number }>()
   let bytes = 0, count = 0
-  for (const file of bundleFiles(realpathSync(bundleDir), true)) {
+  const root = realpathSync(bundleDir)
+  for (const file of paths === undefined ? bundleFiles(root, true) : scopedBundleFiles(root, paths)) {
     bytes += file.bytes
     count++
     const bucket = topLevelBucket(file.path)
@@ -153,7 +178,20 @@ export function snapshotBundleFiles(bundleDir: string): SkillBundleSnapshot {
     if (data.length !== file.bytes) throw new Error('supporting file changed during backup: ' + file.path)
     files[file.path] = { base64: data.toString('base64'), mode: file.mode }
   }
-  return { version: 1, complete: true, files }
+  return snapshotWithScope(files, paths)
+}
+
+export function draftBundleSnapshots(bundleDir: string, changes: readonly SkillDraftFileChange[]) {
+  const capture = (paths?: string[]) => {
+    const previous = snapshotBundleFiles(bundleDir, paths)
+    return { previous, current: changedBundleSnapshot(previous, changes) }
+  }
+  try {
+    return capture()
+  } catch (error) {
+    if (!(error instanceof BundleBackupOverflow)) throw error
+    return capture(changes.map(change => normalizeBundleRelativePath(change.path)))
+  }
 }
 
 export function changedBundleSnapshot(before: SkillBundleSnapshot, changes: readonly SkillDraftFileChange[]): SkillBundleSnapshot {
@@ -163,10 +201,10 @@ export function changedBundleSnapshot(before: SkillBundleSnapshot, changes: read
     if (change.action === 'delete') delete files[path]
     else files[path] = { base64: Buffer.from(change.content ?? '', 'utf8').toString('base64'), mode: files[path]?.mode ?? 0o600 }
   }
-  return boundedSnapshot(files)
+  return boundedSnapshot(files, snapshotScope(before))
 }
 
-function boundedSnapshot(files: SkillBundleSnapshot['files']): SkillBundleSnapshot {
+function boundedSnapshot(files: SkillBundleSnapshot['files'], paths?: readonly string[]): SkillBundleSnapshot {
   const totals = new Map<string, { bytes: number; count: number }>()
   let bytes = 0, count = 0
   for (const [path, file] of Object.entries(files)) {
@@ -181,19 +219,20 @@ function boundedSnapshot(files: SkillBundleSnapshot['files']): SkillBundleSnapsh
     if (bytes > MAX_BUNDLE_SNAPSHOT_BYTES) throw backupOverflowError('bytes', path, totals)
     if (count > MAX_BUNDLE_SNAPSHOT_FILES) throw backupOverflowError('files', path, totals)
   }
-  return { version: 1, complete: true, files }
+  return snapshotWithScope(files, paths)
 }
 
 export function restoreBundleFiles(bundleDir: string, target: SkillBundleSnapshot, current: SkillBundleSnapshot): { rollback(): void; snapshot: SkillBundleSnapshot } {
   const currentFiles = Object.entries(current.files).filter(([path]) => !isDependencyPath(path))
   const targetFiles = Object.entries(target.files).filter(([path]) => !isDependencyPath(path))
   const files: SkillBundleSnapshot['files'] = Object.create(null)
-  if (!target.complete) for (const [path, file] of currentFiles) files[path] = file
+  if (target.version === 1 && !target.complete) for (const [path, file] of currentFiles) files[path] = file
   for (const [path, file] of targetFiles) files[path] = { ...file, mode: file.mode ?? current.files[path]?.mode ?? 0o600 }
-  const snapshot = boundedSnapshot(files)
+  const snapshot = boundedSnapshot(files, snapshotScope(target))
   const changes: BundleFileMutation[] = targetFiles.map(([path, file]) => ({
     path, action: 'upsert', content: Buffer.from(file.base64, 'base64'), ...(file.mode === undefined ? {} : { mode: file.mode }),
   }))
+  if (target.version === 2) for (const path of target.absent) changes.push({ path, action: 'delete' })
   if (target.complete) for (const [path] of currentFiles) {
     if (!Object.hasOwn(target.files, path)) changes.push({ path, action: 'delete' })
   }

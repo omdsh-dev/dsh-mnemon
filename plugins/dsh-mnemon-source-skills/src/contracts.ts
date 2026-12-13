@@ -112,6 +112,7 @@ export type SkillVersionReason = 'original' | 'edit' | 'evolution' | 'restore' |
 export interface SkillVersion {
   archivedName?: string
   bundleSnapshot?: boolean
+  bundlePaths?: string[]
   id: string
   skillKey: string
   hash: string

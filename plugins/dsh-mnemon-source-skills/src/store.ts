@@ -8,6 +8,7 @@ import type {
 
 export const MAX_BUNDLE_SNAPSHOT_BYTES = 16 * 1024 * 1024
 export const MAX_BUNDLE_SNAPSHOT_FILES = 1024
+export const MAX_DRAFT_FILE_OPS = 20
 
 export const MAX_TRAJECTORIES = 100
 export const MAX_REVIEWS = 200
@@ -355,7 +356,16 @@ export class SkillsStore {
     if (raw !== undefined) {
       const value = object(raw)
       const files = object(value?.files)
-      if (value?.version !== 1 || value.complete !== true || files === undefined) throw new Error('Invalid supporting-file version snapshot')
+      if (value === undefined || files === undefined) throw new Error('Invalid supporting-file version snapshot')
+      const scope = version.bundlePaths
+      if (scope !== undefined) {
+        if (value.version !== 2 || value.complete !== false || !Array.isArray(value.absent)) throw new Error('Invalid supporting-file version snapshot')
+        const paths = [...Object.keys(files), ...value.absent]
+        if (paths.length === 0 || paths.length > MAX_DRAFT_FILE_OPS || new Set(paths).size !== paths.length
+          || paths.length !== scope.length || paths.some(path => !scope.includes(path))) {
+          throw new Error('Invalid supporting-file version scope')
+        }
+      } else if (value.version !== 1 || value.complete !== true) throw new Error('Invalid supporting-file version snapshot')
       if (Object.keys(files).length > MAX_BUNDLE_SNAPSHOT_FILES) throw new Error('Supporting-file snapshot is too large')
       let bytes = 0
       for (const entry of Object.values(files)) {
@@ -378,9 +388,10 @@ export class SkillsStore {
     return { version: 1, complete: false, files }
   }
 
-  saveVersionResources(version: SkillVersion, files: SkillBundleSnapshot): void {
-    this.writeJson(join('versions', keyDirectory(version.skillKey), `${version.id}.bundle.json`), files)
+  saveVersionResources(version: SkillVersion, snapshot: SkillBundleSnapshot): void {
+    this.writeJson(join('versions', keyDirectory(version.skillKey), `${version.id}.bundle.json`), snapshot)
     version.bundleSnapshot = true
+    if (snapshot.version === 2) version.bundlePaths = [...Object.keys(snapshot.files), ...snapshot.absent]
   }
 
   deleteVersionContent(version: SkillVersion): void {
@@ -591,8 +602,9 @@ export class SkillsStore {
   }
 }
 
-export interface SkillBundleSnapshot {
-  version: 1
-  complete: boolean
+export type SkillBundleSnapshot = (
+  | { version: 1; complete: boolean }
+  | { version: 2; complete: false; absent: string[] }
+) & {
   files: Record<string, { base64: string; mode?: number }>
 }

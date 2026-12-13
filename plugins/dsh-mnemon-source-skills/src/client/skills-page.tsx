@@ -163,6 +163,7 @@ function SkillDetail(props: { context: SkillsPageContext; skillKey: string; skil
   }, [context.client, props.skillKey, context.revision, reload])
   const skill = loadedSkill?.key === props.skillKey ? loadedSkill : null
   if (skill === null) return <Busy label={t('common.loading')} />
+  const currentVersion = (version: SkillVersion) => version.hash === skill.hash && (version.bundlePaths === undefined || version.id === skill.versions[0]?.id)
   const activeEditing = editing?.key === skill.key ? editing : null
   const write = async (operation: () => Promise<unknown>) => {
     setBusy(true)
@@ -209,11 +210,12 @@ function SkillDetail(props: { context: SkillsPageContext; skillKey: string; skil
         {skill.versions.length === 0 ? <p className={css.skMuted}>{t('versions.empty')}</p> : <ul className={css.skVersions}>{skill.versions.map(version => <li key={version.id}>
           <Tag tone={version.reason === 'evolution' ? 'success' : 'outline'}>{t(`versions.reason.${version.reason}`)}</Tag>
           <MnemonTooltip label={version.createdAt} side="top"><time>{stamp(version.createdAt)}</time></MnemonTooltip>
-          {version.hash === skill.hash && <Tag tone="neutral">{t('versions.current')}</Tag>}
+          {currentVersion(version) && <Tag tone="neutral">{t('versions.current')}</Tag>}
           <span />
-          {version.hash !== skill.hash && <>
-            <Button variant="ghost" size="sm" onClick={() => void context.client.version(skill.key, version.id).then(setComparing).catch(context.fail)}>{t('versions.compare')}</Button>
-            <Button variant="ghost" size="sm" disabled={!context.writable || busy || skill.readOnly === true} onClick={() => void write(() => context.client.restoreVersion(skill.key, version.id, skill.hash))}>{t('versions.restore')}</Button>
+          {!currentVersion(version) && <>
+            {version.hash !== skill.hash && <Button variant="ghost" size="sm" onClick={() => void context.client.version(skill.key, version.id).then(setComparing).catch(context.fail)}>{t('versions.compare')}</Button>}
+            <Button variant="ghost" size="sm" title={version.bundlePaths && ['SKILL.md', ...version.bundlePaths].join(' · ')}
+              disabled={!context.writable || busy || skill.readOnly === true} onClick={() => void write(() => context.client.restoreVersion(skill.key, version.id, skill.hash))}>{t('versions.restore')}</Button>
           </>}
         </li>)}</ul>}
       </Fold>

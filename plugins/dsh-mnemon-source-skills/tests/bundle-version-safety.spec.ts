@@ -111,13 +111,50 @@ it('keeps complete versions beyond model preview count and byte limits, includin
   expect(readFileSync(join(bundle, 'assets', 'large.bin')).equals(binary)).toBe(true)
 })
 
-it('rejects a bundle that cannot be backed up before changing any file', async () => {
-  mkdirSync(join(bundle, 'assets'), { recursive: true })
-  writeFileSync(join(bundle, 'assets', 'big.bin'), Buffer.alloc(MAX_BUNDLE_SNAPSHOT_BYTES + 1))
-  const draft = await skills.recordDraft(undefined, { skillName: 'review-case', content: content + 'New instructions.\n', notes: '', changes: [], guidance: [], files: [{ path: 'assets/new.txt', action: 'upsert', content: 'new' }] })
-  await expect(skills.adoptDraft(undefined, draft.id)).rejects.toThrow('backup exceeds')
+it('round-trips only draft paths when an unrelated asset exceeds the backup budget (#717)', async () => {
+  const asset = join(bundle, 'big.bin')
+  const removed = join(bundle, 'old.bin')
+  const added = join(bundle, 'new.txt')
+  const script = join(bundle, 'run.sh')
+  writeFileSync(asset, Buffer.alloc(MAX_BUNDLE_SNAPSHOT_BYTES + 1))
+  writeFileSync(removed, Buffer.from([0, 255]))
+  writeFileSync(script, 'before', { mode: 0o755 })
+  const draft = await skills.recordDraft(undefined, {
+    skillName: 'review-case', content: content + 'New instructions.\n', notes: '', changes: [], guidance: [],
+    files: [{ path: 'old.bin', action: 'delete' }, { path: 'new.txt', action: 'upsert', content: 'new' },
+      { path: 'run.sh', action: 'upsert', content: 'after' }],
+  })
+  const adopted = await skills.adoptDraft(undefined, draft.id)
+  expect(existsSync(removed)).toBe(false)
+  expect(statSync(asset).size).toBe(MAX_BUNDLE_SNAPSHOT_BYTES + 1)
+  writeFileSync(join(bundle, 'later.txt'), 'unrelated')
+  skills = new SkillsService(join(root, 'data'), { dshHome: home, agentsHome: join(root, 'agents') })
+  const original = skills.versions(key).find(version => version.reason === 'original')!
+  const restored = await skills.restoreVersion(undefined, { key, versionId: original.id, expectedHash: adopted.skill.hash })
   expect(readFileSync(join(bundle, 'SKILL.md'), 'utf8')).toBe(content)
-  expect(existsSync(join(bundle, 'assets', 'new.txt'))).toBe(false)
+  expect(readFileSync(removed)).toEqual(Buffer.from([0, 255]))
+  expect(readFileSync(script, 'utf8')).toBe('before')
+  if (process.platform !== 'win32') expect(statSync(script).mode & 0o777).toBe(0o755)
+  expect(existsSync(added)).toBe(false)
+  const evolution = skills.versions(key).find(version => version.reason === 'evolution')!
+  await skills.restoreVersion(undefined, { key, versionId: evolution.id, expectedHash: restored.hash })
+  expect(readFileSync(added, 'utf8')).toBe('new')
+  expect(readFileSync(script, 'utf8')).toBe('after')
+  expect(existsSync(removed)).toBe(false)
+  expect(readFileSync(join(bundle, 'later.txt'), 'utf8')).toBe('unrelated')
+  expect(statSync(asset).size).toBe(MAX_BUNDLE_SNAPSHOT_BYTES + 1)
+})
+
+it('scopes both versions when adding a file crosses the file count limit', async () => {
+  for (let n = 0; n < 1024; n++) writeFileSync(join(bundle, n + '.txt'), 'old')
+  const draft = await skills.recordDraft(undefined, { skillName: 'review-case', content, notes: '', changes: [], guidance: [],
+    files: [{ path: 'new.txt', action: 'upsert', content: 'new' }] })
+  const adopted = await skills.adoptDraft(undefined, draft.id)
+  writeFileSync(join(bundle, '0.txt'), 'edited later')
+  const original = skills.versions(key).find(version => version.reason === 'original')!
+  await skills.restoreVersion(undefined, { key, versionId: original.id, expectedHash: adopted.skill.hash })
+  expect(existsSync(join(bundle, 'new.txt'))).toBe(false)
+  expect(readFileSync(join(bundle, '0.txt'), 'utf8')).toBe('edited later')
 })
 
 it('retains a recoverable pre-change version when the skill already has text-only history', async () => {
@@ -226,16 +263,43 @@ it('skips dependency and cache directories during backup, preview, and restore w
   })).rejects.toThrow('invalid segment in supporting file path')
 })
 
-it('reports the overflowing limit and largest top-level directory when editable files exceed backup bounds (#717)', async () => {
-  mkdirSync(join(bundle, 'assets'), { recursive: true })
+it('stops before restoring if a touched file itself now exceeds the backup budget', async () => {
+  mkdirSync(join(bundle, 'assets'))
+  const path = join(bundle, 'assets', 'note.txt')
   writeFileSync(join(bundle, 'assets', 'big.bin'), Buffer.alloc(MAX_BUNDLE_SNAPSHOT_BYTES + 1))
-  const draft = await skills.recordDraft(undefined, {
-    skillName: 'review-case',
-    content: content + 'More.\n',
-    notes: '',
-    changes: [],
-    guidance: [],
-    files: [{ path: 'assets/note.txt', action: 'upsert', content: 'note' }],
-  })
-  await expect(skills.adoptDraft(undefined, draft.id)).rejects.toThrow(/over 16 MiB at assets\/big\.bin; largest: assets\//u)
+  const draft = await skills.recordDraft(undefined, { skillName: 'review-case', content: content + 'More.\n', notes: '', changes: [], guidance: [],
+    files: [{ path: 'assets/note.txt', action: 'upsert', content: 'note' }] })
+  const adopted = await skills.adoptDraft(undefined, draft.id)
+  const original = skills.versions(key).find(version => version.reason === 'original')!
+  writeFileSync(path, Buffer.alloc(MAX_BUNDLE_SNAPSHOT_BYTES + 1))
+  await expect(skills.restoreVersion(undefined, { key, versionId: original.id, expectedHash: adopted.skill.hash }))
+    .rejects.toThrow(/over 16 MiB at assets\/note\.txt; largest: assets\//u)
+  expect(statSync(path).size).toBe(MAX_BUNDLE_SNAPSHOT_BYTES + 1)
+  expect(readFileSync(join(bundle, 'SKILL.md'), 'utf8')).toBe(draft.content)
+})
+
+it('leaves the entire draft pending when the changed paths alone exceed the byte limit', async () => {
+  const files = Array.from({ length: 17 }, (_, index) => ({ path: index + '.bin', action: 'delete' as const }))
+  for (const file of files) writeFileSync(join(bundle, file.path), Buffer.alloc(1024 * 1024))
+  const draft = await skills.recordDraft(undefined, { skillName: 'review-case', content: content + 'New.\n', notes: '', changes: [], guidance: [], files })
+  await expect(skills.adoptDraft(undefined, draft.id)).rejects.toThrow('backup exceeds')
+  expect(readFileSync(join(bundle, 'SKILL.md'), 'utf8')).toBe(content)
+  expect(files.every(file => existsSync(join(bundle, file.path)))).toBe(true)
+  expect(skills.versions(key)).toHaveLength(0)
+})
+
+it('refuses a corrupt scoped version before it can delete unrelated files', async () => {
+  writeFileSync(join(bundle, 'big.bin'), Buffer.alloc(MAX_BUNDLE_SNAPSHOT_BYTES + 1))
+  writeFileSync(join(bundle, 'keep.txt'), 'keep')
+  const draft = await skills.recordDraft(undefined, { skillName: 'review-case', content, notes: '', changes: [], guidance: [],
+    files: [{ path: 'new.txt', action: 'upsert', content: 'new' }] })
+  const adopted = await skills.adoptDraft(undefined, draft.id)
+  const original = skills.versions(key).find(version => version.reason === 'original')!
+  const versions = join(skills.store.directory, 'versions')
+  const file = join(versions, readdirSync(versions)[0]!, original.id + '.bundle.json')
+  writeFileSync(file, JSON.stringify({ version: 2, complete: false, files: {}, absent: ['keep.txt'] }))
+  await expect(skills.restoreVersion(undefined, { key, versionId: original.id, expectedHash: adopted.skill.hash }))
+    .rejects.toThrow('Invalid supporting-file version scope')
+  expect(readFileSync(join(bundle, 'keep.txt'), 'utf8')).toBe('keep')
+  expect(readFileSync(join(bundle, 'new.txt'), 'utf8')).toBe('new')
 })
