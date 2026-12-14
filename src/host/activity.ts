@@ -10,6 +10,10 @@ interface PendingCall {
   name: string
 }
 
+interface PendingPtcCall extends PendingCall {
+  rootCallId: string
+}
+
 function counter(name: string): 'recalls' | 'writes' | 'documentSearches' | 'inspections' | undefined {
   const tool = memoryTool(name)
   if (tool?.sourceTypeId === undefined) return undefined
@@ -18,13 +22,27 @@ function counter(name: string): 'recalls' | 'writes' | 'documentSearches' | 'ins
   return tool.sourceTypeId === 'documents' ? 'documentSearches' : 'recalls'
 }
 
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
 function eventTurn(event: HostSessionEvent): number | undefined {
   return typeof event.data.turn === 'number' ? event.data.turn : undefined
 }
 
 function resultCallId(event: HostSessionEvent): string | undefined {
   const message = event.data.message as { source?: { callId?: unknown } } | undefined
-  return typeof message?.source?.callId === 'string' && message.source.callId !== '' ? message.source.callId : undefined
+  return nonEmptyString(message?.source?.callId)
+}
+
+function resultIsError(event: HostSessionEvent): boolean {
+  if (event.data.error !== undefined) return true
+  const message = event.data.message as { isError?: unknown } | undefined
+  return message?.isError === true
+}
+
+function ptcRootCallId(event: HostSessionEvent): string | undefined {
+  return nonEmptyString(event.data.rootCallId) ?? nonEmptyString(event.data.parentCallId)
 }
 
 function emptyActivity(turn: number): TurnMemoryActivity {
@@ -36,7 +54,9 @@ export class TurnActivityProjection {
   private readonly cursor = new SessionEventCursor()
   private eventCount = 0
   private lastEventSeq: number | undefined
+  private readonly callTurns = new Map<string, number>()
   private readonly pending = new Map<string, PendingCall>()
+  private readonly pendingPtc = new Map<string, PendingPtcCall>()
   private readonly byTurn = new Map<number, TurnMemoryActivity>()
   private readonly snapshotCache = new Map<number, TurnMemoryActivity>()
   private maxTurn = -Infinity
@@ -45,7 +65,9 @@ export class TurnActivityProjection {
   reset(): void {
     this.eventCount = 0
     this.lastEventSeq = undefined
+    this.callTurns.clear()
     this.pending.clear()
+    this.pendingPtc.clear()
     this.byTurn.clear()
     this.snapshotCache.clear()
     this.maxTurn = -Infinity
@@ -96,42 +118,76 @@ export class TurnActivityProjection {
     }
   }
 
+  private recordSettled(turn: number, callId: string, name: string, failed: boolean, meta: unknown): void {
+    let activity = this.byTurn.get(turn)
+    if (activity === undefined) {
+      activity = emptyActivity(turn)
+      this.byTurn.set(turn, activity)
+      if (turn < this.maxTurn) this.monotonicTurns = false
+      else this.maxTurn = turn
+    } else {
+      this.snapshotCache.delete(turn)
+    }
+    activity.count += 1
+    activity.names.push(name)
+    if (failed) {
+      activity.failures += 1
+      return
+    }
+    const semantic = parseMnemonActivityMeta(meta, callId, name)
+    if (semantic.read !== undefined) activity.retrieved.push(semantic.read)
+    if (semantic.writeback !== undefined) activity.writebacks.push(semantic.writeback)
+    const counted = counter(name)
+    if (counted !== undefined) activity[counted] += 1
+  }
+
+  private resolvePtcCall(event: HostSessionEvent): PendingPtcCall | undefined {
+    const name = nonEmptyString(event.data.name)
+    const rootCallId = ptcRootCallId(event)
+    if (name === undefined || !name.startsWith('mnemon_') || rootCallId === undefined) return undefined
+    const turn = this.callTurns.get(rootCallId)
+    return turn === undefined ? undefined : { turn, name, rootCallId }
+  }
+
   private consume(event: HostSessionEvent): void {
     if (event.type === 'tool/call') {
       const turn = eventTurn(event)
-      const callId = event.data.callId
-      const name = event.data.name
-      if (turn !== undefined && typeof callId === 'string' && typeof name === 'string' && name.startsWith('mnemon_')) {
-        this.pending.set(callId, { turn, name })
+      const callId = nonEmptyString(event.data.callId)
+      const name = nonEmptyString(event.data.name)
+      if (turn !== undefined && callId !== undefined) {
+        this.callTurns.set(callId, turn)
+        if (name !== undefined && name.startsWith('mnemon_')) this.pending.set(callId, { turn, name })
       }
+      return
+    }
+    if (event.type === 'tool/ptc-dispatch-start') {
+      const subCallId = nonEmptyString(event.data.subCallId)
+      const call = subCallId === undefined ? undefined : this.resolvePtcCall(event)
+      if (subCallId !== undefined && call !== undefined) this.pendingPtc.set(subCallId, call)
+      return
+    }
+    if (event.type === 'tool/ptc-dispatch') {
+      const subCallId = nonEmptyString(event.data.subCallId)
+      if (subCallId === undefined) return
+      const call = this.pendingPtc.get(subCallId)
+      if (call !== undefined) this.pendingPtc.delete(subCallId)
+      const resolved = call ?? this.resolvePtcCall(event)
+      if (resolved === undefined) return
+      this.recordSettled(resolved.turn, subCallId, resolved.name, event.data.isError === true || event.data.error !== undefined, event.data.meta)
       return
     }
     if (event.type !== 'tool/result') return
     const callId = resultCallId(event)
     if (callId === undefined) return
+    this.callTurns.delete(callId)
+    if (this.pendingPtc.size > 0) {
+      for (const [subCallId, pending] of this.pendingPtc) {
+        if (pending.rootCallId === callId) this.pendingPtc.delete(subCallId)
+      }
+    }
     const call = this.pending.get(callId)
     if (call === undefined) return
     this.pending.delete(callId)
-
-    let activity = this.byTurn.get(call.turn)
-    if (activity === undefined) {
-      activity = emptyActivity(call.turn)
-      this.byTurn.set(call.turn, activity)
-      if (call.turn < this.maxTurn) this.monotonicTurns = false
-      else this.maxTurn = call.turn
-    } else {
-      this.snapshotCache.delete(call.turn)
-    }
-    activity.count += 1
-    activity.names.push(call.name)
-    if (event.data.error !== undefined) {
-      activity.failures += 1
-      return
-    }
-    const semantic = parseMnemonActivityMeta(event.data.meta, callId, call.name)
-    if (semantic.read !== undefined) activity.retrieved.push(semantic.read)
-    if (semantic.writeback !== undefined) activity.writebacks.push(semantic.writeback)
-    const counted = counter(call.name)
-    if (counted !== undefined) activity[counted] += 1
+    this.recordSettled(call.turn, callId, call.name, resultIsError(event), event.data.meta)
   }
 }

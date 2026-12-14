@@ -575,6 +575,127 @@ describe('TurnActivityProjection and activity presentation', () => {
           operationId: 'create', item: { title: 'Rollout follow-up', excerpt: 'Separate new evidence.' } }],
       })
     })
+
+    it('projects settled PTC mnemon dispatches with counts, failures, and semantic metadata (#840)', () => {
+      const projection = new TurnActivityProjection()
+      const readMeta = memoryReadPresentation('documents', 'search')({ query: 'release' }, {
+        results: [{ id: 'doc-1', title: 'Release plan', content: 'Ship after verification.' }],
+      })
+      const writeMeta = memoryWritePresentation('runtime', 'mutate')({
+        action: 'add', target: 'memory', content: 'Keep turn activity consistent in PTC.',
+      }, { success: true })
+      const ptcStart = (seq: number, rootCallId: string, subCallId: string, name: string, parentCallId = rootCallId): HostSessionEvent => ({
+        type: 'tool/ptc-dispatch-start',
+        seq,
+        data: { rootCallId, parentCallId, subCallId, name, arguments: {} },
+      })
+      const ptcEnd = (seq: number, rootCallId: string, subCallId: string, name: string, options?: { isError?: boolean; error?: unknown; meta?: unknown; parentCallId?: string }): HostSessionEvent => ({
+        type: 'tool/ptc-dispatch',
+        seq,
+        data: {
+          rootCallId,
+          parentCallId: options?.parentCallId ?? rootCallId,
+          subCallId,
+          name,
+          arguments: {},
+          isError: options?.isError ?? false,
+          content: [],
+          ...(options?.error === undefined ? {} : { error: options.error }),
+          ...(options?.meta === undefined ? {} : { meta: options.meta }),
+        },
+      })
+      const events: HostSessionEvent[] = [
+        call(1, 1, 'run-1', 'run_code'),
+        ptcStart(2, 'run-1', 'run-1:ptc:1', 'bash'),
+        ptcEnd(3, 'run-1', 'run-1:ptc:1', 'bash'),
+        ptcStart(4, 'run-1', 'run-1:ptc:2', 'mnemon_document_search'),
+        ptcEnd(5, 'run-1', 'run-1:ptc:2', 'mnemon_document_search', { meta: readMeta }),
+        ptcStart(6, 'run-1', 'run-1:ptc:3', 'mnemon_runtime_memory', 'run-1:ptc:nested'),
+        ptcEnd(7, 'run-1', 'run-1:ptc:3', 'mnemon_runtime_memory', { parentCallId: 'run-1:ptc:nested', meta: writeMeta }),
+        ptcStart(8, 'run-1', 'run-1:ptc:4', 'mnemon_recall'),
+        ptcEnd(9, 'run-1', 'run-1:ptc:4', 'mnemon_recall', { isError: true }),
+        ptcStart(10, 'run-1', 'run-1:ptc:5', 'mnemon_status'),
+        ptcStart(11, 'probe-outside-turn', 'probe-outside-turn:ptc:1', 'mnemon_subagent_result'),
+        ptcEnd(12, 'probe-outside-turn', 'probe-outside-turn:ptc:1', 'mnemon_subagent_result'),
+      ]
+
+      expect(projection.snapshot(events)).toEqual({
+        cursor: 12,
+        activities: [{
+          turn: 1,
+          count: 3,
+          names: ['mnemon_document_search', 'mnemon_runtime_memory', 'mnemon_recall'],
+          recalls: 0,
+          writes: 1,
+          documentSearches: 1,
+          inspections: 0,
+          failures: 1,
+          retrieved: [{
+            callId: 'run-1:ptc:2',
+            toolName: 'mnemon_document_search',
+            sourceTypeId: 'documents',
+            operationId: 'search',
+            items: [{ id: 'doc-1', title: 'Release plan', excerpt: 'Ship after verification.' }],
+          }],
+          writebacks: [{
+            callId: 'run-1:ptc:3',
+            toolName: 'mnemon_runtime_memory',
+            sourceTypeId: 'runtime',
+            operationId: 'mutate',
+            item: { id: 'mutate', title: 'Keep turn activity consistent in PTC.' },
+          }],
+        }],
+      })
+
+      events.push(
+        ptcEnd(13, 'run-1', 'run-1:ptc:5', 'mnemon_status'),
+        ptcEnd(14, 'run-1', 'run-1:ptc:6', 'mnemon_recall'),
+        result(15, 1, 'run-1'),
+      )
+      expect(projection.snapshot(events).activities[0]).toMatchObject({
+        count: 5,
+        names: ['mnemon_document_search', 'mnemon_runtime_memory', 'mnemon_recall', 'mnemon_status', 'mnemon_recall'],
+        recalls: 1,
+        writes: 1,
+        documentSearches: 1,
+        inspections: 1,
+        failures: 1,
+      })
+
+      expect(projection.snapshot([call(1, 2, 'run-2', 'run_code')])).toEqual({ cursor: 1, activities: [] })
+    })
+
+    it('updates incremental turnSnapshot across PTC dispatches and drops unsettled sub-calls when run_code ends (#840)', () => {
+      const events: HostSessionEvent[] = [
+        call(0, 2, 'run-2', 'run_code'),
+        { type: 'tool/ptc-dispatch-start', seq: 1, data: { rootCallId: 'run-2', parentCallId: 'run-2', subCallId: 'run-2:ptc:1', name: 'mnemon_recall', arguments: {} } },
+        { type: 'tool/ptc-dispatch-start', seq: 2, data: { rootCallId: 'run-2', parentCallId: 'run-2', subCallId: 'run-2:ptc:orphan', name: 'mnemon_status', arguments: {} } },
+      ]
+      const session = { ...sessionLog(events), get seq() { return events.length } }
+      const projection = new TurnActivityProjection()
+      expect(projection.turnSnapshot(session, 2)).toBeUndefined()
+
+      events.push({
+        type: 'tool/ptc-dispatch',
+        seq: 3,
+        data: { rootCallId: 'run-2', parentCallId: 'run-2', subCallId: 'run-2:ptc:1', name: 'mnemon_recall', arguments: {}, isError: false, content: [] },
+      })
+      expect(projection.turnSnapshot(session, 2)).toMatchObject({ turn: 2, count: 1, recalls: 1, failures: 0 })
+
+      events.push(
+        { type: 'tool/ptc-dispatch', seq: 4, data: { parentCallId: 'run-2', subCallId: 'run-2:ptc:2', name: 'mnemon_remember', arguments: {}, error: { name: 'Error', code: 'FAILED' }, content: [] } },
+        result(5, 2, 'run-2'),
+        { type: 'tool/ptc-dispatch', seq: 6, data: { rootCallId: 'run-2', parentCallId: 'run-2', subCallId: 'run-2:ptc:orphan', name: 'mnemon_status', arguments: {}, isError: false, content: [] } },
+      )
+      expect(projection.turnSnapshot(session, 2)).toMatchObject({
+        turn: 2,
+        count: 2,
+        names: ['mnemon_recall', 'mnemon_remember'],
+        recalls: 1,
+        writes: 0,
+        failures: 1,
+      })
+    })
   })
 
   describe('Unicode-safe activity summaries (#548)', () => {

@@ -1431,3 +1431,38 @@ it.runIf(supportsSnapshotCompaction)('refreshes a frozen snapshot left in the su
     } finally { await handle.dispose() }
   } finally { await f.close() }
 })
+
+it.each(['native', 'ptc'] as const)('projects turn memory activity consistently across %s tool execution (#840)', async mode => {
+  const f = await fixture(mode)
+  await f.graph.source('documents').mutate('mutate', {
+    action: 'create',
+    title: 'Synthetic PTC Activity Guide',
+    content: 'Synthetic guide body for turn activity verification.',
+  })
+  const handle = await f.create()
+  try {
+    await f.turn(handle.agent)
+    const activity = f.lifecycle.turnActivity(handle.agent.id, 1)
+    expect(activity).toMatchObject({
+      turn: 1,
+      count: 2,
+      names: ['mnemon_status', 'mnemon_document_search'],
+      recalls: 0,
+      writes: 0,
+      documentSearches: 1,
+      inspections: 1,
+      failures: 0,
+    })
+    expect(activity?.retrieved).toHaveLength(1)
+    expect(activity?.retrieved[0]).toMatchObject({
+      toolName: 'mnemon_document_search',
+      sourceTypeId: 'documents',
+      operationId: 'search',
+      items: [expect.objectContaining({ title: 'Synthetic PTC Activity Guide' })],
+    })
+    expect(f.lifecycle.turnActivities(handle.agent.id).activities).toEqual([activity])
+  } finally {
+    await handle.dispose()
+    await f.close()
+  }
+}, 20_000)
