@@ -441,4 +441,69 @@ describe('market sources', () => {
     await market.toggleRegistry('custom', false)
     expect(market.revision(undefined)).not.toBe(rev)
   })
+
+  it('reports real file counts and install budget violations in market preview for oversized GitHub and local skills (#839)', async () => {
+    const githubTreeEntries = [
+      { path: 'skills/huge-deck/SKILL.md', type: 'blob', size: 120 },
+      ...Array.from({ length: 349 }, (_, index) => ({
+        path: `skills/huge-deck/templates/slide-${String(index + 1).padStart(4, '0')}.txt`,
+        type: 'blob',
+        size: index < 10 ? 1_572_864 : 64,
+      })),
+      { path: 'skills/big-file/SKILL.md', type: 'blob', size: 120 },
+      { path: 'skills/big-file/assets/archive.bin', type: 'blob', size: 5 * 1024 * 1024 },
+    ]
+    const localSkillRoot = join(root, 'local-market', 'skills', 'many-local')
+    mkdirSync(join(localSkillRoot, 'items'), { recursive: true })
+    writeFileSync(join(localSkillRoot, 'SKILL.md'), SKILL('many-local'))
+    for (let index = 1; index <= 304; index++) {
+      writeFileSync(join(localSkillRoot, 'items', `item-${String(index).padStart(3, '0')}.txt`), 'ok\n')
+    }
+    const registryPath = join(root, 'local-market', 'registry.json')
+    writeFileSync(registryPath, JSON.stringify({
+      version: 1,
+      id: 'oversized-test',
+      name: 'Oversized Test',
+      skills: [
+        { name: 'huge-deck', description: '350 files and 15 MiB.', source: { type: 'github', repo: 'acme/huge-repo', path: 'skills/huge-deck', ref: 'main' } },
+        { name: 'big-file', description: 'Single 5 MiB file.', source: { type: 'github', repo: 'acme/huge-repo', path: 'skills/big-file', ref: 'main' } },
+        { name: 'many-local', description: '305 local files.', source: { type: 'path', path: 'skills/many-local' } },
+      ],
+    }))
+    const fetcher: Fetcher = async url => {
+      if (url === 'https://api.github.com/repos/acme/huge-repo/git/trees/main?recursive=1') {
+        return answer(200, JSON.stringify({ truncated: true, tree: githubTreeEntries }))
+      }
+      if (url === 'https://raw.githubusercontent.com/acme/huge-repo/main/skills/huge-deck/SKILL.md') return answer(200, SKILL('huge-deck'))
+      if (url === 'https://raw.githubusercontent.com/acme/huge-repo/main/skills/big-file/SKILL.md') return answer(200, SKILL('big-file'))
+      return answer(404)
+    }
+    const market = service(fetcher)
+    await market.addRegistry(registryPath)
+
+    const hugePreview = await market.marketPreview('oversized-test', 'huge-deck')
+    expect(hugePreview.files).toHaveLength(200)
+    expect(hugePreview.totalFiles).toBe(350)
+    expect(hugePreview.truncated).toBe(true)
+    expect(hugePreview.totalBytes).toBe(120 + 10 * 1_572_864 + 339 * 64)
+    expect(hugePreview.budgetViolations).toEqual([
+      { kind: 'files', actual: 350, limit: 300 },
+      { kind: 'total-bytes', actual: 120 + 10 * 1_572_864 + 339 * 64, limit: 12 * 1024 * 1024 },
+    ])
+    await expect(market.installMarket(undefined, { registryId: 'oversized-test', name: 'huge-deck' })).rejects.toThrow('more than 300 files')
+
+    const bigFilePreview = await market.marketPreview('oversized-test', 'big-file')
+    expect(bigFilePreview.totalFiles).toBe(2)
+    expect(bigFilePreview.budgetViolations).toEqual([
+      { kind: 'file-bytes', actual: 5 * 1024 * 1024, limit: 4 * 1024 * 1024, path: 'assets/archive.bin' },
+    ])
+    await expect(market.installMarket(undefined, { registryId: 'oversized-test', name: 'big-file' })).rejects.toThrow('larger than 4194304 bytes')
+
+    const localPreview = await market.marketPreview('oversized-test', 'many-local')
+    expect(localPreview.files).toHaveLength(200)
+    expect(localPreview.totalFiles).toBe(305)
+    expect(localPreview.truncated).toBeUndefined()
+    expect(localPreview.budgetViolations).toEqual([{ kind: 'files', actual: 305, limit: 300 }])
+    await expect(market.installMarket(undefined, { registryId: 'oversized-test', name: 'many-local' })).rejects.toThrow('more than 300 files')
+  })
 })

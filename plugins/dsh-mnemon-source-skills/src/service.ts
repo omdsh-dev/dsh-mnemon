@@ -23,8 +23,8 @@ import { isSkillName, setFrontmatterKey, skillTemplate, validateSkillContent, wi
 import { admitReview, expireSuggestions, OPEN_STATUSES, policyFrom, similarCase, trajectorySummary } from './policy.ts'
 import { entryExists, keyDirectory, MAX_CASES_PER_SKILL, MAX_VERSIONS_PER_SKILL, SkillsStore, writeFileAtomic, type SkillBundleSnapshot, type EvalsFile, type LedgerFile, type RegistryRecord } from './store.ts'
 import {
-  bundledOfficialRegistry, defaultFetcher, fetchSkillDocument, fetchSkillFiles, indexedParts, isDiscoveryIndex, isPluginMarketplace, listSkillFiles, loadDiscovery,
-  loadJson, loadRegistry, loadRepository, marketplaceRepository, OFFICIAL_REGISTRY_ID, OFFICIAL_REGISTRY_URL, parseDiscovery, parseRegistry, REGISTRY_REFRESH_MS,
+  bundledOfficialRegistry, defaultFetcher, fetchSkillDocument, fetchSkillFiles, indexedParts, inspectSkillFiles, isDiscoveryIndex, isPluginMarketplace, loadDiscovery,
+  loadJson, loadRegistry, loadRepository, marketBudgetViolations, marketplaceRepository, OFFICIAL_REGISTRY_ID, OFFICIAL_REGISTRY_URL, parseDiscovery, parseRegistry, REGISTRY_REFRESH_MS,
   registryId, resolveIndexed, searchSkillsSh, skillMeta, SKILLS_SH_ID, SKILLS_SH_URL, skillsShAudits, skillsShSnapshot, type Fetcher, type SkillFile,
 } from './market.ts'
 import { detectSource, parseGithub } from './source-kind.ts'
@@ -2050,26 +2050,58 @@ export class SkillsService {
     return resolveIndexed({ origin: parts.origin, skill: parts.skill, name: parts.skill }, this.fetcher, signal)
   }
 
+  private buildMarketPreview(
+    registryId: string,
+    name: string,
+    content: string,
+    files: ReadonlyArray<{ path: string; bytes: number }>,
+    options?: { audits?: MarketPreview['audits']; homepage?: string; partial?: boolean; truncated?: boolean },
+  ): MarketPreview {
+    const violations = marketBudgetViolations(files)
+    return {
+      registryId,
+      name,
+      content,
+      files: files.slice(0, 200),
+      totalFiles: files.length,
+      totalBytes: files.reduce((sum, file) => sum + file.bytes, 0),
+      ...(options?.truncated === true ? { truncated: true } : {}),
+      ...(violations.length === 0 ? {} : { budgetViolations: violations }),
+      ...(options?.audits === undefined ? {} : { audits: options.audits }),
+      ...(options?.homepage === undefined ? {} : { homepage: options.homepage }),
+      ...(options?.partial === true ? { partial: true } : {}),
+    }
+  }
+
   async marketPreview(registry: string, name: string, signal?: AbortSignal): Promise<MarketPreview> {
     if (registry === SKILLS_SH_ID) {
       const audits = skillsShAudits(name, this.fetcher, signal)
       try {
         const entry = await this.indexedEntry(name, signal)
-        const [content, files] = await Promise.all([fetchSkillDocument(entry, '', this.fetcher, signal), listSkillFiles(entry, '', this.fetcher, signal)])
-        return { registryId: registry, name, content, files: files.slice(0, 200), totalBytes: files.reduce((sum, file) => sum + file.bytes, 0), audits: await audits, ...(entry.homepage === undefined ? {} : { homepage: entry.homepage }) }
+        const [content, inspected] = await Promise.all([fetchSkillDocument(entry, '', this.fetcher, signal), inspectSkillFiles(entry, '', this.fetcher, signal)])
+        return this.buildMarketPreview(registry, name, content, inspected.files, {
+          audits: await audits,
+          ...(entry.homepage === undefined ? {} : { homepage: entry.homepage }),
+          truncated: inspected.truncated,
+        })
       } catch (error) {
         if (signal?.aborted === true) throw error
         const snapshot = await skillsShSnapshot(name, this.fetcher, signal).catch(() => { throw error })
-        return {
-          registryId: registry, name, content: snapshot.find(file => file.path === 'SKILL.md')!.data.toString('utf8'),
-          files: snapshot.map(file => ({ path: file.path, bytes: file.data.byteLength })).slice(0, 200), totalBytes: snapshot.reduce((sum, file) => sum + file.data.byteLength, 0),
-          audits: await audits, partial: true, homepage: `${SKILLS_SH_URL}/${name}`,
-        }
+        return this.buildMarketPreview(
+          registry,
+          name,
+          snapshot.find(file => file.path === 'SKILL.md')!.data.toString('utf8'),
+          snapshot.map(file => ({ path: file.path, bytes: file.data.byteLength })),
+          { audits: await audits, partial: true, homepage: `${SKILLS_SH_URL}/${name}` },
+        )
       }
     }
     const { record, entry } = this.entry(registry, name)
-    const [content, files] = await Promise.all([fetchSkillDocument(entry, record.location, this.fetcher, signal), listSkillFiles(entry, record.location, this.fetcher, signal)])
-    return { registryId: registry, name, content, files: files.slice(0, 200), totalBytes: files.reduce((sum, file) => sum + file.bytes, 0), ...(entry.homepage === undefined ? {} : { homepage: entry.homepage }) }
+    const [content, inspected] = await Promise.all([fetchSkillDocument(entry, record.location, this.fetcher, signal), inspectSkillFiles(entry, record.location, this.fetcher, signal)])
+    return this.buildMarketPreview(registry, name, content, inspected.files, {
+      ...(entry.homepage === undefined ? {} : { homepage: entry.homepage }),
+      truncated: inspected.truncated,
+    })
   }
 
   async refreshMarket(ids?: readonly string[], signal?: AbortSignal): Promise<MarketView['registries']> {

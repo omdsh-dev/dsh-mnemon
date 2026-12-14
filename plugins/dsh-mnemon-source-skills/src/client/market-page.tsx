@@ -4,7 +4,7 @@ import {
   IconRefreshOutlineRegular, IconSearchOutlineRegular, Input, Switch, Tag,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { SearchField, SelectField, SidebarModal, useLocale } from 'dsh-mnemon/client'
-import type { MarketAudit, MarketItem, MarketPreview, MarketRegistry, MarketSearchResult, MarketView, SkillRootKind } from '../contracts.ts'
+import type { MarketAudit, MarketBudgetViolation, MarketItem, MarketPreview, MarketRegistry, MarketSearchResult, MarketView, SkillRootKind } from '../contracts.ts'
 import { splitFrontmatter } from '../fence.ts'
 import { localized as text, type MarketLocalePreference } from '../market-localization.ts'
 import { detectSource, type DetectedSource } from '../source-kind.ts'
@@ -33,6 +33,20 @@ function frontmatterField(content: string, key: string): string | undefined {
 
 const STATE_TONE = { installed: 'success', update: 'info', modified: 'warning', conflict: 'quiet', available: 'outline' } as const
 const SEARCH_DELAY_MS = 300
+const PREVIEW_FILE_LIMIT = 40
+
+function violationMessage(t: SkillsTranslate, violation: MarketBudgetViolation, truncated: boolean): string {
+  if (violation.kind === 'files') {
+    return t(truncated ? 'market.limit.filesAtLeast' : 'market.limit.files', { count: violation.actual, limit: violation.limit })
+  }
+  if (violation.kind === 'total-bytes') {
+    return t(truncated ? 'market.limit.totalBytesAtLeast' : 'market.limit.totalBytes', { size: size(violation.actual), limit: size(violation.limit) })
+  }
+  if (violation.path !== undefined) {
+    return t('market.limit.fileBytesPath', { path: violation.path, size: size(violation.actual), limit: size(violation.limit) })
+  }
+  return t('market.limit.fileBytes', { size: size(violation.actual), limit: size(violation.limit) })
+}
 
 function itemKey(item: MarketItem): string {
   return item.source.type === 'indexed' ? item.source.id : item.name
@@ -224,6 +238,11 @@ function MarketDetail(props: { context: SkillsPageContext; item: MarketItem; reg
     } catch (reason) { setError(errorText(reason)) } finally { setBusy(false) }
   }
   const canInstall = item.state === 'available' || item.state === 'update' || item.state === 'modified'
+  const violations = preview?.budgetViolations ?? []
+  const blockedByBudget = violations.length > 0
+  const totalFiles = preview === null ? 0 : preview.totalFiles ?? preview.files.length
+  const displayedFiles = preview === null ? [] : preview.files.slice(0, PREVIEW_FILE_LIMIT)
+  const truncated = preview?.truncated === true
   const body = preview === null ? undefined : splitFrontmatter(preview.content)?.body ?? preview.content
   const description = text(item.description, localePreference) || (preview === null ? '' : frontmatterField(preview.content, 'description') ?? '')
   const license = item.license ?? (preview === null ? undefined : frontmatterField(preview.content, 'license'))
@@ -237,10 +256,10 @@ function MarketDetail(props: { context: SkillsPageContext; item: MarketItem; reg
   const homepage = preview?.homepage ?? item.homepage
   return <SidebarModal wide title={text(item.title, localePreference) || item.name} description={description} busy={busy} onClose={props.onClose} footer={<>
     {error !== null && <span className={css.skFormError}>{error}</span>}
-    {item.state === 'available' && <SelectField size="sm" inline label={t('market.installTo')} value={root} onChange={setRoot} disabled={busy || roots.length === 0} options={roots.map(kind => ({ value: kind, label: t(`root.${kind}`) }))} />}
+    {item.state === 'available' && <SelectField size="sm" inline label={t('market.installTo')} value={root} onChange={setRoot} disabled={busy || roots.length === 0 || blockedByBudget} options={roots.map(kind => ({ value: kind, label: t(`root.${kind}`) }))} />}
     {item.skillKey !== undefined && <Button variant="ghost" onClick={() => { props.onClose(); context.navigate({ tab: 'skills', skillKey: item.skillKey! }) }}>{t('market.open')}</Button>}
     <Button variant="ghost" onClick={props.onClose}>{t('common.close')}</Button>
-    {canInstall && <Button variant="primary" disabled={busy || !context.writable || (item.state === 'available' && roots.length === 0) || (preview === null && previewError === null)} onClick={() => void install()}>
+    {canInstall && <Button variant="primary" disabled={busy || !context.writable || blockedByBudget || (item.state === 'available' && roots.length === 0) || (preview === null && previewError === null)} onClick={() => void install()}>
       {busy ? t('market.installing') : t(item.state === 'modified' ? 'market.overwrite' : item.state === 'update' ? 'market.update' : 'market.install')}
     </Button>}
   </>}>
@@ -255,9 +274,14 @@ function MarketDetail(props: { context: SkillsPageContext; item: MarketItem; reg
       {preview === null && previewError === null && <Busy label={t('common.loading')} />}
       {preview !== null && <>
         {preview.partial === true && <p className={css.skMuted}>{t('market.partial')}</p>}
-        {preview.files.length > 1 && <details className={css.skProblems}>
-          <summary>{t('market.files', { count: preview.files.length, size: size(preview.totalBytes) })}</summary>
-          <div className={css.skResources}>{preview.files.slice(0, 40).map(file => <code key={file.path}>{file.path}</code>)}</div>
+        {blockedByBudget && <div className={css.skMarketLimit} role="alert">
+          <strong>{t('market.limitExceeded')}</strong>
+          <ul>{violations.map(violation => <li key={violation.kind}>{violationMessage(t, violation, truncated)}</li>)}</ul>
+        </div>}
+        {(totalFiles > 1 || blockedByBudget) && <details className={css.skProblems}>
+          <summary>{t(truncated ? 'market.filesAtLeast' : 'market.files', { count: totalFiles, size: size(preview.totalBytes) })}</summary>
+          <div className={css.skResources}>{displayedFiles.map(file => <code key={file.path}>{file.path}</code>)}</div>
+          {totalFiles > displayedFiles.length && <p className={css.skMarketFilesNote}>{t(truncated ? 'market.filesShownAtLeast' : 'market.filesShown', { shown: displayedFiles.length, total: totalFiles })}</p>}
         </details>}
         <SkillMarkdown body={body ?? ''} />
       </>}
