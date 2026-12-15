@@ -301,7 +301,7 @@
   },
   {
     "name": "mnemon_runtime_memory",
-    "description": "Maintain compact hot memory injected into future turns. Capture only new, explicit, durable user-authored identity/preferences or compact rules needed for future work. Project records, one-off decisions, configuration/account snapshots, investigations and progress belong in Documents when substantial and writable; otherwise skip. A general request to remember does not change that destination; honor a user who explicitly chooses Runtime, USER.md or MEMORY.md, subject to existing permissions. Never copy, promote, or summarize evidence returned by Documents, Recall, or Related unless the user explicitly asks to save that exact evidence; answering a read question must stay read-only. add creates one independent fact; replace corrects or consolidates one uniquely matched entry; remove is only for an explicitly withdrawn, obsolete, or wrong entry. target=user is only for who the user is; target=memory is for compact user-stated rules needed for future work. Skip questions, guesses, assistant-authored claims, temporary progress, completed-work logs, raw dumps, secrets, rediscoverable facts, and skill-covered guidance. This tool exclusively writes runtime MEMORY.md and USER.md; capacity archival and compaction are automatic. Optional branches (git branch names, target=memory only) project an entry only in sessions on those branches: scope does not change capture eligibility; tag new branch-scoped entries with the git branch reported in the snapshot header, omit for cross-branch facts; on replace an empty list clears the scope, and an omitted list keeps the current scope.",
+    "description": "Apply the Runtime capture filter first. Only store eligible durable user-authored facts for future work. Project records go to Documents if substantial and writable, otherwise skip unless the user explicitly chooses Runtime. Skip duplicates, transient details and secrets. Save retrieved evidence only on explicit request for that exact evidence.",
     "parameters": {
       "type": "object",
       "properties": {
@@ -312,7 +312,7 @@
             "replace",
             "remove"
           ],
-          "description": "add (requires content), replace (requires old_text and content), or remove (requires old_text) one uniquely matched entry."
+          "description": "add requires content, replace requires old_text and content, remove requires old_text. Remove only withdrawn or proven obsolete/wrong entries."
         },
         "target": {
           "type": "string",
@@ -320,15 +320,15 @@
             "memory",
             "user"
           ],
-          "description": "user for user identity/preferences; memory for compact user-stated rules needed for future work, or an explicitly requested Runtime destination."
+          "description": "user for identity/preferences, memory for working rules."
         },
         "content": {
           "type": "string",
-          "description": "Required for action=add and action=replace. Compact non-empty entry text to store."
+          "description": "Required for action=add and action=replace. One self-contained fact."
         },
         "old_text": {
           "type": "string",
-          "description": "Required for action=replace and action=remove. Full content of the existing entry, or a unique substring (full-content match takes precedence within the selected target)."
+          "description": "Required for action=replace and action=remove. Full entry or unique substring, excluding metadata. Exact matches win."
         },
         "importance": {
           "type": "string",
@@ -337,14 +337,14 @@
             "normal",
             "low"
           ],
-          "description": "critical for explicit must/always/never rules; low for lower-priority eligible durable entries; normal by default. Importance does not make transient facts eligible."
+          "description": "critical for explicit must/always/never rules, normal by default. Low priority never qualifies transient facts."
         },
         "branches": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Optional git branch names restricting where a target=memory entry is injected. Omit for cross-branch facts; on replace an empty list clears the scope and an omitted list keeps it. For target=user, omit or pass []; non-empty branches are rejected."
+          "description": "Git branches for memory only. Omit for all branches on add. On replace omit to preserve scope or pass [] to clear."
         }
       },
       "required": [

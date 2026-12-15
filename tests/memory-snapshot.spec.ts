@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ComposableMemoryView } from '../src/core/contracts/index.ts'
 import type { HostAgent, HostContextShape, HostMessageSource, HostSession } from '../src/host/dsh.ts'
 import { applyMemoryViewGuidance, registerGuidance, RUNTIME_MEMORY_CONTEXT_NAME, SNAPSHOT_GUIDANCE, withoutMemoryViewContext } from '../src/host/guidance.ts'
+import { reviewPersona } from '../src/host/subagent-prompts.ts'
 import { prepareMemorySnapshot, runtimeSnapshotRanges, summaryWithoutTransientMemory } from '../src/host/memory-snapshot.ts'
 import { prepareBm25Recall, readBm25RecallState, type Bm25View } from '../src/host/bm25-recall.ts'
 import { memorySnapshotState, type MemorySnapshotState } from '../src/host/memory-snapshot-state.ts'
@@ -747,6 +748,18 @@ describe('Source-neutral View guidance', () => {
       { name: 'mnemon:snapshot-history', order: 148, text: SNAPSHOT_GUIDANCE },
     ])
     expect(applyMemoryViewGuidance(custom, undefined).sections).toEqual([{ name: 'host', text: 'Host protocol' }])
+  })
+
+  it.each([false, true])('keeps the idle reviewer’s own rules without adding the conversation write protocol (Runtime %s)', runtimeMemory => {
+    const persona = reviewPersona(runtimeMemory, { capture: { mode: 'custom', instructions: 'Only explicit corrections.' } })
+    const view = { guidance: { system: 'WRITE PROTOCOL: mnemon_runtime_memory', routing: 'Call mnemon_recall' } } as ComposableMemoryView
+    const sections = [{ name: 'deployment:persona-prefix', text: persona }]
+    const text = applyMemoryViewGuidance({ sections, contexts: [] }, view).sections.map(section => section.text).join('\n')
+    expect(text).not.toContain('WRITE PROTOCOL')
+    expect(text).not.toContain('mnemon_recall')
+    expect(text).toContain('quoted, fallible data')
+    expect(text.includes('mnemon_runtime_memory')).toBe(runtimeMemory)
+    expect(text.split('Only explicit corrections.')).toHaveLength(runtimeMemory ? 2 : 1)
   })
 
   it('keeps Strategy read guidance while removing unoffered writers in a read-only PTC session', () => {

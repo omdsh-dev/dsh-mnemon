@@ -23,7 +23,7 @@ Web profile 的 patch 通常是 `~/.dsh/profiles/web/cordis.patch.yml`。旧宿�
 | 任务 Agent | 任务 Agent 模型 | `taskAgentModel` |
 | 存储 | 存储范围、数据目录、排除工作区、备份与迁移；Git 同步开关 | `storageScope`、`dataDir`、`excludedWorkspaces`、`syncEnabled` |
 | 界面 | 记忆系统入口、回合记忆栏、存入记忆按钮 | `displayMode`、`conversationInteraction.turnBar`、`conversationInteraction.saveAction` |
-| 运行时记忆页面 | 用户画像范围；容量上限与维护预算 | `runtimeUserScope`、`runtimeMemory` |
+| 运行时记忆页面 | 用户画像范围、自动收集规则、容量上限与维护预算 | `runtimeUserScope`、`runtimeMemory` |
 | 项目档案页面 | 活跃档案容量上限 | `documents.limitBytes` |
 | 记忆空间页面 | 记忆 Provider、Mnemon Native 嵌入、空间策略与检索/超时参数 | `state/memory-providers.json` 中的 Provider 注册表；`embedding`、`persistenceStrategy`、`defaultRecallLimit`、`recallQuality`、`timeoutMs` |
 | 分层策略页面 | 任务 Agent 模型同步视图；空闲审查 | `taskAgentModel`；`idleReview` |
@@ -46,6 +46,7 @@ mnemon:
   timeoutMs: 10000
   defaultRecallLimit: 10
   runtimeMemory:
+    capture: { mode: concise } # concise | default | custom
     inheritToSubagents: false
     snapshotRefresh: on-change # on-change | session-start
     memoryLimitBytes: 10240
@@ -112,6 +113,8 @@ mnemon:
 | `store` | 未设置 | `[A-Za-z0-9][A-Za-z0-9_-]*` | 用于旧 Store 的兼容发现/首选提示；语义操作由 Memory Space 路由 |
 | `timeoutMs` | `10000` | 100–120000 ms | 单次 CLI 硬超时 |
 | `defaultRecallLimit` | `10` | 1–50 | 服务和 UI 默认召回条数；不同入口可能再收紧 |
+| `runtimeMemory.capture.mode` | `concise` | `concise` / `default` / `custom` | 选择对话与空闲审查共用的自动收集规则 |
+| `runtimeMemory.capture.instructions` | 未设置 | 最多 300 个字符 | 只在 `custom` 模式下发送给模型，此时必填且不能全为空白 |
 | `runtimeMemory.memoryLimitBytes` | `10240` | 1–1048576 字节 | 完整 `MEMORY.md` 投影的 UTF-8 字节上限 |
 | `runtimeMemory.userLimitBytes` | `4096` | 1–1048576 字节 | 完整 `USER.md` 投影的 UTF-8 字节上限 |
 | `runtimeMemory.bm25Recall` | `false` | 布尔 | 在 Layered 主对话实验性地匹配工作记忆和项目文档标题 |
@@ -174,6 +177,26 @@ Git 同步的默认提交者跟随 Host 在 `state/sync/git` 中解析的 Git �
 开关在调用派发时读取，对已有 View 和子 Agent 同样生效；不会撤销已经批准或正在执行的写入。开启时暂停闲时记忆整理，记忆系统会显示原因；关闭后，后续符合条件的回合可以重新调度整理。读取工具和用户明确发起的管理操作保持原行为。此设置约束 Mnemon 记忆工具，不是 Shell/文件系统写入、手动编辑、Git 同步或独立技能自动化的总权限开关，这些操作仍沿用各自的权限与确认机制。
 
 不会迁移或删除记忆数据。关闭开关或删除该配置字段即可恢复原流程。
+
+### 运行时记忆自动收集规则
+
+在**插件 → DSH Mnemon → 运行时记忆 → 自动收集规则**中选择模式，再点击**应用**。新安装和未配置此项的旧版本升级后都选用**精简**。
+
+| 模式 | 模型如何选取内容 |
+| --- | --- |
+| 精简（`concise`） | 优先记录会影响后续操作的明确约定，其次是对未来协作的明确偏好。每轮尽量只记一条，中文不超过 40 字。 |
+| 默认（`default`） | 也保留稳定的个人信息与偏好。每条一件事，中文尽量不超过 80 字。 |
+| 自定义（`custom`） | 用自己的话指定记录范围、排除项和写法。切回预设时保留已保存的规则，只有再次选择自定义后才使用。 |
+
+```yaml
+mnemon:
+  runtimeMemory:
+    capture:
+      mode: custom
+      instructions: "只记我明确提出的长期协作约定。每条一句，省略背景和操作步骤。"
+```
+
+两种预设都要求用用户的语言只写结论。条数和长度是模型目标，系统不会截断内容。精简模式下，如果本轮已有运行时记忆的成功写入回执，空闲审查会跳过运行时记忆，仍可审查项目档案。规则会发给模型，请勿填写敏感信息。规则只影响后续自动收集，不能开启已关闭的写入或空闲审查。手动编辑、已有条目和容量限制保持不变。删除 `capture` 即可恢复精简模式。
 
 ### 子 Agent 的 Runtime 记忆继承
 

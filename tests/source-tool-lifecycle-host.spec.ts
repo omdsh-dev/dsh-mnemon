@@ -346,6 +346,44 @@ it.each([false, true])('keeps the View tool list consistent with scoped visibili
 }, 30_000)
 
 
+it.each([false, true])('sends one capture preference with the Runtime writer, including without routing guidance (PTC %s)', async codeMode => {
+  const requests: string[] = []
+  const f = await harness(options => {
+    requests.push(JSON.stringify(options))
+    return 'Done.'
+  }, undefined, codeMode, {
+    runtimeMemory: { capture: { mode: 'custom', instructions: 'Only corrections.\nTestCaptureMarker' } },
+    routingGuidance: false, idleReview: { enabled: false },
+  })
+  try {
+    await f.turn('Check the first request.')
+    expect(requests[0]?.match(/TestCaptureMarker/gu)).toHaveLength(1)
+    expect(requests[0]).not.toContain('40 Chinese characters')
+    expect(JSON.stringify(f.session.snapshotEvents().filter(event => event.type === 'user/message'))).not.toContain('TestCaptureMarker')
+    f.live.swap(createRuntimeGraph({ ...f.config, runtimeMemory: { ...f.config.runtimeMemory, capture: { mode: 'concise' } } }, f.workspace, f.extensions))
+    await f.turn('Use the saved preset now.')
+    expect(requests[1]).toContain('40 Chinese characters')
+    expect(requests[1]).not.toContain('TestCaptureMarker')
+  } finally { await f.dispose() }
+}, 20_000)
+
+it.each(['concise', 'default', 'manual', 'read-only'] as const)('selects the active Runtime filter without disclosing an inactive rule (%s)', async mode => {
+  const requests: string[] = []
+  const f = await harness(options => { requests.push(JSON.stringify(options)); return 'Done.' }, undefined, false, {
+    ...(mode === 'manual' ? { memoryTopology: { layers: { runtime: { participation: { write: 'manual' } } } } } : {}),
+    writeEnabled: mode !== 'read-only',
+    runtimeMemory: { capture: { mode: mode === 'manual' || mode === 'read-only' ? 'custom' : mode, instructions: 'InactiveCaptureMarker' } },
+    idleReview: { enabled: false },
+  })
+  try {
+    await f.turn('Check the active filter.')
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).not.toContain('InactiveCaptureMarker')
+    expect(requests[0]?.includes('40 Chinese characters')).toBe(mode === 'concise')
+    expect(requests[0]?.includes('80 Chinese characters')).toBe(mode === 'default')
+  } finally { await f.dispose() }
+}, 20_000)
+
 it('delivers the conservative Layered protocol and still honors an explicit Runtime destination (#655)', async () => {
   let calls = 0
   const f = await harness(options => {

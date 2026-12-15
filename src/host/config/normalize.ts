@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path'
 import { resolveEmbedding, resolvePersistenceStrategy, resolveRecallQuality } from 'dsh-mnemon-source-memory-spaces'
 import { MEMORY_SPACE_ID_PATTERN } from 'dsh-mnemon-source-memory-spaces/contracts'
 import { normalizeDisplayMode } from '../display-mode.ts'
+import { DEFAULT_RUNTIME_CAPTURE_MODE } from '../protocol.ts'
 import type {
   Config as SharedConfig,
   CustomPackConfig as SharedCustomPackConfig,
@@ -39,7 +40,7 @@ import {
   MIN_TIMEOUT_MS,
 } from './defaults.ts'
 import { isUserHomePath } from './paths.ts'
-import { IdleReviewSchema, SkillsConfig, validateMemoryViewPreferences } from './schema.ts'
+import { IdleReviewSchema, RuntimeCaptureSchema, SkillsConfig, validateMemoryViewPreferences } from './schema.ts'
 
 export { normalizeDisplayMode }
 export { resolveEmbedding, resolvePersistenceStrategy, resolveRecallQuality }
@@ -160,6 +161,7 @@ function resolveRuntimeMemory(value: RuntimeMemoryConfig | undefined): SharedRes
     throw new Error('dsh-mnemon: Runtime snapshotRefresh must be "on-change" or "session-start"')
   }
   return {
+    capture: RuntimeCaptureSchema(value?.capture ?? { mode: DEFAULT_RUNTIME_CAPTURE_MODE }),
     bm25Recall,
     indexPush,
     deferLowPriority,

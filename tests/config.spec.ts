@@ -10,6 +10,22 @@ import { mainStrategyTypeId, withMainStrategy } from '../src/host/main-strategy.
 afterEach(() => vi.unstubAllEnvs())
 
 describe('Mnemon config and resolution', () => {
+  it('starts with concise capture and validates the selected mode and rules together', () => {
+    for (const config of [{}, { runtimeMemory: { userLimitBytes: 8192 } }]) {
+      expect(resolveConfig(config).runtimeMemory.capture).toEqual({ mode: 'concise' })
+      expect(Config(config).runtimeMemory?.capture).toEqual({ mode: 'concise' })
+    }
+    for (const mode of ['concise', 'default', 'custom'] as const) {
+      const capture = { mode, instructions: '  Only corrections.  ' }
+      expect(resolveConfig({ runtimeMemory: { capture } }).runtimeMemory.capture).toEqual({ mode, instructions: 'Only corrections.' })
+    }
+    for (const capture of [{}, { mode: 'bad' }, { mode: 'custom' }, { mode: 'custom', instructions: '  ' },
+      { mode: 'custom', instructions: false }, { mode: 'custom', instructions: 'a\0b' }, { mode: 'custom', instructions: 'x'.repeat(301) }]) {
+      expect(() => resolveConfig({ runtimeMemory: { capture } } as never)).toThrow()
+      expect(() => Config({ runtimeMemory: { capture } } as never)).toThrow()
+    }
+  })
+
   it('keeps low-priority Runtime projection deferral opt-in and validates it (#364)', () => {
     expect(resolveConfig({}).runtimeMemory.deferLowPriority).toBe(false)
     expect(resolveConfig({ runtimeMemory: { deferLowPriority: true } }).runtimeMemory.deferLowPriority).toBe(true)
@@ -244,6 +260,7 @@ describe('Mnemon config and resolution', () => {
         maintenanceMaxTokens: 32_768,
       },
     }).runtimeMemory).toEqual({
+      capture: { mode: 'concise' },
       bm25Recall: false,
       indexPush: false,
       deferLowPriority: false,

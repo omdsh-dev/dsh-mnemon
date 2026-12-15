@@ -405,7 +405,7 @@ const INTERACTION_PATHS: string[][] = [
 
 const UI_FIELDS = ['turnBar', 'saveAction']
 const SKILLS_FIELDS = [...Object.keys(DEFAULT_SKILLS_CONFIG), 'dshHome', 'agentsHome', 'skillRoots']
-const RUNTIME_MEMORY_FIELDS = ['bm25Recall', 'indexPush', 'deferLowPriority', 'inheritToSubagents', 'snapshotRefresh', 'memoryLimitBytes', 'userLimitBytes', 'maintenanceMaxTokens']
+const RUNTIME_MEMORY_FIELDS = ['capture', 'bm25Recall', 'indexPush', 'deferLowPriority', 'inheritToSubagents', 'snapshotRefresh', 'memoryLimitBytes', 'userLimitBytes', 'maintenanceMaxTokens']
 const MEMORY_LAYER_ID = /^[a-z][a-z0-9-]{0,127}$/u
 
 function namespaceOf(payload: Record<string, unknown>): string {
@@ -475,7 +475,7 @@ export function createSettingsHandler(settings: HostSettingsService, credentials
         if (namespace === MNEMON_SETTINGS_NAMESPACE && path[0] === 'runtimeMemory') {
           if (path.length === 2 && (op.value === undefined || op.value === null)) throw new Error(`runtimeMemory.${path[1]} requires a value`)
           const update = path.length === 1 ? requirePayloadObject(op.value) : { [path[1]!]: op.value }
-          RuntimeMemorySchema(update as never)
+          RuntimeMemorySchema({ ...update } as never)
         }
         if (namespace === MNEMON_SKILLS_SETTINGS_NAMESPACE && path[0] === 'skillRoots') {
           requirePayloadObject(op.value)

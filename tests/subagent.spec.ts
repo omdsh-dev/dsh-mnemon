@@ -2291,7 +2291,7 @@ describe('What delegated children read', () => {
           completion: 'da579cc2e8e037142c48a612bb1f84e57da855a0701f4393fa6cc3c13eaf22ca', task: 'd3bc8fd4ade16995f03ec1256db7ed61b2e5949f037517d883d27bb3218783b8' },
       ],
       'review through spawn': [
-        { label: 'Mnemon idle checkpoint review', persona: '0557258a9e2fe882869bcdc5165c0bdade2020d811a292f8940e9703202c2fcd',
+        { label: 'Mnemon idle checkpoint review', persona: '76d6960825d2bf45821d76933bea411e3a318a391e6e155803c7e8d7e736577d',
           completion: '987bc84a080d1b0e6b5a65511c1ffe2ecade477576daf679bca04fc53d1b4a47', task: '970af4c615d54aecdb62770ba4e1548982ff945e8c44d1a3eee301e848c99715' },
       ],
       'review through spawn without runtime memory': [
@@ -2299,7 +2299,7 @@ describe('What delegated children read', () => {
           completion: '987bc84a080d1b0e6b5a65511c1ffe2ecade477576daf679bca04fc53d1b4a47', task: '970af4c615d54aecdb62770ba4e1548982ff945e8c44d1a3eee301e848c99715' },
       ],
       'review through fork': [
-        { label: 'Mnemon idle checkpoint review', persona: 'b5b2550f1c6a2930288dbd0d495daf54ea8dfb8e433b05b1c59fb198015a4ec7',
+        { label: 'Mnemon idle checkpoint review', persona: '4b12a2c7988fe8990a5e4b9139a171f159213626be79961f6da464f4b6e13a2a',
           completion: '987bc84a080d1b0e6b5a65511c1ffe2ecade477576daf679bca04fc53d1b4a47', task: 'd9ea7e7313d5f106117fa055829b396755f497c0b2636f48eb3008eb0b0178f9' },
       ],
       'review through fork without runtime memory': [
