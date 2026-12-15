@@ -347,23 +347,39 @@ it.each([false, true])('keeps the View tool list consistent with scoped visibili
 
 
 it.each([false, true])('sends one capture preference with the Runtime writer, including without routing guidance (PTC %s)', async codeMode => {
-  const requests: string[] = []
+  const requests: GenerateOptions[] = []
+  // DSH 0.2 replaces the system prompt. DSH 0.3 replays history and appends section updates.
+  const latestSystem = (request: GenerateOptions) => request.system ?? JSON.stringify(request.messages.findLast(message => message.role === 'system'))
+  const instructions = 'Only corrections.\nTestCaptureMarker {{saved_rule}}'
   const f = await harness(options => {
-    requests.push(JSON.stringify(options))
+    requests.push(options)
     return 'Done.'
   }, undefined, codeMode, {
-    runtimeMemory: { capture: { mode: 'custom', instructions: 'Only corrections.\nTestCaptureMarker' } },
+    runtimeMemory: { capture: { mode: 'custom', instructions } },
     routingGuidance: false, idleReview: { enabled: false },
   })
   try {
     await f.turn('Check the first request.')
-    expect(requests[0]?.match(/TestCaptureMarker/gu)).toHaveLength(1)
-    expect(requests[0]).not.toContain('40 Chinese characters')
+    expect(requests).toHaveLength(1)
+    expect(JSON.stringify(requests[0]).match(/TestCaptureMarker/gu)).toHaveLength(1)
+    expect(latestSystem(requests[0]!)).not.toContain('40 Chinese characters')
     expect(JSON.stringify(f.session.snapshotEvents().filter(event => event.type === 'user/message'))).not.toContain('TestCaptureMarker')
-    f.live.swap(createRuntimeGraph({ ...f.config, runtimeMemory: { ...f.config.runtimeMemory, capture: { mode: 'concise' } } }, f.workspace, f.extensions))
+    const preset = { ...f.config, runtimeMemory: { ...f.config.runtimeMemory, capture: { mode: 'concise' as const, instructions } } }
+    f.live.swap(createRuntimeGraph(preset, f.workspace, f.extensions))
     await f.turn('Use the saved preset now.')
-    expect(requests[1]).toContain('40 Chinese characters')
-    expect(requests[1]).not.toContain('TestCaptureMarker')
+    const replacement = latestSystem(requests[1]!)
+    expect(replacement).toContain('40 Chinese characters')
+    expect(replacement).not.toContain('TestCaptureMarker')
+    if (JSON.stringify(requests[1]).includes('TestCaptureMarker')) {
+      expect(replacement).toContain('replaces the earlier instructions from mnemon:runtime-capture')
+    }
+    f.live.swap(createRuntimeGraph({ ...preset, writeEnabled: false }, f.workspace, f.extensions))
+    await f.turn('Check the read-only request.')
+    const disabled = latestSystem(requests[2]!)
+    expect(disabled).not.toContain('Runtime auto-capture')
+    if (JSON.stringify(requests[2]).includes('40 Chinese characters')) {
+      expect(disabled).toContain('earlier instructions from mnemon:runtime-capture no longer apply')
+    }
   } finally { await f.dispose() }
 }, 20_000)
 

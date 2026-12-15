@@ -114,7 +114,7 @@ mnemon:
 | `timeoutMs` | `10000` | 100–120000 ms | 单次 CLI 硬超时 |
 | `defaultRecallLimit` | `10` | 1–50 | 服务和 UI 默认召回条数；不同入口可能再收紧 |
 | `runtimeMemory.capture.mode` | `concise` | `concise` / `default` / `custom` | 选择对话与空闲审查共用的自动收集规则 |
-| `runtimeMemory.capture.instructions` | 未设置 | 最多 300 个字符 | 只在 `custom` 模式下发送给模型，此时必填且不能全为空白 |
+| `runtimeMemory.capture.instructions` | 未设置 | 最多 300 个字符 | 只在 `custom` 模式下生效，此时必填且不能全为空白 |
 | `runtimeMemory.memoryLimitBytes` | `10240` | 1–1048576 字节 | 完整 `MEMORY.md` 投影的 UTF-8 字节上限 |
 | `runtimeMemory.userLimitBytes` | `4096` | 1–1048576 字节 | 完整 `USER.md` 投影的 UTF-8 字节上限 |
 | `runtimeMemory.bm25Recall` | `false` | 布尔 | 在 Layered 主对话实验性地匹配工作记忆和项目文档标题 |
@@ -196,7 +196,9 @@ mnemon:
       instructions: "只记我明确提出的长期协作约定。每条一句，省略背景和操作步骤。"
 ```
 
-两种预设都要求用用户的语言只写结论。条数和长度是模型目标，系统不会截断内容。精简模式下，如果本轮已有运行时记忆的成功写入回执，空闲审查会跳过运行时记忆，仍可审查项目档案。规则会发给模型，请勿填写敏感信息。规则只影响后续自动收集，不能开启已关闭的写入或空闲审查。手动编辑、已有条目和容量限制保持不变。删除 `capture` 即可恢复精简模式。
+两种预设都要求用用户的语言只写结论。条数和长度是模型目标，系统不会截断内容。精简模式下，如果本轮已有运行时记忆的成功写入回执，空闲审查会跳过运行时记忆，仍可审查项目档案。
+
+自定义规则会发给模型，请勿填写敏感信息。切换模式会替换当前规则，DSH 0.3 仍可能在同一会话的历史消息中保留先前的规则。规则只影响后续自动收集，不能开启已关闭的写入或空闲审查。手动编辑、已有条目和容量限制保持不变。删除 `capture` 即可恢复精简模式。
 
 ### 子 Agent 的 Runtime 记忆继承
 

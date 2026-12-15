@@ -114,7 +114,7 @@ mnemon:
 | `timeoutMs` | `10000` | 100–120000 ms | Hard timeout for a single CLI call |
 | `defaultRecallLimit` | `10` | 1–50 | Default recall count for the service and UI; individual entry points may impose a lower limit |
 | `runtimeMemory.capture.mode` | `concise` | `concise` / `default` / `custom` | Selects the automatic capture rules for conversations and idle reviews |
-| `runtimeMemory.capture.instructions` | Unset | Up to 300 characters | Only sent to the model in `custom` mode, which requires nonblank text |
+| `runtimeMemory.capture.instructions` | Unset | Up to 300 characters | Active only in `custom` mode, which requires nonblank text |
 | `runtimeMemory.memoryLimitBytes` | `10240` | 1–1048576 bytes | UTF-8 byte limit for the complete `MEMORY.md` projection |
 | `runtimeMemory.userLimitBytes` | `4096` | 1–1048576 bytes | UTF-8 byte limit for the complete `USER.md` projection |
 | `runtimeMemory.bm25Recall` | `false` | boolean | Experimental automatic matching of working memories and project Document titles in Layered conversations |
@@ -196,7 +196,9 @@ mnemon:
       instructions: "Keep only standing collaboration rules I explicitly state. Use one sentence and omit background and steps."
 ```
 
-Both presets ask for the conclusion in the user's language. Counts and lengths guide the model. The host never truncates entries to meet them. In Concise mode, a confirmed Runtime write during a turn keeps idle review from writing to Runtime again for that turn. Document review remains available. Keep sensitive details out of rules sent to the model. These rules affect future automatic capture only. They cannot enable disabled writes or idle review. Existing entries, manual edits and capacity limits stay unchanged. Remove `capture` to restore Concise.
+Both presets ask for the conclusion in the user's language. Counts and lengths guide the model. The host never truncates entries to meet them. In Concise mode, a confirmed Runtime write during a turn keeps idle review from writing to Runtime again for that turn. Document review remains available.
+
+Custom rules go to the model. Keep sensitive details out of them. Switching modes replaces the active rule. DSH 0.3 may still include earlier rules in the same session's history. These rules affect future automatic capture only. They cannot enable disabled writes or idle review. Existing entries, manual edits and capacity limits stay unchanged. Remove `capture` to restore Concise.
 
 ### Subagent Runtime inheritance
 

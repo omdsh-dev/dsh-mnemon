@@ -29,21 +29,26 @@ export function withoutMemoryViewContext<T extends { contexts: Array<{ name: str
 }
 
 export function applyMemoryViewGuidance<T extends { sections: Array<{ name: string; text: string }>; contexts: Array<{ name: string; text: string }> }>(assembly: T, view: ComposableMemoryView | undefined, routingEnabled = true, agent?: HostAgent, graph?: MnemonRuntimeGraph): T {
-  if (view === undefined) return withoutMemoryViewContext({ ...assembly, sections: assembly.sections.filter(section => section.name !== 'mnemon:snapshot-history' && section.name !== CAPTURE_SECTION_NAME) })
+  // DSH 0.3 retains omitted sections. An empty section withdraws the prior rule and renders nothing on 0.2.
+  const capture = { name: CAPTURE_SECTION_NAME, order: 149, text: '' }
+  if (view === undefined) {
+    const sections = assembly.sections.filter(section => section.name !== 'mnemon:snapshot-history' && section.name !== CAPTURE_SECTION_NAME)
+    return withoutMemoryViewContext({ ...assembly, sections: [...sections, capture] })
+  }
   const sections = assembly.sections.filter(section => ![GUIDANCE_SECTION_NAME, STRATEGY_SECTION_NAME, CAPTURE_SECTION_NAME, 'mnemon:runtime-memory-protocol', 'mnemon:snapshot-history'].includes(section.name))
   const memorySections: Array<{ name: string; order: number; text: string }> = [
     { name: 'mnemon:snapshot-history', order: 148, text: SNAPSHOT_GUIDANCE },
   ]
   const review = sections.some(section => section.name === 'deployment:persona-prefix' && section.text.startsWith(REVIEW_PERSONA_PREFIX))
-  if (review) {
-    memorySections.push({ name: STRATEGY_SECTION_NAME, order: 149, text: READ_ONLY_SYSTEM })
-  } else {
-    const readOnly = readOnlyPtcMemory(agent)
-    if (view.guidance?.system) memorySections.push({ name: STRATEGY_SECTION_NAME, order: 149, text: scopedInstruction(view.guidance.system, readOnly, READ_ONLY_SYSTEM) })
-    if (!readOnly && graph && offersRuntimeWrite(graph, view, agent)) {
-      memorySections.push({ name: CAPTURE_SECTION_NAME, order: 149, text: runtimeCaptureGuidance(graph.config.runtimeMemory.capture) })
-    }
-    if (routingEnabled) memorySections.push({ name: GUIDANCE_SECTION_NAME, order: ROUTING_SECTION_ORDER, text: scopedInstruction(view.guidance?.routing ?? ROUTING_GUIDANCE, readOnly, READ_ONLY_ROUTING) })
+  const readOnly = review || readOnlyPtcMemory(agent)
+  const strategy = review ? READ_ONLY_SYSTEM : view.guidance?.system
+  if (strategy) memorySections.push({ name: STRATEGY_SECTION_NAME, order: 149, text: scopedInstruction(strategy, readOnly, READ_ONLY_SYSTEM) })
+  if (!readOnly && graph && offersRuntimeWrite(graph, view, agent)) {
+    capture.text = runtimeCaptureGuidance(graph.config.runtimeMemory.capture)
+  }
+  memorySections.push(capture)
+  if (!review && routingEnabled) {
+    memorySections.push({ name: GUIDANCE_SECTION_NAME, order: ROUTING_SECTION_ORDER, text: scopedInstruction(view.guidance?.routing ?? ROUTING_GUIDANCE, readOnly, READ_ONLY_ROUTING) })
   }
   return withoutMemoryViewContext({ ...assembly, sections: [...sections, ...memorySections] })
 }

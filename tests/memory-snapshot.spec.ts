@@ -733,11 +733,13 @@ describe('Source-neutral View guidance', () => {
       contexts: [{ name: RUNTIME_MEMORY_CONTEXT_NAME, text: 'stale context' }],
     }
     const selected = { guidance: { system: 'Trusted instruction {{model}}', routing: 'Selected routing' } } as ComposableMemoryView
+    const inactiveCapture = { name: 'mnemon:runtime-capture', order: 149, text: '' }
     const result = applyMemoryViewGuidance(assembly, selected)
     expect(result.sections).toEqual([
       { name: 'host', text: 'Host protocol' },
       { name: 'mnemon:snapshot-history', order: 148, text: SNAPSHOT_GUIDANCE },
       { name: 'mnemon:strategy', order: 149, text: 'Trusted instruction {{model}}' },
+      inactiveCapture,
       { name: 'mnemon:routing', order: 150, text: 'Selected routing' },
     ])
     expect(result.contexts).toEqual([])
@@ -746,8 +748,9 @@ describe('Source-neutral View guidance', () => {
     expect(custom.sections).toEqual([
       { name: 'host', text: 'Host protocol' },
       { name: 'mnemon:snapshot-history', order: 148, text: SNAPSHOT_GUIDANCE },
+      inactiveCapture,
     ])
-    expect(applyMemoryViewGuidance(custom, undefined).sections).toEqual([{ name: 'host', text: 'Host protocol' }])
+    expect(applyMemoryViewGuidance(custom, undefined).sections).toEqual([{ name: 'host', text: 'Host protocol' }, inactiveCapture])
   })
 
   it.each([false, true])('keeps the idle reviewer’s own rules without adding the conversation write protocol (Runtime %s)', runtimeMemory => {
