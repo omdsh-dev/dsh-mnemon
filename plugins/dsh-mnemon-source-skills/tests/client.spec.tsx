@@ -1820,4 +1820,85 @@ describe('model pickers', () => {
     fireEvent.click(screen.getByRole('tab', { name: new RegExp(`^${t('tab.trash')}`, 'u') }))
     expect(await screen.findByText(t('trash.mergedInto', { name: 'release-notes' }))).not.toBeNull()
   })
+
+  it.each([true, false])('shows real file totals, disables install for over-budget market skills, and keeps within-budget installs enabled when writable=%s (#839)', async writable => {
+    const oversizedFiles = Array.from({ length: 200 }, (_, index) => ({
+      path: index === 0 ? 'SKILL.md' : `templates/slide-${String(index).padStart(4, '0')}.txt`,
+      bytes: 120,
+    }))
+    const marketManagement: typeof management = {
+      ...management,
+      async read(operation, input) {
+        if (operation === 'market') {
+          return {
+            revision: 'market-rev',
+            value: {
+              registries: [{ id: 'team', kind: 'catalog', location: '/tmp/catalog.json', builtin: false, enabled: true, name: 'Team Catalog', entries: 2 }],
+              categories: [],
+              stale: [],
+              items: [
+                { name: 'oversized-deck', description: 'Oversized skill.', source: { type: 'path', path: 'skills/oversized-deck' }, registryId: 'team', state: 'available' },
+                { name: 'small-helper', description: 'Small skill.', source: { type: 'path', path: 'skills/small-helper' }, registryId: 'team', state: 'available' },
+              ],
+            },
+          }
+        }
+        if (operation === 'market-preview') {
+          const name = (input as { name?: string })?.name
+          if (name === 'oversized-deck') {
+            return {
+              revision: 'market-rev',
+              value: {
+                registryId: 'team',
+                name: 'oversized-deck',
+                content: '---\nname: oversized-deck\ndescription: Oversized skill.\n---\n\n# oversized-deck\n',
+                files: oversizedFiles,
+                totalFiles: 350,
+                totalBytes: 15 * 1024 * 1024,
+                budgetViolations: [
+                  { kind: 'files', actual: 350, limit: 300 },
+                  { kind: 'total-bytes', actual: 15 * 1024 * 1024, limit: 12 * 1024 * 1024 },
+                ],
+              },
+            }
+          }
+          return {
+            revision: 'market-rev',
+            value: {
+              registryId: 'team',
+              name: 'small-helper',
+              content: '---\nname: small-helper\ndescription: Small skill.\n---\n\n# small-helper\n',
+              files: [{ path: 'SKILL.md', bytes: 80 }, { path: 'guide.md', bytes: 120 }],
+              totalFiles: 2,
+              totalBytes: 200,
+            },
+          }
+        }
+        return management.read(operation, input)
+      },
+    }
+    render(<SkillsSourcePage sourceTypeId="skills" sourceInstanceKey="source:skills" sourceInstances={[]} locale="en" writable={writable} management={marketManagement} />)
+    fireEvent.click(await screen.findByRole('tab', { name: new RegExp(`^${t('tab.market')}`, 'u') }))
+
+    fireEvent.click(await screen.findByRole('button', { name: t('market.preview', { name: 'oversized-deck' }) }))
+    const oversizedDialog = await screen.findByRole('dialog', { name: 'oversized-deck' })
+    const alert = await within(oversizedDialog).findByRole('alert')
+    expect(alert.textContent).toContain(t('market.limitExceeded'))
+    expect(alert.textContent).toContain(t('market.limit.files', { count: 350, limit: 300 }))
+    expect(alert.textContent).toContain(t('market.limit.totalBytes', { size: '15.0 MB', limit: '12.0 MB' }))
+    expect(oversizedDialog.textContent).toContain(t('market.files', { count: 350, size: '15.0 MB' }))
+    expect(oversizedDialog.textContent).toContain(t('market.filesShown', { shown: 40, total: 350 }))
+    expect((within(oversizedDialog).getByRole('button', { name: t('market.install') }) as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.click(within(oversizedDialog).getAllByRole('button', { name: t('common.close') }).at(-1)!)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    fireEvent.click(await screen.findByRole('button', { name: t('market.preview', { name: 'small-helper' }) }))
+    const smallDialog = await screen.findByRole('dialog', { name: 'small-helper' })
+    await within(smallDialog).findByText(t('market.files', { count: 2, size: '200 B' }))
+    expect(within(smallDialog).queryByRole('alert')).toBeNull()
+    await waitFor(() => {
+      expect((within(smallDialog).getByRole('button', { name: t('market.install') }) as HTMLButtonElement).disabled).toBe(!writable)
+    })
+  })
 })

@@ -132,8 +132,8 @@ The market reads skills from **sources**, each one way skills are already publis
 
 - **Search** filters your sources and, below them, shows what skills.sh found, each with its repository and install count.
 - **Sources** opens the **Market sources** section in Skills settings (or the Sources dialog when mounted standalone), listing each source with its kind, skill count and status or error, a switch, **Refresh**, **Remove**, and **Add a source** for `owner/repo`, a github.com or skills.sh link, a site's address, or a JSON file's URL or path. Pasting any of those into the Market search box also offers to add it in one click.
-- **Preview** shows the `SKILL.md`, its files, license and source, and for a skill skills.sh reviewed, the **Security review** of each reviewer (pass, warning or fail, worst first).
-- **Install** writes the skill to the root you choose. Files come from the skill's own repository or site, complete, bounded in size and number, with every path kept inside the skill folder; a site's artifact must match its published SHA-256 digest. The install is recorded, so the market can offer an update, and it says when a local edit would be replaced.
+- **Preview** shows the `SKILL.md`, total file count and size (listing up to the first 40 paths in the expandable preview), license and source, any install limit warning before installation, and for a skill skills.sh reviewed, the **Security review** of each reviewer (pass, warning or fail, worst first).
+- **Install** writes the skill to the root you choose. Files come from the skill's own repository or site, complete, bounded to at most 300 files, 12 MiB total, and 4 MiB per file, with every path kept inside the skill folder; a site's artifact must match its published SHA-256 digest. Skills that exceed these limits cannot be installed and explain which limits are exceeded in Preview. The install is recorded, so the market can offer an update, and it says when a local edit would be replaced.
 
 | A preview with its security reviews | Sources |
 |---|---|

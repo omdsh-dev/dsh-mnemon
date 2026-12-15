@@ -623,12 +623,22 @@ export interface MarketAudit {
   risk?: string
 }
 
+export interface MarketBudgetViolation {
+  kind: 'files' | 'total-bytes' | 'file-bytes'
+  actual: number
+  limit: number
+  path?: string
+}
+
 export interface MarketPreview {
   registryId: string
   name: string
   content: string
   files: Array<{ path: string; bytes: number }>
+  totalFiles?: number
   totalBytes: number
+  truncated?: boolean
+  budgetViolations?: MarketBudgetViolation[]
   audits?: MarketAudit[]
   homepage?: string
   partial?: boolean

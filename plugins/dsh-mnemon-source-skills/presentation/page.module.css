@@ -559,6 +559,10 @@
 .skMarketCard > footer { display: flex; min-height: 42px; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px 10px 14px; }
 .skMarketCard > footer > span { min-width: 0; overflow: hidden; color: var(--mn-faint); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .skMarketDetail { display: grid; gap: 12px; }
+.skMarketLimit { display: grid; gap: 4px; margin: 0; padding: 10px 12px; border-radius: var(--dsw-radius-md); color: var(--mn-danger); background: color-mix(in srgb, var(--mn-danger) 8%, transparent); font-size: 12px; line-height: 18px; }
+.skMarketLimit strong { font-weight: 500; }
+.skMarketLimit ul { display: grid; gap: 2px; margin: 0; padding-left: 16px; }
+.skMarketFilesNote { margin: 8px 0 0; color: var(--mn-faint); font-size: 11px; line-height: 16px; }
 .skInline { display: flex; align-items: center; gap: 8px; }
 .skInline > :first-child { min-width: 0; flex: 1; }
 

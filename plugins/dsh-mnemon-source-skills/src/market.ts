@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
 import { readArchive } from './archive.ts'
-import type { LocalizedText, MarketAudit, MarketEntry, MarketRegistryFile, MarketSource } from './contracts.ts'
+import type { LocalizedText, MarketAudit, MarketBudgetViolation, MarketEntry, MarketRegistryFile, MarketSource } from './contracts.ts'
 import { isSkillName, splitFrontmatter } from './frontmatter.ts'
 import { githubUrl, parseGithub } from './source-kind.ts'
 import official from '../market/official.json' with { type: 'json' }
@@ -21,6 +21,7 @@ export const DISCOVERY_SCHEMA = 'https://schemas.agentskills.io/discovery/0.2.0/
 const MAX_REGISTRY_BYTES = 2 * 1024 * 1024
 const MAX_ENTRIES = 1_000
 const MAX_FILES = 300
+const MAX_PREVIEW_SCAN_FILES = 50_000
 const MAX_FILE_BYTES = 4 * 1024 * 1024
 const MAX_SKILL_BYTES_TOTAL = 12 * 1024 * 1024
 const MAX_REPOSITORY_SKILLS = 300
@@ -270,12 +271,12 @@ async function repositoryTree(fetcher: Fetcher, repo: string, ref: string, signa
   return tree
 }
 
-async function githubTree(fetcher: Fetcher, repo: string, ref: string, prefix: string, signal?: AbortSignal): Promise<GithubTreeEntry[]> {
+async function githubTree(fetcher: Fetcher, repo: string, ref: string, prefix: string, signal?: AbortSignal): Promise<{ files: GithubTreeEntry[]; truncated: boolean }> {
   const tree = await repositoryTree(fetcher, repo, ref, signal)
   const base = prefix === '' ? '' : prefix + '/'
   const files = tree.tree.filter(entry => entry.type === 'blob' && entry.path.startsWith(base))
   if (files.length === 0 && tree.truncated) throw new Error(`${repo} is too large to list; use a registry entry with a direct url`)
-  return files
+  return { files, truncated: tree.truncated }
 }
 
 const SKIPPED_FOLDERS = new Set(['node_modules', '.git', 'dist', 'build', 'fixtures', '__fixtures__', 'test', 'tests', '__tests__', 'vendor'])
@@ -433,11 +434,32 @@ export function marketplaceRepository(url: string): string | undefined {
   return github === undefined ? undefined : githubUrl({ repo: github.repo, ...(github.ref === undefined ? {} : { ref: github.ref }), path: '' })
 }
 
-function checkBudget(files: ReadonlyArray<{ bytes: number }>): void {
-  if (files.length > MAX_FILES) throw new Error(`the skill has more than ${MAX_FILES} files`)
+export function marketBudgetViolations(files: ReadonlyArray<{ path?: string; bytes: number }>): MarketBudgetViolation[] {
+  const violations: MarketBudgetViolation[] = []
+  if (files.length > MAX_FILES) violations.push({ kind: 'files', actual: files.length, limit: MAX_FILES })
   const total = files.reduce((sum, file) => sum + file.bytes, 0)
-  if (total > MAX_SKILL_BYTES_TOTAL) throw new Error(`the skill is larger than ${MAX_SKILL_BYTES_TOTAL} bytes`)
-  if (files.some(file => file.bytes > MAX_FILE_BYTES)) throw new Error(`a file of the skill is larger than ${MAX_FILE_BYTES} bytes`)
+  if (total > MAX_SKILL_BYTES_TOTAL) violations.push({ kind: 'total-bytes', actual: total, limit: MAX_SKILL_BYTES_TOTAL })
+  let largest: { path?: string; bytes: number } | undefined
+  for (const file of files) {
+    if (file.bytes > MAX_FILE_BYTES && (largest === undefined || file.bytes > largest.bytes)) largest = file
+  }
+  if (largest !== undefined) {
+    violations.push({
+      kind: 'file-bytes',
+      actual: largest.bytes,
+      limit: MAX_FILE_BYTES,
+      ...(largest.path === undefined ? {} : { path: largest.path }),
+    })
+  }
+  return violations
+}
+
+function checkBudget(files: ReadonlyArray<{ path?: string; bytes: number }>): void {
+  const violation = marketBudgetViolations(files)[0]
+  if (violation === undefined) return
+  if (violation.kind === 'files') throw new Error(`the skill has more than ${violation.limit} files`)
+  if (violation.kind === 'total-bytes') throw new Error(`the skill is larger than ${violation.limit} bytes`)
+  throw new Error(`a file of the skill is larger than ${violation.limit} bytes`)
 }
 
 function localRoot(entry: MarketEntry & { source: { type: 'path' } }, registryLocation: string): string {
@@ -446,21 +468,28 @@ function localRoot(entry: MarketEntry & { source: { type: 'path' } }, registryLo
   return resolve(dirname(registryLocation.startsWith('file://') ? fileURLToPath(registryLocation) : registryLocation), entry.source.path)
 }
 
-function listLocal(root: string): Array<{ path: string; bytes: number }> {
+function listLocal(root: string, maxFiles = MAX_PREVIEW_SCAN_FILES): { files: Array<{ path: string; bytes: number }>; truncated: boolean } {
   const info = statSync(root)
-  if (info.isFile()) return [{ path: 'SKILL.md', bytes: info.size }]
+  if (info.isFile()) return { files: [{ path: 'SKILL.md', bytes: info.size }], truncated: false }
   const found: Array<{ path: string; bytes: number }> = []
+  let truncated = false
   const visit = (directory: string) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (truncated) return
       if (entry.name.startsWith('.') && entry.name !== '.well-known') continue
       const full = join(directory, entry.name)
       if (entry.isDirectory()) visit(full)
-      else if (entry.isFile()) found.push({ path: relative(root, full).split(sep).join('/'), bytes: statSync(full).size })
-      if (found.length > MAX_FILES) throw new Error(`the skill has more than ${MAX_FILES} files`)
+      else if (entry.isFile()) {
+        if (found.length >= maxFiles) {
+          truncated = true
+          return
+        }
+        found.push({ path: relative(root, full).split(sep).join('/'), bytes: statSync(full).size })
+      }
     }
   }
   visit(root)
-  return found
+  return { files: found, truncated }
 }
 
 async function artifactFiles(entry: MarketEntry & { source: { type: 'artifact' } }, fetcher: Fetcher, signal?: AbortSignal): Promise<SkillFile[]> {
@@ -474,19 +503,30 @@ function unresolved(): never {
   throw new Error('an indexed skill is resolved to its repository or site before it is read')
 }
 
-export async function listSkillFiles(entry: MarketEntry, registryLocation: string, fetcher: Fetcher, signal?: AbortSignal): Promise<Array<{ path: string; bytes: number }>> {
+export async function inspectSkillFiles(
+  entry: MarketEntry,
+  registryLocation: string,
+  fetcher: Fetcher,
+  signal?: AbortSignal,
+  maxLocalFiles = MAX_PREVIEW_SCAN_FILES,
+): Promise<{ files: Array<{ path: string; bytes: number }>; truncated: boolean }> {
   switch (entry.source.type) {
-    case 'url': return [{ path: 'SKILL.md', bytes: 0 }]
-    case 'path': return listLocal(localRoot(entry as MarketEntry & { source: { type: 'path' } }, registryLocation))
-    case 'files': return entry.source.files.map(path => ({ path, bytes: 0 }))
-    case 'artifact': return (await artifactFiles(entry as MarketEntry & { source: { type: 'artifact' } }, fetcher, signal)).map(file => ({ path: file.path, bytes: file.data.byteLength }))
+    case 'url': return { files: [{ path: 'SKILL.md', bytes: 0 }], truncated: false }
+    case 'path': return listLocal(localRoot(entry as MarketEntry & { source: { type: 'path' } }, registryLocation), maxLocalFiles)
+    case 'files': return { files: entry.source.files.map(path => ({ path, bytes: 0 })), truncated: false }
+    case 'artifact': return { files: (await artifactFiles(entry as MarketEntry & { source: { type: 'artifact' } }, fetcher, signal)).map(file => ({ path: file.path, bytes: file.data.byteLength })), truncated: false }
     case 'indexed': return unresolved()
     case 'github': {
       const { repo, path } = entry.source
       const prefix = path === '' ? '' : path + '/'
-      return (await githubTree(fetcher, repo, entry.source.ref ?? 'HEAD', path, signal)).map(file => ({ path: file.path.slice(prefix.length), bytes: file.size ?? 0 }))
+      const tree = await githubTree(fetcher, repo, entry.source.ref ?? 'HEAD', path, signal)
+      return { files: tree.files.map(file => ({ path: file.path.slice(prefix.length), bytes: file.size ?? 0 })), truncated: tree.truncated }
     }
   }
+}
+
+export async function listSkillFiles(entry: MarketEntry, registryLocation: string, fetcher: Fetcher, signal?: AbortSignal): Promise<Array<{ path: string; bytes: number }>> {
+  return (await inspectSkillFiles(entry, registryLocation, fetcher, signal)).files
 }
 
 export async function fetchSkillDocument(entry: MarketEntry, registryLocation: string, fetcher: Fetcher, signal?: AbortSignal): Promise<string> {
@@ -513,7 +553,9 @@ export async function fetchSkillFiles(entry: MarketEntry, registryLocation: stri
     checkBudget(files.map(file => ({ bytes: file.data.byteLength })))
     return files
   }
-  const listed = await listSkillFiles(entry, registryLocation, fetcher, signal)
+  const inspected = await inspectSkillFiles(entry, registryLocation, fetcher, signal, MAX_FILES)
+  if (entry.source.type === 'path' && inspected.truncated) throw new Error(`the skill has more than ${MAX_FILES} files`)
+  const listed = inspected.files
   checkBudget(listed)
   const files: SkillFile[] = []
   for (const file of listed) {
@@ -602,7 +644,6 @@ export async function skillsShSnapshot(id: string, fetcher: Fetcher, signal?: Ab
     const path = typeof file?.path === 'string' ? safeRelative(file.path) : undefined
     return path === undefined || path === '' || typeof file?.contents !== 'string' ? [] : [{ path, data: Buffer.from(file.contents, 'utf8') }]
   })
-  checkBudget(files.map(file => ({ bytes: file.data.byteLength })))
   if (!files.some(file => file.path === 'SKILL.md')) throw new Error(`skills.sh's copy of ${id} has no SKILL.md`)
   return files
 }
