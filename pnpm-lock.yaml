@@ -51,13 +51,13 @@ importers:
         specifier: 0.5.30
         version: link:plugins/dsh-mnemon-source-runtime
       dsh-mnemon-source-skills:
-        specifier: 0.6.2
+        specifier: 0.6.3
         version: link:plugins/dsh-mnemon-source-skills
       dsh-mnemon-strategy-auto-capture:
         specifier: 0.5.10
         version: link:plugins/dsh-mnemon-strategy-auto-capture
       dsh-mnemon-strategy-default-three-tier:
-        specifier: 0.5.20
+        specifier: 0.5.21
         version: link:plugins/dsh-mnemon-strategy-default-three-tier
       dsh-mnemon-strategy-general:
         specifier: 0.5.8
@@ -887,7 +887,7 @@ importers:
         specifier: ^9.0.0
         version: 9.0.0
       dsh-mnemon:
-        specifier: ^0.5.68
+        specifier: ^0.5.69
         version: link:../..
       immer:
         specifier: ^10.1.1
@@ -994,7 +994,7 @@ importers:
         specifier: ^22.0.0
         version: 22.20.1
       dsh-mnemon:
-        specifier: ^0.5.68
+        specifier: ^0.5.69
         version: link:../..
       tsdown:
         specifier: ^0.22.0

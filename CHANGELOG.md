@@ -6,6 +6,7 @@ This file summarizes each release. Full release notes and published artifacts ar
 
 ## v0.5
 
+- [v0.5.69 · Capture rules, PTC activity and skill previews](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.69) · Runtime memory now starts in Concise mode unless you have saved a capture rule. Turn memory includes calls made through PTC. Skills Market previews show file totals and warn when a skill exceeds installation limits.
 - [v0.5.68 · Skill backups, read-only Sources and document search](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.68) · Large skill bundles can now back up just the files a draft changes. Layered memory can query additional read-only Sources when enabled. Document searches preserve the prompt prefix when only access times change.
 - [v0.5.67 · Session recovery and document search](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.67) · Conversations in excluded workspaces can resume while sources load. Adding searchable documents can preserve the prompt prefix. Windows CLI discovery now checks custom pnpm and npm directories.
 - [v0.5.66 · DSH 0.3 preview, skill management and review limits](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.66) · DSH 0.3.0-alpha.1 joins the supported 0.2.x hosts. You can rename and merge local skills, choose a custom skill directory, and limit idle reviews across sessions.
