@@ -752,16 +752,30 @@ describe('Mnemon idle review coordinator', () => {
     expect(call('mnemon_runtime_memory', { action: 'add', target: 'memory', content: 'Boot entries never run the panel as root.' })).toContain('already created a Document')
   })
 
-  it('withholds runtime memory from idle review when it is switched off', async () => {
+  it.each(['spawn', 'fork'] as const)('quotes custom capture rules once in %s review without rewriting user text', async provider => {
+    const host = subagents({ summary: 'No mutation needed.', action: 'skipped' }, 'completed', ['spawn', 'fork'])
+    const runtime = runtimeSource()
+    runtime.config.idleReview.provider = provider
+    const instructions = 'Only inherited constraints.\nSkip "routine" work.'
+    runtime.config.runtimeMemory.capture = { mode: 'custom', instructions }
+    await createCoordinator(host.value, runtime).review(subagentParent(), new AbortController().signal)
+    const request = (host.start.mock.calls[0] as unknown as [string, { persona: string }])[1]
+    expect(request.persona.split(JSON.stringify(instructions))).toHaveLength(2)
+    expect(request.persona).not.toContain('40 Chinese characters')
+    expect(request.persona).toContain('Project records never qualify')
+  })
+
+  it.each([false, true])('keeps document review available when Runtime is disabled or already captured (captured=%s)', async captured => {
     const host = subagents({ summary: 'No mutation needed.', action: 'skipped', memoryBodyIds: [] })
     const runtime = runtimeSource()
-    runtime.config.idleReview.runtimeMemory = false
+    runtime.config.idleReview.runtimeMemory = captured
     const coordinator = createCoordinator(host.value, runtime)
-    await expect(coordinator.review(subagentParent(), new AbortController().signal)).resolves.toMatchObject({ delegated: true, action: 'skipped' })
+    await expect(coordinator.review(subagentParent(), new AbortController().signal, undefined, captured)).resolves.toMatchObject({ delegated: true, action: 'skipped' })
     const request = (host.start.mock.calls[0] as unknown as [string, { persona: string; toolFilter: { allow: string[] } }])[1]
     expect(request.toolFilter.allow).toEqual(expect.arrayContaining(['mnemon_document_search', 'mnemon_document_create']))
     expect(request.toolFilter.allow).not.toContain('mnemon_runtime_memory')
     expect(request.persona).toContain('Runtime memory is off for idle review')
+    expect(request.persona).not.toContain('Runtime auto-capture')
     expect(request.persona).not.toContain('mnemon_runtime_memory')
     expect(request.persona).toContain('Never update or replace an existing document')
   })

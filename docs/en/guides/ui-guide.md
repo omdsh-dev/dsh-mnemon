@@ -14,6 +14,8 @@ The recordings and screenshots come from the [v0.5.32 gallery](../../assets/webu
 
 Two rules hold everywhere. **Switches and selectors apply as soon as you change them**; if a write fails, the control shows the saved value again next to the reason. **Typed values wait for their group's Apply**, which appears once something changed, together with a note on what applying will do.
 
+Open **Plugins → DSH Mnemon → Runtime memory → Automatic capture rules**. **Concise** starts selected and keeps instructions that change future actions. **Default** also keeps lasting profile details and preferences. Choose **Custom** to describe what to keep or skip. Select **Apply** to use the [new rules](../reference/configuration.md#automatic-runtime-capture-rules) in future conversations and idle reviews. Existing entries stay unchanged.
+
 Runtime settings also offer **Snapshot refresh** (default **Refresh on change**; opt into **Freeze at session start** to keep open conversations pinned to their initial snapshot for prompt-cache stability while new sessions and recall tools read live memory) and **Read low-priority memory on demand** (off by default). The deferral switch keeps unpinned low-priority entries in storage and the management list, while the model reads them through scoped search instead of receiving them in every prompt. Pinned entries remain projected.
 
 ## In a conversation
@@ -210,7 +212,7 @@ On DSH 0.2.1, the **Plugins** page lists built-in plugin settings and experiment
 | Task Agent | Task Agent model (Follow global, Follow conversation or Custom) | At once |
 | Storage | Storage scope, data directory, backup and migration | Scope and directory with their **Apply**; ZIP import and export at once |
 | Interface | Memory System entry, turn memory bar, save to memory | At once |
-| Runtime memory's page | User profile scope; capacity limits and maintenance budget | Scope at once; capacities and budget with **Apply** |
+| Runtime memory's page | User profile scope, automatic capture rules, capacity limits and maintenance budget | Scope applies immediately. Choose **Apply** for rules, capacities and budget |
 | Project Documents' page | Active documents capacity limit | With **Apply** |
 | Memory Spaces' page | Memory providers, Mnemon Native embedding, Space policy, and recall/timeout settings | Switches at once; connections, policy and recall settings with **Apply** |
 | Layered strategy's page | Idle review and synchronized Task Agent model view | Choices at once; review limits with **Apply** |
@@ -240,7 +242,7 @@ The gear on a row, the gear beside **Main strategy**, and a component's name any
 
 ![Memory Spaces' page with Mnemon Native and the third-party Providers](../../assets/webui/en/plugin-spaces.jpg)
 
-- **Runtime memory's page**: **User profile scope**, **Capacity limits**, and the folded **Maintenance budget**. *Shared globally* combines a global `USER.md` with workspace or custom `MEMORY.md`, without moving either. Set each capacity in bytes or adjust the maintenance token limit and choose **Apply**, or **Discard** to restore the saved values. Lowering a limit does not delete existing entries; see [Runtime Memory budgets](../reference/configuration.md#runtime-memory-budgets).
+- **Runtime memory's page**: **User profile scope**, **Automatic capture rules**, **Capacity limits**, and the folded **Maintenance budget**. *Shared globally* combines a global `USER.md` with workspace or custom `MEMORY.md`, without moving either. Set each capacity in bytes or adjust the maintenance token limit and choose **Apply**, or **Discard** to restore the saved values. Lowering a limit does not delete existing entries; see [Runtime Memory budgets](../reference/configuration.md#runtime-memory-budgets).
 - **Project Documents' page**: two settings without section headings. **Project Documents scope** applies at once; **Active documents limit (bytes)** (`documents.limitBytes`, default 10 MiB) is saved with **Apply**.
 - **Memory Spaces' page**: **Memory providers**, **Space policy**, and the folded **Recall & timeouts**. Mnemon Native comes first and, expanded, holds its embedding settings. Every third-party Provider has its own switch and is off by default; its endpoint, key and fields appear once it is on. The Global or Workspace tag shows its effective scope. OpenViking's **User key owner (skip admin)** field selects one user namespace for keys without admin access; see [its limits](./memory-providers.md#operational-boundaries).
 - **Skills' page**, tagged **Experimental**: **Self-evolution** (with **Suggest new skills**, **Suggest skill improvements**, **Backtest drafts**, automatic adoption, and folded **Review parameters**), **Default models**, **Skill directories**, **Market sources**, **In the conversation** for the line under each turn, and **Sidebar entry**. Switches and default models apply at once, the remaining parameters with **Apply**; see the [Skills guide](./skills.md#settings).

@@ -346,6 +346,60 @@ it.each([false, true])('keeps the View tool list consistent with scoped visibili
 }, 30_000)
 
 
+it.each([false, true])('sends one capture preference with the Runtime writer, including without routing guidance (PTC %s)', async codeMode => {
+  const requests: GenerateOptions[] = []
+  // DSH 0.2 replaces the system prompt. DSH 0.3 replays history and appends section updates.
+  const latestSystem = (request: GenerateOptions) => request.system ?? JSON.stringify(request.messages.findLast(message => message.role === 'system'))
+  const instructions = 'Only corrections.\nTestCaptureMarker {{saved_rule}}'
+  const f = await harness(options => {
+    requests.push(options)
+    return 'Done.'
+  }, undefined, codeMode, {
+    runtimeMemory: { capture: { mode: 'custom', instructions } },
+    routingGuidance: false, idleReview: { enabled: false },
+  })
+  try {
+    await f.turn('Check the first request.')
+    expect(requests).toHaveLength(1)
+    expect(JSON.stringify(requests[0]).match(/TestCaptureMarker/gu)).toHaveLength(1)
+    expect(latestSystem(requests[0]!)).not.toContain('40 Chinese characters')
+    expect(JSON.stringify(f.session.snapshotEvents().filter(event => event.type === 'user/message'))).not.toContain('TestCaptureMarker')
+    const preset = { ...f.config, runtimeMemory: { ...f.config.runtimeMemory, capture: { mode: 'concise' as const, instructions } } }
+    f.live.swap(createRuntimeGraph(preset, f.workspace, f.extensions))
+    await f.turn('Use the saved preset now.')
+    const replacement = latestSystem(requests[1]!)
+    expect(replacement).toContain('40 Chinese characters')
+    expect(replacement).not.toContain('TestCaptureMarker')
+    if (JSON.stringify(requests[1]).includes('TestCaptureMarker')) {
+      expect(replacement).toContain('replaces the earlier instructions from mnemon:runtime-capture')
+    }
+    f.live.swap(createRuntimeGraph({ ...preset, writeEnabled: false }, f.workspace, f.extensions))
+    await f.turn('Check the read-only request.')
+    const disabled = latestSystem(requests[2]!)
+    expect(disabled).not.toContain('Runtime auto-capture')
+    if (JSON.stringify(requests[2]).includes('40 Chinese characters')) {
+      expect(disabled).toContain('earlier instructions from mnemon:runtime-capture no longer apply')
+    }
+  } finally { await f.dispose() }
+}, 20_000)
+
+it.each(['concise', 'default', 'manual', 'read-only'] as const)('selects the active Runtime filter without disclosing an inactive rule (%s)', async mode => {
+  const requests: string[] = []
+  const f = await harness(options => { requests.push(JSON.stringify(options)); return 'Done.' }, undefined, false, {
+    ...(mode === 'manual' ? { memoryTopology: { layers: { runtime: { participation: { write: 'manual' } } } } } : {}),
+    writeEnabled: mode !== 'read-only',
+    runtimeMemory: { capture: { mode: mode === 'manual' || mode === 'read-only' ? 'custom' : mode, instructions: 'InactiveCaptureMarker' } },
+    idleReview: { enabled: false },
+  })
+  try {
+    await f.turn('Check the active filter.')
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).not.toContain('InactiveCaptureMarker')
+    expect(requests[0]?.includes('40 Chinese characters')).toBe(mode === 'concise')
+    expect(requests[0]?.includes('80 Chinese characters')).toBe(mode === 'default')
+  } finally { await f.dispose() }
+}, 20_000)
+
 it('delivers the conservative Layered protocol and still honors an explicit Runtime destination (#655)', async () => {
   let calls = 0
   const f = await harness(options => {

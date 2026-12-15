@@ -879,7 +879,7 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
     })
   }
 
-  async review(parent: HostAgent, signal: AbortSignal, admission?: () => void): Promise<DelegatedWriteResult | { delegated: false; action: 'skipped'; summary: string; documentIds: string[] }> {
+  async review(parent: HostAgent, signal: AbortSignal, admission?: () => void, runtimeCaptured = false): Promise<DelegatedWriteResult | { delegated: false; action: 'skipped'; summary: string; documentIds: string[] }> {
     const config = this.runtimeSource.config.idleReview
     if (idleReviewBlockReason(parent, config.agentTeams) !== undefined) return { delegated: false, action: 'skipped', summary: 'Idle review is paused by the Agent Teams compatibility setting.', documentIds: [] }
     if (this.resultToolBlocked(parent)) return { delegated: false, action: 'skipped', summary: 'Idle review skipped: mnemon_subagent_result is not exposed in the current PTC session tool bindings.', documentIds: [] }
@@ -898,6 +898,7 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
       const view = execution.context.view
       const instances = execution.graph.memoryComposition.generation(view.runtimeGeneration)!.sourceInstances()
       const tools = this.reviewTools(parent).filter(tool => {
+        if (runtimeCaptured && tool === 'mnemon_runtime_memory') return false
         if (tool === 'mnemon_document_search') return true
         const entry = memoryTool(tool)!
         return view.actionOffers.some(offer => offer.authority === undefined && offer.sourceActionId === entry.operation
@@ -906,11 +907,12 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
       const writers = tools.filter(tool => tool !== 'mnemon_document_search')
       if (writers.length === 0) return skipped
       const prompt = preferred === 'fork' ? 'Review the inherited completed checkpoint now.' : reviewCheckpoint(parent.session, config.maxContextChars)
-      const base = reviewPersona(tools.includes('mnemon_runtime_memory'), {
+      const persona = reviewPersona(tools.includes('mnemon_runtime_memory'), {
+        capture: this.runtimeSource.config.runtimeMemory.capture,
+        bounded: preferred !== 'fork',
         documentSearch: tools.includes('mnemon_document_search'),
         documentCreate: tools.includes('mnemon_document_create'),
       })
-      const persona = preferred === 'fork' ? base : base.replaceAll('inherited', 'supplied bounded')
       const standalone = config.silent && preferred === 'spawn' && admission !== undefined && this.isolatedReviewRunner !== undefined
       const { provider, runId, result } = standalone
         ? await this.runStandaloneReview(parent, prompt, tools, WRITE_SCHEMA, execution.signal, persona, { terminalTools: writers }, admission)

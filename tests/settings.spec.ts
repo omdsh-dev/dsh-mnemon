@@ -160,7 +160,8 @@ describe('Mnemon settings bridge', () => {
     const indexPush = { op: 'set', path: ['runtimeMemory', 'indexPush'], value: true }
     const snapshotRefresh = { op: 'set', path: ['runtimeMemory', 'snapshotRefresh'], value: 'session-start' }
     const capacity = { op: 'set', path: ['runtimeMemory', 'userLimitBytes'], value: 8192 }
-    const ops = [recall, indexPush, snapshotRefresh, capacity]
+    const capture = { op: 'set', path: ['runtimeMemory', 'capture'], value: { mode: 'custom', instructions: 'Only explicit conventions.' } }
+    const ops = [recall, indexPush, snapshotRefresh, capacity, capture]
 
     await expect(handler('mutate', { ops, expectedRevision: 3 })).resolves.toMatchObject({ ok: true })
     expect(mutate).toHaveBeenCalledWith('mnemon', ops, 3)
@@ -172,6 +173,9 @@ describe('Mnemon settings bridge', () => {
       { ...snapshotRefresh, value: 'never' },
       { ...snapshotRefresh, value: null },
       { ...capacity, value: 0 },
+      { ...capture, value: { mode: 'custom', instructions: ' ' } },
+      { ...capture, value: { mode: 'verbose' } },
+      { ...capture, value: { mode: 'custom', instructions: 'a'.repeat(301) } },
     ]) {
       await expect(handler('mutate', { ops: [op] })).resolves.toMatchObject({ ok: false })
     }

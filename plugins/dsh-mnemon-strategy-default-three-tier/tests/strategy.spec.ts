@@ -131,15 +131,16 @@ describe('standalone default three-tier Strategy', () => {
 describe('default three-tier instructions', () => {
   it('owns the runtime write protocol, separate from Source snapshots', () => {
     expect(RUNTIME_MEMORY_PROTOCOL).toContain('Manage hot memory exclusively with mnemon_runtime_memory')
-    expect(RUNTIME_MEMORY_PROTOCOL).toContain('Use action="add" only for a new independent fact')
-    expect(RUNTIME_MEMORY_PROTOCOL).toContain('Use action="replace" with a short unique old_text')
-    expect(RUNTIME_MEMORY_PROTOCOL).toContain('Use action="remove" with a short unique old_text')
-    expect(RUNTIME_MEMORY_PROTOCOL).toContain("The user's explicit request in the current turn wins over both files")
+    expect(RUNTIME_MEMORY_PROTOCOL).toContain('Add new facts')
+    expect(RUNTIME_MEMORY_PROTOCOL).toContain('replace to correct or consolidate')
+    expect(RUNTIME_MEMORY_PROTOCOL).toContain('remove only on withdrawal or proven obsolescence/error')
+    expect(RUNTIME_MEMORY_PROTOCOL).toContain('Match by unique old_text')
+    expect(RUNTIME_MEMORY_PROTOCOL).toContain('Current user instructions win')
     expect(RUNTIME_MEMORY_PROTOCOL).toContain('call mnemon_recall instead of inferring or filling the gap')
     expect(ROUTING_GUIDANCE).toContain('Search Mnemon Documents for substantial project records')
     expect(THREE_TIER_REMINDERS.read).toContain('Otherwise use neither.')
-    expect(THREE_TIER_REMINDERS.write).toContain('Never promote retrieved evidence unless the user explicitly asks to save that exact evidence')
-    expect(THREE_TIER_REMINDERS.both).toContain('Otherwise use none.')
+    expect(THREE_TIER_REMINDERS.write).toContain('Skip mnemon_runtime_memory unless the Runtime capture filter selects the entry')
+    expect(THREE_TIER_REMINDERS.both).toContain('Skip mnemon_runtime_memory unless the Runtime capture filter selects the entry')
   })
 })
 

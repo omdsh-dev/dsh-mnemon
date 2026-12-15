@@ -480,7 +480,7 @@ class MnemonAgentLifecycle {
     await this.memoryTurn?.begin(turn, context.signal)
     const assembled = await next()
     this.ptcOnly = assembled.sections.some(section => section.name === 'tools:ptc-only' && section.text.trim() !== '')
-    return applyMemoryViewGuidance(assembled, this.memoryTurn?.current?.context.view, this.config.routingGuidance, this.agent)
+    return applyMemoryViewGuidance(assembled, this.memoryTurn?.current?.context.view, this.config.routingGuidance, this.agent, this.memoryTurn?.current?.graph)
   }
 
   private releaseView(turn?: number): void {
@@ -773,7 +773,7 @@ class MnemonAgentLifecycle {
 
   private reviewPolicy(): string | undefined {
     try { return JSON.stringify([this.config.idleReview.persistWatermark ? this.runtimeDirectory?.() : undefined, this.config.lifecycleEnabled, this.config.writeEnabled, this.config.confirmWrites,
-      this.config.storageScope, this.config.dataDir, this.config.writebackMode, this.config.idleReviewMs, this.config.idleReview, this.config.taskAgentModel, mainStrategyTypeId(this.config)]) } catch (error) {
+      this.config.storageScope, this.config.dataDir, this.config.writebackMode, this.config.runtimeMemory.capture, this.config.idleReviewMs, this.config.idleReview, this.config.taskAgentModel, mainStrategyTypeId(this.config)]) } catch (error) {
       if (this.config.idleReview.persistWatermark) this.pauseWatermark(error)
       return undefined
     }
@@ -853,12 +853,14 @@ class MnemonAgentLifecycle {
       }
       committed = true
       this.mark('review')
+      const runtimeCaptured = this.config.runtimeMemory.capture.mode === 'concise'
+        && this.turnMemoryActivity(turn)?.writebacks.some(write => write.sourceTypeId === 'runtime') === true
       const result = await this.coordinator.review(this.agent, controller.signal, () => {
         if (epoch !== this.reviewEpoch || policy !== this.reviewPolicy() || !this.idleReviewAllowed(true)) {
           controller.abort(new Error('Automatic idle review admission changed'))
         }
         controller.signal.throwIfAborted()
-      })
+      }, runtimeCaptured)
       if (controller.signal.aborted) return
       this.lastReviewAt = new Date().toISOString()
       this.lastReviewAction = result.action
@@ -1693,7 +1695,7 @@ export class MnemonLifecycle {
           if (context.agent !== undefined && context.agent !== agent) return next()
           const turn = openAgentTurn(agent)
           if (turn !== undefined) await memory.begin(turn, context.signal)
-          return applyMemoryViewGuidance(await next(), memory.current?.context.view, this.config.routingGuidance, agent)
+          return applyMemoryViewGuidance(await next(), memory.current?.context.view, this.config.routingGuidance, agent, memory.current?.graph)
         }) as never))
         stops.push(agent.ctx.on('agent/pre-step', (async (payload: PreStepPayload, next: () => Promise<HostPreStepDecision>) => {
           const decision = await next()

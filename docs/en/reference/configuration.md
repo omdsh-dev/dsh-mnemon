@@ -23,7 +23,7 @@ As DSH does for every plugin that carries its own configuration, the Web interfa
 | Task Agent | Task Agent model | `taskAgentModel` |
 | Storage | Storage scope, data directory, excluded workspaces, backup and migration; the Git sync switch | `storageScope`, `dataDir`, `excludedWorkspaces`, `syncEnabled` |
 | Interface | Memory System opens in, turn memory bar, save to memory | `displayMode`, `conversationInteraction.turnBar`, `conversationInteraction.saveAction` |
-| Runtime memory's page | User profile scope; capacity limits and maintenance budget | `runtimeUserScope`, `runtimeMemory` |
+| Runtime memory's page | User profile scope, automatic capture rules, capacity limits and maintenance budget | `runtimeUserScope`, `runtimeMemory` |
 | Project Documents' page | Active capacity limit | `documents.limitBytes` |
 | Memory Spaces' page | Memory providers, Mnemon Native embedding, Space policy, and recall/timeout parameters | The Provider registry in `state/memory-providers.json`; `embedding`, `persistenceStrategy`, `defaultRecallLimit`, `recallQuality`, `timeoutMs` |
 | Layered strategy's page | Synchronized Task Agent model view; idle review | `taskAgentModel`; `idleReview` |
@@ -46,6 +46,7 @@ mnemon:
   timeoutMs: 10000
   defaultRecallLimit: 10
   runtimeMemory:
+    capture: { mode: concise } # concise | default | custom
     inheritToSubagents: false
     snapshotRefresh: on-change # on-change | session-start
     memoryLimitBytes: 10240
@@ -112,6 +113,8 @@ mnemon:
 | `store` | unset | `[A-Za-z0-9][A-Za-z0-9_-]*` | Compatibility discovery/preference hint for legacy Stores; semantic operations are routed through Memory Spaces |
 | `timeoutMs` | `10000` | 100–120000 ms | Hard timeout for a single CLI call |
 | `defaultRecallLimit` | `10` | 1–50 | Default recall count for the service and UI; individual entry points may impose a lower limit |
+| `runtimeMemory.capture.mode` | `concise` | `concise` / `default` / `custom` | Selects the automatic capture rules for conversations and idle reviews |
+| `runtimeMemory.capture.instructions` | Unset | Up to 300 characters | Active only in `custom` mode, which requires nonblank text |
 | `runtimeMemory.memoryLimitBytes` | `10240` | 1–1048576 bytes | UTF-8 byte limit for the complete `MEMORY.md` projection |
 | `runtimeMemory.userLimitBytes` | `4096` | 1–1048576 bytes | UTF-8 byte limit for the complete `USER.md` projection |
 | `runtimeMemory.bm25Recall` | `false` | boolean | Experimental automatic matching of working memories and project Document titles in Layered conversations |
@@ -174,6 +177,28 @@ Enable **Plugins → DSH Mnemon → Memory writes → Confirm memory tool writes
 The preference is read at dispatch, including for existing Views and children. It does not revoke a write already approved or running. Idle memory review pauses while confirmation is required, with the reason shown in the Memory System; turning the setting off permits later eligible turns to schedule review again. Read tools and explicitly initiated management operations keep their existing behavior. This setting covers Mnemon memory tools, not Shell/filesystem writes, manual edits, Git synchronization or separately configured skill automation; those keep their own permissions and confirmations.
 
 No memory data is migrated or deleted. Disable the switch or remove the field to restore the existing workflow.
+
+### Automatic Runtime capture rules
+
+Open **Plugins → DSH Mnemon → Runtime memory → Automatic capture rules**, select a mode and choose **Apply**. New installations and upgrades without a saved choice start with **Concise**.
+
+| Mode | What the model should keep |
+| --- | --- |
+| Concise (`concise`) | Prioritize standing rules for future work, then explicit preferences for future interactions. Aim for at most one entry across both targets per turn, in 12 words or fewer. |
+| Default (`default`) | Also keep lasting profile details and preferences. Aim for one fact per entry in 24 words or fewer. |
+| Custom (`custom`) | Specify what to keep, what to skip and how to phrase it. Switching to a preset retains saved rules but stops using them until you select Custom again. |
+
+```yaml
+mnemon:
+  runtimeMemory:
+    capture:
+      mode: custom
+      instructions: "Keep only standing collaboration rules I explicitly state. Use one sentence and omit background and steps."
+```
+
+Both presets ask for the conclusion in the user's language. Counts and lengths guide the model. The host never truncates entries to meet them. In Concise mode, a confirmed Runtime write during a turn keeps idle review from writing to Runtime again for that turn. Document review remains available.
+
+Custom rules go to the model. Keep sensitive details out of them. Switching modes replaces the active rule. DSH 0.3 may still include earlier rules in the same session's history. These rules affect future automatic capture only. They cannot enable disabled writes or idle review. Existing entries, manual edits and capacity limits stay unchanged. Remove `capture` to restore Concise.
 
 ### Subagent Runtime inheritance
 

@@ -552,6 +552,8 @@ details[open] > summary .providerChevron { transform: rotate(180deg); }
 .editor { display: flex; min-width: 0; flex-direction: column; gap: 12px; border-radius: var(--dsw-radius-lg); padding: 14px 16px; background: var(--dsw-alias-bg-module-platform); }
 .providerServicePrompt,
 .editorNote { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.captureLabel { display: flex; justify-content: space-between; gap: 8px; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
+.captureLabel span { color: var(--dsw-alias-label-tertiary); font-size: 12px; font-variant-numeric: tabular-nums; }
 .workspacePaths {
   width: 100%;
   min-width: 0;
@@ -625,6 +627,8 @@ details[open] > summary .providerChevron { transform: rotate(180deg); }
   transition: transform 160ms cubic-bezier(.22, 1, .36, 1);
   pointer-events: none;
 }
+.inlineChoices:has(> label:nth-child(3)) { --dsh-segment-count: 3; }
+.inlineChoices:has(> label:nth-child(3) input:checked) { --dsh-segment-index: 2; }
 .inlineChoices:has(> label:nth-child(2) input:checked) { --dsh-segment-index: 1; }
 .inlineChoices label { position: relative; z-index: 1; cursor: pointer; }
 .inlineChoices input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }

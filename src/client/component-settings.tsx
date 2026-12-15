@@ -4,15 +4,19 @@ import { RUNTIME_MEMORY_LIMIT_MAX_BYTES, RUNTIME_MEMORY_LIMITS } from 'dsh-mnemo
 import {
   DEFAULT_IDLE_REVIEW,
   DEFAULT_IDLE_REVIEW_MS,
+  DEFAULT_RUNTIME_CAPTURE_MODE,
   DEFAULT_RUNTIME_MAINTENANCE_MAX_TOKENS,
   DOCUMENTS_DEFAULT_LIMIT_BYTES,
   DOCUMENTS_MAX_LIMIT_BYTES,
   MAX_IDLE_REVIEW_MS,
+  MAX_RUNTIME_CAPTURE_INSTRUCTIONS,
   MIN_IDLE_REVIEW_MS,
+  RUNTIME_CAPTURE_MODES,
   type ClientConnectionHandle,
   type ClientSettingsScope,
   type Config,
   type ResolvedIdleReviewConfig,
+  type RuntimeCaptureConfig,
   type SettingsOperation,
   type SkillsConfig,
 } from '../host/protocol.ts'
@@ -97,6 +101,47 @@ function formatTokenBadge(tokens: number | undefined): string | undefined {
   return `${tokens} tok`
 }
 
+function RuntimeCaptureSettings({ scope, saved, disabled, t }: Pick<ShippedSettingsServices, 'scope' | 't'> & {
+  saved: RuntimeCaptureConfig | undefined
+  disabled: boolean
+}): JSX.Element {
+  const id = useId()
+  const savedMode = saved?.mode ?? DEFAULT_RUNTIME_CAPTURE_MODE
+  const capture = useStaged({ mode: savedMode, instructions: saved?.instructions ?? '' }, async draft => {
+    const instructions = draft.mode === 'custom' ? draft.instructions.trim() : saved?.instructions
+    const value = { mode: draft.mode, ...(instructions ? { instructions } : {}) }
+    await scope.mutate([{ op: 'set', path: ['runtimeMemory', 'capture'], value }])
+  })
+  const { mode, instructions } = capture.draft
+  const empty = mode === 'custom' && !instructions.trim()
+  const invalid = empty && instructions.length > 0 ? t('config.runtimeCaptureRequired') : null
+  const locked = disabled || capture.saving
+  return <section className={css.panelSection} data-settings-section="capture" aria-labelledby={id}>
+    <div className={css.panelHeading}>
+      <Heading id={id}>{t('config.runtimeCaptureTitle')}</Heading>
+      <p>{t('config.runtimeCaptureHint')}</p>
+    </div>
+    <div className={css.inlineChoices} role="radiogroup" aria-labelledby={id} aria-describedby={`${id}-detail`}>
+      {RUNTIME_CAPTURE_MODES.map(value => <label key={value}>
+        <input type="radio" name={id} value={value} checked={mode === value} disabled={locked} onChange={() => capture.edit({ mode: value })} />
+        <span>{t(`config.runtimeCapture.${value}`)}</span>
+      </label>)}
+    </div>
+    <p className={css.panelNote} id={`${id}-detail`}>{t(`config.runtimeCapture.${mode}Hint`)}</p>
+    {mode === 'custom' && <>
+      <div className={css.captureLabel}>
+        <label htmlFor={`${id}-instructions`}>{t('config.runtimeCaptureInstructions')}</label>
+        <span id={`${id}-count`}>{instructions.length} / {MAX_RUNTIME_CAPTURE_INSTRUCTIONS}</span>
+      </div>
+      <textarea className={css.workspacePaths} id={`${id}-instructions`} rows={3} disabled={locked} maxLength={MAX_RUNTIME_CAPTURE_INSTRUCTIONS}
+        aria-describedby={`${id}-detail ${id}-count`} aria-invalid={invalid !== null} placeholder={t('config.runtimeCaptureExample')}
+        value={instructions} onChange={event => capture.edit({ instructions: event.target.value })} />
+    </>}
+    <PanelActions dirty={capture.dirty && (mode === 'custom' || mode !== savedMode)} saving={capture.saving} applied={capture.applied} failed={capture.failed}
+      disabled={disabled || empty} t={t} invalid={invalid} onDiscard={capture.discard} onApply={() => { void capture.apply() }} />
+  </section>
+}
+
 export function RuntimeSettings(props: ShippedSettingsServices & { page: MemoryComponentSettingsProps }): JSX.Element {
   const { scope, page, t } = props
   const baseId = useId()
@@ -176,6 +221,7 @@ export function RuntimeSettings(props: ShippedSettingsServices & { page: MemoryC
       </div>
       <WriteFailure error={profile.failed ?? snapshotRefresh.failed ?? inheritance.failed ?? deferred.failed ?? bm25.failed ?? indexPush.failed} t={t} />
     </section>
+    <RuntimeCaptureSettings scope={scope} saved={configured?.capture} disabled={disabled} t={t} />
     <section className={css.panelSection} data-settings-section="limits" aria-labelledby="mnemon-runtime-limits">
       <div className={css.panelHeading}>
         <Heading id="mnemon-runtime-limits">{t('config.runtimeLimitsTitle')}</Heading>

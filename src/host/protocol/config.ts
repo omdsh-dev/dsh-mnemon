@@ -63,7 +63,17 @@ export interface ResolvedDocumentsConfig {
 
 export type RuntimeSnapshotRefreshMode = 'on-change' | 'session-start'
 
+export const RUNTIME_CAPTURE_MODES = ['concise', 'default', 'custom'] as const
+export const DEFAULT_RUNTIME_CAPTURE_MODE = 'concise'
+export const MAX_RUNTIME_CAPTURE_INSTRUCTIONS = 300
+
+export interface RuntimeCaptureConfig {
+  mode: typeof RUNTIME_CAPTURE_MODES[number]
+  instructions?: string
+}
+
 export interface RuntimeMemoryConfig {
+  capture?: RuntimeCaptureConfig
   bm25Recall?: boolean
   indexPush?: boolean
   deferLowPriority?: boolean
@@ -75,6 +85,7 @@ export interface RuntimeMemoryConfig {
 }
 
 export interface ResolvedRuntimeMemoryConfig {
+  capture: RuntimeCaptureConfig
   bm25Recall: boolean
   indexPush: boolean
   deferLowPriority: boolean

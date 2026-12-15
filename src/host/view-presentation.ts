@@ -216,6 +216,19 @@ function availableMemoryTools(agent?: HostAgent): ReadonlySet<string> | undefine
   return visible
 }
 
+export function offersRuntimeWrite(graph: MnemonRuntimeGraph, view: ComposableMemoryView, agent?: HostAgent): boolean {
+  if (!graph.config.writeEnabled) return false
+  const generation = graph.memoryComposition.generation(view.runtimeGeneration)
+  if (generation === undefined) return false
+  const sources = generationSourceIndex(generation)
+  const available = availableMemoryTools(agent)
+  return view.actionOffers.some(offer =>
+    offer.sourceActionId === 'mutate' && offer.authority === undefined
+    && sources.byKey.get(offer.sourceInstanceKey)?.sourceTypeId === 'runtime'
+    && (available === undefined || available.has('mnemon_view_action')
+      || available.has('mnemon_runtime_memory') && sources.named('runtime')?.sourceInstanceKey === offer.sourceInstanceKey))
+}
+
 export function modelMemoryWake(graph: MnemonRuntimeGraph, turn: ComposableMemoryTurn, includeRuntime = true, agent?: HostAgent, presentation?: ComposableMemoryView) {
   const generation = graph.memoryComposition.generation(turn.view.runtimeGeneration)
   if (generation === undefined) throw new Error('Cannot present an unpinned Memory generation')

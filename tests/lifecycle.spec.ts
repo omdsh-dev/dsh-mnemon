@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import { join } from 'node:path'
 import { assertReleasedPayloadSemantics } from '@deepseek-ai/dsh-session-format-v0-to-v1'
 import { resolveConfig } from '../src/host/config.ts'
+import { namedToolPresentation } from '../src/host/activity-presentation.ts'
 import type {
   HostAgent,
   HostPreStepDecision,
@@ -1128,6 +1129,25 @@ describe('Mnemon DSH lifecycle integration', () => {
     } finally { resumed.stop() }
   })
 
+  it.each([
+    ['concise', true, false, true], ['concise', true, true, true],
+    ['concise', false, false, false], ['default', true, false, false],
+  ] as const)('checks committed Runtime writes before idle review (%s, committed=%s, PTC=%s)', async (mode, success, ptc, skipRuntime) => {
+    vi.useFakeTimers()
+    const value = fixture(resolveConfig({ idleReviewMs: 5_000, runtimeMemory: { capture: { mode } } }))
+    try {
+      await completeDurableTurns(value, 1, 1)
+      await value.preStep([durableCandidate()], 2)
+      const meta = namedToolPresentation('mnemon_runtime_memory')({ content: 'Always verify backups.' }, { success })
+      value.events.push({ type: 'tool/call', data: { turn: 2, name: ptc ? 'run_code' : 'mnemon_runtime_memory', callId: 'write' } })
+      if (ptc) value.events.push({ type: 'tool/ptc-dispatch', data: { rootCallId: 'write', subCallId: 'nested', name: 'mnemon_runtime_memory', meta } })
+      value.events.push({ type: 'tool/result', data: { turn: 2, message: { source: { callId: 'write' }, isError: !success }, meta: ptc ? undefined : meta } })
+      await value.turnStopping(2)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(value.coordinator.review).toHaveBeenCalledWith(value.agent, expect.any(AbortSignal), expect.any(Function), skipRuntime)
+    } finally { value.stop() }
+  })
+
   it('waits for the review score threshold, then debounces a full-checkpoint review', async () => {
     vi.useFakeTimers()
     const value = fixture(resolveConfig({ idleReviewMs: 5_000 }))
@@ -1154,7 +1174,7 @@ describe('Mnemon DSH lifecycle integration', () => {
     await vi.advanceTimersByTimeAsync(4_999)
     expect(value.coordinator.review).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1)
-    expect(value.coordinator.review).toHaveBeenCalledWith(value.agent, expect.any(AbortSignal), expect.any(Function))
+    expect(value.coordinator.review).toHaveBeenCalledWith(value.agent, expect.any(AbortSignal), expect.any(Function), false)
     expect(value.coordinator.write).not.toHaveBeenCalled()
     expect(value.lifecycle.snapshot('session-1').current).toMatchObject({
       idleReviewPending: false,

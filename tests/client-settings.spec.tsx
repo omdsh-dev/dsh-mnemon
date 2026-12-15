@@ -1056,6 +1056,55 @@ describe('MnemonSettingsCard', () => {
     expect(selector('用户画像范围').textContent).toBe('全局共享')
   })
 
+  it('defaults to concise capture, applies custom rules atomically and retains them when switching presets', async () => {
+    const mutate = vi.fn(async () => {})
+    const scope = liveSettingsScope<Config>(readySnapshot({ runtimeMemory: { userLimitBytes: 7777 } }), mutate)
+    const view = render(runtime(scope))
+    const option = (name: string) => within(screen.getByRole('radiogroup', { name: '自动收集规则' })).getByRole('radio', { name }) as HTMLInputElement
+    expect(option('精简').checked).toBe(true)
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(option('默认'))
+    expect(screen.getByText(/80 字以内/u)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '放弃' }))
+    expect(option('精简').checked).toBe(true)
+    fireEvent.click(option('自定义'))
+    const input = screen.getByRole('textbox', { name: '自定义规则' }) as HTMLTextAreaElement
+    expect(input.maxLength).toBe(300)
+    fireEvent.change(input, { target: { value: '   ' } })
+    expect(apply().disabled).toBe(true)
+    expect(screen.getByRole('alert').textContent).toContain('请填写自定义规则')
+    const instructions = '只记长期约定。\n不记过程。'
+    fireEvent.change(input, { target: { value: instructions } })
+    expect(mutate).not.toHaveBeenCalled()
+    fireEvent.click(apply())
+    await waitFor(() => expect(scope.snapshot.value?.runtimeMemory?.capture).toEqual({ mode: 'custom', instructions }))
+    expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['runtimeMemory', 'capture'], value: { mode: 'custom', instructions } }])
+    fireEvent.click(option('默认'))
+    fireEvent.click(apply())
+    await waitFor(() => expect(scope.snapshot.value?.runtimeMemory).toEqual({ userLimitBytes: 7777, capture: { mode: 'default', instructions } }))
+    view.unmount()
+    render(runtime(scope, {}, translateEn))
+    expect((screen.getByRole('radio', { name: 'Default' }) as HTMLInputElement).checked).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: 'Custom' }))
+    expect((screen.getByRole('textbox', { name: 'Custom rules' }) as HTMLTextAreaElement).value).toBe(instructions)
+  })
+
+  it('preserves the draft after a denied capture update and disables editing on a read-only page', async () => {
+    const scope = liveSettingsScope<Config>(readySnapshot({ runtimeMemory: { capture: { mode: 'custom', instructions: 'Saved' } } }),
+      vi.fn(async () => { throw new Error('Read only') }))
+    const view = render(runtime(scope))
+    const input = () => screen.getByRole('textbox', { name: '自定义规则' }) as HTMLTextAreaElement
+    fireEvent.change(input(), { target: { value: 'Draft' } })
+    fireEvent.click(apply())
+    expect((await screen.findByRole('alert')).textContent).toContain('Read only')
+    expect(input().value).toBe('Draft')
+    fireEvent.click(screen.getByRole('button', { name: '放弃' }))
+    view.rerender(runtime(scope, { writable: false }))
+    expect(input().value).toBe('Saved')
+    expect(input().disabled).toBe(true)
+    expect((screen.getByRole('radio', { name: '精简' }) as HTMLInputElement).disabled).toBe(true)
+  })
+
   it('stages Runtime capacities, preserves maintenance settings and reads saved values after reopening', async () => {
     const saving = deferred<void>()
     const mutate = vi.fn(() => saving.promise)

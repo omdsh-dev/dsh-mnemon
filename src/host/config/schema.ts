@@ -2,6 +2,7 @@ import z from '@deepseek-ai/schemastery'
 import { MEMORY_PLACEMENT_CAPABILITIES } from 'dsh-mnemon-source-memory-spaces/contracts'
 import type { MemoryJsonValue } from '../../core/contracts/index.ts'
 import { isPlainObject } from '../../core/json.ts'
+import { DEFAULT_RUNTIME_CAPTURE_MODE, MAX_RUNTIME_CAPTURE_INSTRUCTIONS, RUNTIME_CAPTURE_MODES, type RuntimeCaptureConfig } from '../protocol.ts'
 import type {
   Config as SharedConfig,
   DocumentsConfig,
@@ -244,7 +245,19 @@ export const DocumentsSchema: z<DocumentsConfig> = z.object({
   limitBytes: z.number().step(1).min(MIN_DOCUMENTS_LIMIT_BYTES).max(DOCUMENTS_MAX_LIMIT_BYTES).default(DOCUMENTS_DEFAULT_LIMIT_BYTES),
 })
 
+export const RuntimeCaptureSchema: z<RuntimeCaptureConfig> = z.transform(z.object({
+  mode: z.union(RUNTIME_CAPTURE_MODES),
+  instructions: z.string().max(MAX_RUNTIME_CAPTURE_INSTRUCTIONS),
+}), (value): RuntimeCaptureConfig => {
+  if (!value.mode) throw new Error('runtimeMemory.capture.mode is required')
+  const instructions = value.instructions?.trim()
+  if (value.mode === 'custom' && !instructions) throw new Error('runtimeMemory.capture.instructions is required for custom mode')
+  if (instructions?.includes('\0')) throw new Error('runtimeMemory.capture.instructions contains a null character')
+  return { mode: value.mode, ...(instructions ? { instructions } : {}) }
+})
+
 export const RuntimeMemorySchema: z<RuntimeMemoryConfig> = z.object({
+  capture: RuntimeCaptureSchema.default({ mode: DEFAULT_RUNTIME_CAPTURE_MODE }),
   bm25Recall: z.boolean().default(false),
   indexPush: z.boolean().default(false),
   deferLowPriority: z.boolean().default(false),
@@ -310,6 +323,7 @@ export const Config: z<SharedConfig> = z.object({
     limitBytes: DOCUMENTS_DEFAULT_LIMIT_BYTES,
   }),
   runtimeMemory: RuntimeMemorySchema.default({
+    capture: { mode: DEFAULT_RUNTIME_CAPTURE_MODE },
     bm25Recall: false,
     indexPush: false,
     deferLowPriority: false,
