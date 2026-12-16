@@ -47,6 +47,7 @@ export class MnemonSettingsScope<T extends object> implements ClientSettingsScop
   }
 
   hydrate(snapshot: ClientSettingsSnapshot<T>): void {
+    if (snapshot.revision !== undefined && this.snapshot.revision !== undefined && snapshot.revision < this.snapshot.revision) return
     this.publish(snapshot)
   }
 

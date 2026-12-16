@@ -270,6 +270,31 @@ describe('settings read coalescing and host describe efficiency (issue 849)', ()
     })
   })
 
+  it('keeps a committed UI edit when an older bundled read arrives late', async () => {
+    const prior = { status: 'ready', revision: 1, value: { turnBar: true }, writable: true, mode: 'host' } as const
+    const saved = { ...prior, revision: 2, value: { turnBar: false } }
+    const call = vi.fn(async () => ({ ok: true, value: saved }))
+    const scope = new MnemonSettingsScope({ rpc: { call }, isLoopback: true } as ClientConnectionHandle, MNEMON_UI_SETTINGS_NAMESPACE, undefined, { deferInitialRead: true })
+    scope.hydrate(prior)
+    await scope.mutate([{ op: 'set', path: ['turnBar'], value: false }])
+    scope.hydrate(prior)
+    expect(scope.getSnapshot()).toEqual(saved)
+  })
+
+  it.each([0, 5])('retries a turn whose snapshot was still at cursor %i when the same turn is revisited', async cursor => {
+    const activity = { turn: 2, count: 1, names: ['mnemon_recall'], recalls: 1, writes: 0, documentSearches: 0, inspections: 0, failures: 0 }
+    const call = vi.fn()
+      .mockResolvedValueOnce({ ok: true, value: { cursor, activities: [] } })
+      .mockResolvedValueOnce({ ok: true, value: { cursor: 10, activities: [activity] } })
+    const client = new MnemonClient({ rpc: { call }, isLoopback: true } as ClientConnectionHandle, 'loading')
+    const now = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(now)
+    expect(await client.turnActivity(2, 10)).toBeNull()
+    if (cursor === 0) vi.mocked(Date.now).mockReturnValue(now + 5_000)
+    expect(await client.turnActivity(2, 10)).toEqual(activity)
+    expect(call).toHaveBeenCalledTimes(2)
+  })
+
   it('does not re-fetch turn-activities per turn on a cold session returning cursor 0', async () => {
     const call = vi.fn(async () => ({ ok: true as const, value: { cursor: 0, activities: [] } }))
     const connection = { rpc: { call }, isLoopback: true } as ClientConnectionHandle

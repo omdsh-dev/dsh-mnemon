@@ -54,12 +54,14 @@ type ComponentChannel<Mode extends 'read' | 'write'> = Mode extends 'read' ? typ
 interface TurnActivityCacheEntry {
   cursor: number
   checkedCursor: number
+  emptyUntil: number
   inFlightMaxCursor: number
   activities: Map<number, TurnMemoryActivity>
   inFlight?: Promise<ReadonlyMap<number, TurnMemoryActivity>>
 }
 
 const MAX_TURN_ACTIVITY_SESSIONS = 32
+const EMPTY_TURN_ACTIVITY_TTL_MS = 3_000
 const turnActivityCache = new WeakMap<ClientConnectionHandle, Map<string, TurnActivityCacheEntry>>()
 
 function touchTurnActivityEntry(
@@ -92,10 +94,10 @@ async function loadTurnActivities(connection: ClientConnectionHandle, sessionId:
   const key = sessionId ?? ''
   let entry = sessions.get(key)
   if (entry === undefined) {
-    entry = { cursor: -1, checkedCursor: -1, inFlightMaxCursor: -1, activities: new Map() }
+    entry = { cursor: -1, checkedCursor: -1, emptyUntil: 0, inFlightMaxCursor: -1, activities: new Map() }
   }
   touchTurnActivityEntry(sessions, key, entry)
-  if (entry.cursor >= requiredCursor || entry.checkedCursor >= requiredCursor) return entry.activities
+  if (entry.cursor >= requiredCursor || (entry.checkedCursor >= requiredCursor && Date.now() < entry.emptyUntil)) return entry.activities
   if (entry.inFlight !== undefined) {
     entry.inFlightMaxCursor = Math.max(entry.inFlightMaxCursor, requiredCursor)
     const activities = await entry.inFlight
@@ -111,11 +113,11 @@ async function loadTurnActivities(connection: ClientConnectionHandle, sessionId:
       const snapshot = response.value as TurnMemoryActivitySnapshot
       const activities = new Map<number, TurnMemoryActivity>()
       for (const activity of snapshot.activities) activities.set(activity.turn, activity)
-      entry!.cursor = snapshot.cursor
+      const cold = snapshot.cursor === 0 && activities.size === 0
+      entry!.cursor = cold ? -1 : snapshot.cursor
       entry!.activities = activities
-      entry!.checkedCursor = snapshot.cursor === 0 && snapshot.activities.length === 0
-        ? Math.max(entry!.checkedCursor, entry!.inFlightMaxCursor)
-        : Math.max(entry!.checkedCursor, snapshot.cursor, requiredCursor)
+      entry!.checkedCursor = cold ? entry!.inFlightMaxCursor : requiredCursor
+      entry!.emptyUntil = cold ? Date.now() + EMPTY_TURN_ACTIVITY_TTL_MS : 0
       return activities
     })
     .finally(() => {
