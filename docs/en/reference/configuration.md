@@ -360,6 +360,8 @@ MNEMON_DATA_DIR when non-empty
 
 Suitable for users who want Runtime, Documents, and Memory Spaces shared across multiple workspaces. Other Mnemon-enabled agents can also share the Mnemon Memory Spaces when they use the same root.
 
+Backup tools that support `dsh.dataDirs` v1 can discover `runtime/`, `data/`, `documents/` and `skills/` (excluding `skills/market/`) under the global root through the Starter’s `package.json`. The declaration covers only these four directories. It leaves out Provider credentials and Git sync settings in `state/`, workspace and custom storage roots, and external skill directories. If you set `MNEMON_DATA_DIR`, use the same absolute path for DSH and your backup tool. Stop processes using the directory before copying it and protect backups containing private memories.
+
 ### `workspace`
 
 ```text

@@ -360,6 +360,8 @@ MNEMON_DATA_DIR when non-empty
 
 适合希望多个工作区共享 Runtime、Documents 和 Memory Spaces 的用户；其他 Mnemon-enabled Agent 使用相同根时，也可以共享其中的 Mnemon Memory Spaces。
 
+支持 `dsh.dataDirs` v1 的备份工具可从 Starter 的 `package.json` 发现全局根下的 `runtime/`、`data/`、`documents/` 和 `skills/`（排除 `skills/market/`）。声明只覆盖这四个目录，跳过 `state/` 中的 Provider 凭据和 Git 同步配置，以及工作区存储、自定义存储和外部技能目录。使用 `MNEMON_DATA_DIR` 时，请给 DSH 和备份工具设置相同的绝对路径。复制前请停止使用该目录的进程，并妥善保管含私人记忆的备份。
+
 ### `workspace`
 
 ```text
