@@ -1776,6 +1776,7 @@ export class MnemonLifecycle {
     this.taskAgentIds.add(request.sessionId)
     let handle: HostAgentHandle | undefined
     let stopContinuation: (() => void) | undefined
+    let stopBudget: (() => void) | undefined
     const taskMessageId = `mnemon-review-${randomUUID()}`
     let disposeMemoryTurn: (() => unknown) | undefined
     let stopPersona: (() => unknown) | undefined
@@ -1812,6 +1813,7 @@ export class MnemonLifecycle {
           if (typeof stop === 'function') stopPersona = stop
         }
         childTools?.guard?.(request.guardTools)
+        stopBudget = request.attachChild?.(agentCtx, child)
         const ptc = ptcGuidance(childTools, child, request.allowedTools) ?? ptcGuidance(parent.ctx?.tools, parent, request.allowedTools)
         stopContinuation = attachContinuationTurns(child, ptc ? { ptcTools: request.allowedTools } : undefined)
         disposeMemoryTurn = this.attachChildMemoryTurn(child, runtime, delegation)
@@ -1869,6 +1871,7 @@ export class MnemonLifecycle {
       return { stopReason: 'completed' }
     } finally {
       request.signal.removeEventListener('abort', cancel)
+      stopBudget?.()
       stopPersona?.()
       stopContinuation?.()
       try {

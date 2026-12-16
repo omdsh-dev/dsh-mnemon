@@ -119,6 +119,8 @@ export const DEFAULT_IDLE_REVIEW = {
   globalMaxPerDay: 0,
   maxContextChars: 24_000,
   maxTokens: 16_384,
+  maxSteps: 12,
+  timeoutMs: 180_000,
 } satisfies ResolvedIdleReviewConfig
 
 export interface ResolvedIdleReviewConfig {
@@ -136,6 +138,8 @@ export interface ResolvedIdleReviewConfig {
   globalMaxPerDay: number
   maxContextChars: number
   maxTokens: number
+  maxSteps: number
+  timeoutMs: number
 }
 
 export interface Config {

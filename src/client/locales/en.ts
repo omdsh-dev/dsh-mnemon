@@ -202,6 +202,8 @@ export const coreEn: Record<CoreMnemonKey, string> = {
   'config.review.globalMaxPerDay': 'Max reviews per day across sessions (0 = unlimited)',
   'config.review.maxContextChars': 'Spawn checkpoint character budget',
   'config.review.maxTokens': 'Model output token limit per request',
+  'config.review.maxSteps': 'Maximum steps per review',
+  'config.review.timeoutMs': 'Review timeout (seconds)',
   'config.reviewLimitInvalid': '{field} must be between {min} and {max}',
   'status.checkRequired': 'Check required',
   'status.memoryOff': 'Memory not in use',

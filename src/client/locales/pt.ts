@@ -202,6 +202,8 @@ export const corePt: Record<CoreMnemonKey, string> = {
   'config.review.globalMaxPerDay': 'Máximo de revisões por dia entre sessões (0 = ilimitado)',
   'config.review.maxContextChars': 'Orçamento de caracteres do ponto de verificação spawn',
   'config.review.maxTokens': 'Limite de tokens de saída do modelo por solicitação',
+  'config.review.maxSteps': 'Máximo de etapas por revisão',
+  'config.review.timeoutMs': 'Tempo limite da revisão (segundos)',
   'config.reviewLimitInvalid': '{field} deve estar entre {min} e {max}',
   'status.checkRequired': 'Verificação necessária',
   'status.memoryOff': 'Memória fora de uso',

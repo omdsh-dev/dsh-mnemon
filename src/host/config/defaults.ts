@@ -50,6 +50,8 @@ export const IDLE_REVIEW_BOUNDS = Object.freeze({
   globalMaxPerDay: { min: 0, max: 2_000 },
   maxContextChars: { min: 1_000, max: 1_000_000 },
   maxTokens: { min: 128, max: 131_072 },
+  maxSteps: { min: 1, max: 100 },
+  timeoutMs: { min: 5_000, max: 3_600_000 },
 })
 
 export const DEFAULT_RUNTIME_MEMORY_LIMIT_BYTES = RUNTIME_MEMORY_LIMITS.memory

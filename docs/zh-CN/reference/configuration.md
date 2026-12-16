@@ -88,6 +88,8 @@ mnemon:
     globalMaxPerDay: 0 # 0 表示每滚动 24 小时不限制总次数
     maxContextChars: 24000
     maxTokens: 16384
+    maxSteps: 12
+    timeoutMs: 180000
   tabEnabled: true
   writeEnabled: true
   confirmWrites: false
@@ -154,6 +156,8 @@ mnemon:
 | `idleReview.globalMaxPerDay` | `0` | 0–2000 | 同一 Host 上跨会话每滚动 24 小时的自动空闲审查总尝试上限（`0` 表示不限制） |
 | `idleReview.maxContextChars` | `24000` | 1000–1000000 | spawn 检查点字符上限 |
 | `idleReview.maxTokens` | `16384` | 128–131072 | 每次模型响应输出上限 |
+| `idleReview.maxSteps` | `12` | 1–100 | 单次空闲审查的最大执行步数 |
+| `idleReview.timeoutMs` | `180000` | 5000–3600000 ms | 单次空闲审查的硬超时时长 |
 | `displayMode` | `sidebar` | `sidebar` / `builtin`；兼容旧值 `buildin` | 记忆系统入口：独立 Sidebar 或会话内标签页，共用同一工作台；旧拼写自动迁移为 `builtin` |
 | `tabEnabled` | `true` | boolean | 是否挂载所选入口和工作台；关闭后 Host RPC、命令和 Agent 工具保持注册 |
 | `writeEnabled` | `true` | boolean | 是否暴露语义写工具、写 RPC 和写命令 |
@@ -554,7 +558,7 @@ mnemon:
 
 空闲审查默认使用不继承父上下文的 `spawn` Provider，并从父 Agent 当前公开 surface 构建有界检查点。仅收录完整可见文本消息与成功工具结果，不重建被省略或不可用的上下文。`idleReview.provider: fork` 保留完整父上下文审查，并要求 `inheritsParentContext=true`。fork 缺失或不兼容时，`idleReview.fallback` 在启动前选择 `spawn` 或 `skip`；已启动的运行绝不通过其他 Provider 重试。
 
-审查要求本地子 Agent 发布、`agents.isOwnedBy` 和 `agent.ctx.tools.guard`；guard 同样阻止无关的 own-scope 插件工具与 Code Mode 子调用。`maxContextChars` 限制 spawn 检查点；`maxTokens` 限制每次模型响应，不限制 fork 继承输入或多步运行的总用量。
+审查要求本地子 Agent 发布、`agents.isOwnedBy` 和 `agent.ctx.tools.guard`；guard 同样阻止无关的 own-scope 插件工具与 Code Mode 子调用。`maxContextChars` 限制 spawn 检查点；`maxTokens` 限制每次模型响应，不限制 fork 继承输入或多步运行的总用量。单次审查还受 `idleReview.maxSteps`（默认 `12`）、`idleReview.timeoutMs`（默认 `180000` ms）以及工具拒绝熔断上限（连续 3 次或累计 6 次被拒绝的工具调用）约束；触发任一上限都会立即中止该次审查、按失败记录并保留已提交回执，同时继续受 `minIntervalMs` 与 `maxPerSession` 限制，不会立即重试。
 
 **审查写入什么。**每条知识只进一层。项目记录（设计、实现细节、路径、端口、范围约定、交接说明等）最多写成一份项目档案。工作记忆（MEMORY.md）只收用户明确说过的简短规则，例如约定、纠正、环境事实或工具特性，且项目档案和已有条目都未涵盖；USER.md 收身份与偏好。guard 让每轮审查只写一层：建了项目档案后，修改工作记忆会被拒绝；修改工作记忆后，新建项目档案会被拒绝；USER.md 的修改不受影响。`idleReview.runtimeMemory: false` 会从审查中收回 `mnemon_runtime_memory`，审查只创建项目档案。审查从不写入记忆空间：工作记忆在容量整理时归档进去，项目档案在冷归档时建立索引；**存入记忆**与 `mnemon_remember` 则直接写入。
 

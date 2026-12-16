@@ -202,6 +202,8 @@ export const coreDe: Record<CoreMnemonKey, string> = {
   'config.review.globalMaxPerDay': 'Maximale Prüfungen pro Tag über alle Sitzungen (0 = unbegrenzt)',
   'config.review.maxContextChars': 'Zeichenbudget für Spawn-Checkpoints',
   'config.review.maxTokens': 'Ausgabe-Token-Limit des Modells pro Anfrage',
+  'config.review.maxSteps': 'Maximale Schritte pro Prüfung',
+  'config.review.timeoutMs': 'Prüfungs-Zeitlimit (Sekunden)',
   'config.reviewLimitInvalid': '{field} muss zwischen {min} und {max} liegen',
   'status.checkRequired': 'Prüfung erforderlich',
   'status.memoryOff': 'Speicher nicht aktiv',

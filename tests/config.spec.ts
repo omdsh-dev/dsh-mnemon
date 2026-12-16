@@ -125,6 +125,11 @@ describe('Mnemon config and resolution', () => {
     { minIntervalMs: 0 },
     { maxContextChars: 1 },
     { maxTokens: 0 },
+    { maxSteps: 0 },
+    { maxSteps: 101 },
+    { maxSteps: 1.5 },
+    { timeoutMs: 4_999 },
+    { timeoutMs: 3_600_001 },
     { provider: 'unisolated' },
     { agentTeams: 'unrestricted' },
     { runtimeMemory: 'documents' },
@@ -146,6 +151,13 @@ describe('Mnemon config and resolution', () => {
   it('gives idle review a comfortable output budget by default (regression: max-tokens stop)', () => {
     expect(resolveConfig({}).idleReview.maxTokens).toBe(16_384)
     expect(resolveConfig({ idleReview: { maxTokens: 8_192 } }).idleReview.maxTokens).toBe(8_192)
+  })
+  it('bounds single-pass idle review steps and wall-clock timeout with conservative defaults (#847)', () => {
+    expect(resolveConfig({}).idleReview).toMatchObject({ maxSteps: 12, timeoutMs: 180_000 })
+    expect(resolveConfig({ idleReview: { maxSteps: 6, timeoutMs: 60_000 } }).idleReview).toMatchObject({
+      maxSteps: 6,
+      timeoutMs: 60_000,
+    })
   })
   it('accepts hour-scale idleReviewMs up to 24 hours and rejects out-of-range values', () => {
     expect(resolveConfig({ idleReviewMs: 7_200_000 }).idleReviewMs).toBe(7_200_000)
@@ -196,7 +208,7 @@ describe('Mnemon config and resolution', () => {
       recallMode: 'guided',
       writebackMode: 'guided',
       idleReviewMs: 30_000,
-      idleReview: { enabled: true, silent: true, runtimeMemory: true, persistWatermark: false, provider: 'spawn', fallback: 'spawn', agentTeams: 'pause', minIntervalMs: 300_000, maxPerSession: 20, maxContextChars: 24_000, maxTokens: 16_384 },
+      idleReview: { enabled: true, silent: true, runtimeMemory: true, persistWatermark: false, provider: 'spawn', fallback: 'spawn', agentTeams: 'pause', minIntervalMs: 300_000, maxPerSession: 20, maxContextChars: 24_000, maxTokens: 16_384, maxSteps: 12, timeoutMs: 180_000 },
       displayMode: 'sidebar',
       tabEnabled: true,
       writeEnabled: true,

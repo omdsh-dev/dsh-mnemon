@@ -358,6 +358,8 @@ conservative maintenance decision, one layer per pass
     project records (off with idleReview.runtimeMemory: false)
   - after a Document, working memory is refused, and vice versa
   - no Memory Spaces write tools
+  - bounded per pass by idleReview.maxSteps, idleReview.timeoutMs,
+    and repeated tool-rejection abort (3 consecutive / 6 total)
       |
       +-- completed, including skip -> clear activity
       |

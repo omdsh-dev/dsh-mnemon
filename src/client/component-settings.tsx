@@ -320,11 +320,11 @@ export function DocumentsSettings(props: ShippedSettingsServices & { page: Memor
 }
 
 type ReviewChoice = Pick<ResolvedIdleReviewConfig, 'enabled' | 'silent' | 'runtimeMemory' | 'persistWatermark' | 'provider' | 'fallback' | 'agentTeams'>
-type ReviewLimits = Pick<ResolvedIdleReviewConfig, 'minIntervalMs' | 'maxPerSession' | 'maxConcurrent' | 'globalMaxPerHour' | 'globalMaxPerDay' | 'maxContextChars' | 'maxTokens'>
+type ReviewLimits = Pick<ResolvedIdleReviewConfig, 'minIntervalMs' | 'maxPerSession' | 'maxConcurrent' | 'globalMaxPerHour' | 'globalMaxPerDay' | 'maxContextChars' | 'maxTokens' | 'maxSteps' | 'timeoutMs'>
 type ReviewLimitKey = 'idleReviewMs' | keyof ReviewLimits
 type ReviewLimitValues = ReviewLimits & { idleReviewMs: number }
 
-const REVIEW_LIMIT_KEYS: ReadonlyArray<keyof ReviewLimits> = ['minIntervalMs', 'maxPerSession', 'maxConcurrent', 'globalMaxPerHour', 'globalMaxPerDay', 'maxContextChars', 'maxTokens']
+const REVIEW_LIMIT_KEYS: ReadonlyArray<keyof ReviewLimits> = ['minIntervalMs', 'maxPerSession', 'maxConcurrent', 'globalMaxPerHour', 'globalMaxPerDay', 'maxContextChars', 'maxTokens', 'maxSteps', 'timeoutMs']
 const LIMITS: ReadonlyArray<{ key: ReviewLimitKey; min: number; max: number; scale: number; unit: string }> = [
   { key: 'idleReviewMs', min: MIN_IDLE_REVIEW_MS, max: MAX_IDLE_REVIEW_MS, scale: 1_000, unit: 's' },
   { key: 'minIntervalMs', min: 5_000, max: 86_400_000, scale: 1_000, unit: 's' },
@@ -334,6 +334,8 @@ const LIMITS: ReadonlyArray<{ key: ReviewLimitKey; min: number; max: number; sca
   { key: 'globalMaxPerDay', min: 0, max: 2_000, scale: 1, unit: '/d' },
   { key: 'maxContextChars', min: 1_000, max: 1_000_000, scale: 1, unit: 'ch' },
   { key: 'maxTokens', min: 128, max: 131_072, scale: 1, unit: 'tok' },
+  { key: 'maxSteps', min: 1, max: 100, scale: 1, unit: 'x' },
+  { key: 'timeoutMs', min: 5_000, max: 3_600_000, scale: 1_000, unit: 's' },
 ]
 
 function reviewOf(value: Config | undefined): ResolvedIdleReviewConfig {
@@ -355,6 +357,8 @@ const limitsOf = (review: ResolvedIdleReviewConfig, idleReviewMs: number): Recor
     globalMaxPerDay: review.globalMaxPerDay,
     maxContextChars: review.maxContextChars,
     maxTokens: review.maxTokens,
+    maxSteps: review.maxSteps,
+    timeoutMs: review.timeoutMs,
   }
   return Object.fromEntries(LIMITS.map(limit => [limit.key, String(values[limit.key] / limit.scale)])) as Record<ReviewLimitKey, string>
 }
