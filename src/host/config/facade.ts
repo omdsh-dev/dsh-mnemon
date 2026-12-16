@@ -213,17 +213,28 @@ export class ProfileMnemonSettings implements HostSettingsService {
     return { get: () => this.resolve(registration) as T }
   }
 
+  private isOwnerActive(): boolean {
+    return !this.closed && this.owner?.entry !== undefined && this.editor?.entries().includes(this.owner.entry) === true
+  }
+
+  private recordRevision(descriptor: NativeDescriptor): void {
+    if (this.revisions.has(descriptor.revision)) return
+    this.revisions.set(descriptor.revision, clone({
+      ns: descriptor.ns, revision: descriptor.revision, applies: descriptor.applies,
+      value: descriptor.value, base: descriptor.base, user: descriptor.user,
+    }))
+    if (this.revisions.size > 64) this.revisions.delete(this.revisions.keys().next().value!)
+  }
+
   private nativeDescriptor(): NativeDescriptor | undefined {
-    if (this.closed || this.owner?.entry === undefined || !this.editor?.entries().includes(this.owner.entry)) return undefined
+    if (!this.isOwnerActive()) return undefined
     const descriptor = this.forms.describe().find(item => item.ns === this.owner?.entry?.options.id)
-    if (descriptor !== undefined) {
-      this.revisions.set(descriptor.revision, clone({
-        ns: descriptor.ns, revision: descriptor.revision, applies: descriptor.applies,
-        value: descriptor.value, base: descriptor.base, user: descriptor.user,
-      }))
-      if (this.revisions.size > 64) this.revisions.delete(this.revisions.keys().next().value!)
-    }
+    if (descriptor !== undefined) this.recordRevision(descriptor)
     return descriptor
+  }
+
+  cachedUnredacted(revision: number): NativeDescriptor | undefined {
+    return this.revisions.get(revision)
   }
 
   private unchanged(previous: NativeDescriptor, current: NativeDescriptor, registration: Registration, operations: SettingsOperation[]): boolean {
@@ -240,11 +251,20 @@ export class ProfileMnemonSettings implements HostSettingsService {
   }
 
   describe(options?: { redactSecrets?: boolean }): ReturnType<HostSettingsService['describe']> {
-    const raw = this.nativeDescriptor()
-    if (raw === undefined) return []
-    const descriptor = options?.redactSecrets
-      ? this.forms.describe(options).find(item => item.ns === this.owner?.entry?.options.id) : raw
-    if (descriptor === undefined) return []
+    if (!this.isOwnerActive()) return []
+    let descriptor: NativeDescriptor | undefined
+    if (options?.redactSecrets) {
+      descriptor = this.forms.describe(options).find(item => item.ns === this.owner?.entry?.options.id)
+      if (descriptor === undefined) return []
+      if (!this.revisions.has(descriptor.revision)) {
+        const raw = this.forms.describe().find(item => item.ns === this.owner?.entry?.options.id)
+        if (raw === undefined) return []
+        this.recordRevision(raw)
+      }
+    } else {
+      descriptor = this.nativeDescriptor()
+      if (descriptor === undefined) return []
+    }
     return [...this.registrations.values()].map(registration => {
       const project = (value: unknown): unknown => registration.field === undefined ? value : objectRecord(value)[registration.field]
       return {
@@ -369,10 +389,18 @@ function requirePayloadObject(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
-function descriptor(settings: HostSettingsService, namespace: string) {
-  const view = settings.describe({ redactSecrets: true }).find(candidate => candidate.ns === namespace)
-  if (view === undefined) throw new Error(`${namespace} settings namespace is unavailable`)
-  const raw = namespace === MNEMON_SETTINGS_NAMESPACE ? settings.describe({ redactSecrets: false }).find(candidate => candidate.ns === namespace) : undefined
+function formatDescriptor(
+  settings: HostSettingsService,
+  views: ReturnType<HostSettingsService['describe']>,
+  namespace: string,
+) {
+  const view = views.find(candidate => candidate.ns === namespace)
+  if (view === undefined) return undefined
+  let raw: NativeDescriptor | undefined
+  if (namespace === MNEMON_SETTINGS_NAMESPACE) {
+    raw = (settings instanceof ProfileMnemonSettings ? settings.cachedUnredacted(view.revision) : undefined)
+      ?? settings.describe({ redactSecrets: false }).find(candidate => candidate.ns === namespace)
+  }
   const visible = namespace === MNEMON_SETTINGS_NAMESPACE ? publicEmbeddingSettings(view.value, raw?.value, true) : view.value
   return {
     status: 'ready' as const,
@@ -386,6 +414,23 @@ function descriptor(settings: HostSettingsService, namespace: string) {
     mode: 'host' as const,
     applies: view.applies,
   }
+}
+
+function descriptor(settings: HostSettingsService, namespace: string, include: readonly string[] = []) {
+  const views = settings.describe({ redactSecrets: true })
+  const primary = formatDescriptor(settings, views, namespace)
+  if (primary === undefined) throw new Error(`${namespace} settings namespace is unavailable`)
+  if (include.length === 0) return primary
+  const included: Record<string, ReturnType<typeof formatDescriptor>> = {}
+  let count = 0
+  for (const extra of include) {
+    const formatted = formatDescriptor(settings, views, extra)
+    if (formatted !== undefined) {
+      included[extra] = formatted
+      count += 1
+    }
+  }
+  return count === 0 ? primary : { ...primary, included }
 }
 
 const MUTABLE_FIELDS = [
@@ -408,12 +453,26 @@ const SKILLS_FIELDS = [...Object.keys(DEFAULT_SKILLS_CONFIG), 'dshHome', 'agents
 const RUNTIME_MEMORY_FIELDS = ['capture', 'bm25Recall', 'indexPush', 'deferLowPriority', 'inheritToSubagents', 'snapshotRefresh', 'memoryLimitBytes', 'userLimitBytes', 'maintenanceMaxTokens']
 const MEMORY_LAYER_ID = /^[a-z][a-z0-9-]{0,127}$/u
 
-function namespaceOf(payload: Record<string, unknown>): string {
-  const namespace = payload.namespace === undefined ? MNEMON_SETTINGS_NAMESPACE : String(payload.namespace)
+function assertSupportedNamespace(namespace: string): string {
   if (namespace !== MNEMON_SETTINGS_NAMESPACE && namespace !== MNEMON_UI_SETTINGS_NAMESPACE && namespace !== MNEMON_SKILLS_SETTINGS_NAMESPACE) {
     throw new Error(`unsupported Mnemon settings namespace: ${namespace}`)
   }
   return namespace
+}
+
+function namespaceOf(payload: Record<string, unknown>): string {
+  return assertSupportedNamespace(payload.namespace === undefined ? MNEMON_SETTINGS_NAMESPACE : String(payload.namespace))
+}
+
+function includedNamespacesOf(payload: Record<string, unknown>, primary: string): string[] {
+  if (payload.include === undefined) return []
+  if (!Array.isArray(payload.include) || payload.include.length > 3) throw new Error('include must contain at most 3 settings namespaces')
+  const namespaces: string[] = []
+  for (const entry of payload.include) {
+    const candidate = assertSupportedNamespace(String(entry))
+    if (candidate !== primary && !namespaces.includes(candidate)) namespaces.push(candidate)
+  }
+  return namespaces
 }
 
 function mutablePath(namespace: string, path: string[]): boolean {
@@ -433,7 +492,7 @@ export function createSettingsHandler(settings: HostSettingsService, credentials
     try {
       const payload = requirePayloadObject(rawPayload)
       namespace = namespaceOf(payload)
-      if (endpoint === 'get') return success(descriptor(settings, namespace))
+      if (endpoint === 'get') return success(descriptor(settings, namespace, includedNamespacesOf(payload, namespace)))
       if (endpoint !== 'mutate') return badRequest(`unknown settings endpoint: ${endpoint}`)
       if (!settings.writable) throw new Error('DSH settings are read-only')
       if (!Array.isArray(payload.ops) || payload.ops.length === 0 || payload.ops.length > 16) throw new Error('ops must contain 1..16 settings edits')

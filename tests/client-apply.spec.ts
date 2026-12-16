@@ -201,7 +201,7 @@ describe('Mnemon Web client composition', () => {
     revision = 7
     for (const listener of listeners) listener()
     await vi.waitFor(() => expect(reads()).toBe(before + 3))
-    expect(context.connection.rpc.call).toHaveBeenCalledWith('/dsh-mnemon-settings', 'get', { namespace: 'mnemon' }, expect.anything())
+    expect(context.connection.rpc.call).toHaveBeenCalledWith('/dsh-mnemon-settings', 'get', { namespace: 'mnemon', include: ['mnemon-ui', 'mnemon-skills'] }, expect.anything())
     expect(context.connection.rpc.call).toHaveBeenCalledWith('/dsh-mnemon-settings', 'get', { namespace: 'mnemon-ui' }, expect.anything())
     expect(context.connection.rpc.call).toHaveBeenCalledWith('/dsh-mnemon-settings', 'get', { namespace: 'mnemon-skills' }, expect.anything())
   })

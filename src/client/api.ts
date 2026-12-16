@@ -53,6 +53,8 @@ type ComponentChannel<Mode extends 'read' | 'write'> = Mode extends 'read' ? typ
 
 interface TurnActivityCacheEntry {
   cursor: number
+  checkedCursor: number
+  inFlightMaxCursor: number
   activities: Map<number, TurnMemoryActivity>
   inFlight?: Promise<ReadonlyMap<number, TurnMemoryActivity>>
 }
@@ -90,15 +92,19 @@ async function loadTurnActivities(connection: ClientConnectionHandle, sessionId:
   const key = sessionId ?? ''
   let entry = sessions.get(key)
   if (entry === undefined) {
-    entry = { cursor: -1, activities: new Map() }
+    entry = { cursor: -1, checkedCursor: -1, inFlightMaxCursor: -1, activities: new Map() }
   }
   touchTurnActivityEntry(sessions, key, entry)
-  if (entry.cursor >= requiredCursor) return entry.activities
+  if (entry.cursor >= requiredCursor || entry.checkedCursor >= requiredCursor) return entry.activities
   if (entry.inFlight !== undefined) {
+    entry.inFlightMaxCursor = Math.max(entry.inFlightMaxCursor, requiredCursor)
     const activities = await entry.inFlight
-    return entry.cursor >= requiredCursor ? activities : loadTurnActivities(connection, sessionId, requiredCursor)
+    return entry.cursor >= requiredCursor || entry.checkedCursor >= requiredCursor
+      ? activities
+      : loadTurnActivities(connection, sessionId, requiredCursor)
   }
 
+  entry.inFlightMaxCursor = requiredCursor
   const request = callMnemonRpc(connection, MNEMON_READ_CHANNEL, 'turn-activities', sessionId === undefined ? {} : { sessionId })
     .then(response => {
       if (!response.ok) throw new Error(response.error.message)
@@ -107,9 +113,15 @@ async function loadTurnActivities(connection: ClientConnectionHandle, sessionId:
       for (const activity of snapshot.activities) activities.set(activity.turn, activity)
       entry!.cursor = snapshot.cursor
       entry!.activities = activities
+      entry!.checkedCursor = snapshot.cursor === 0 && snapshot.activities.length === 0
+        ? Math.max(entry!.checkedCursor, entry!.inFlightMaxCursor)
+        : Math.max(entry!.checkedCursor, snapshot.cursor, requiredCursor)
       return activities
     })
-    .finally(() => { delete entry!.inFlight })
+    .finally(() => {
+      delete entry!.inFlight
+      entry!.inFlightMaxCursor = -1
+    })
   entry.inFlight = request
   return request
 }
