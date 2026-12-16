@@ -3,8 +3,25 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { canonicalWorkspacePath, workspaceStorageId } from 'dsh-mnemon/extension-sdk'
-import { createStorageRoot } from '../src/host/storage-root.ts'
+import { createStorageRoot, resolveGlobalDataDir } from '../src/host/storage-root.ts'
 import { StorageScopeInspector } from '../src/host/storage-scope.ts'
+
+it('declares only the portable parts of the global storage root to backup tools', () => {
+  const { dsh } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  expect(dsh.dataDirsVersion).toBe(1)
+  expect(dsh.dataDirs).toHaveLength(1)
+  const [root] = dsh.dataDirs
+  expect(root).toMatchObject({ backup: 'skip', env: ['MNEMON_DATA_DIR'], allowOutsideHome: true })
+  expect(join(homedir(), root.path)).toBe(resolveGlobalDataDir({}))
+  const override = resolve(tmpdir(), 'mnemon-backup-root')
+  expect(resolveGlobalDataDir({ [root.env[0]]: override })).toBe(override)
+  expect(root.children).toMatchObject([
+    { path: 'runtime', role: 'config' },
+    { path: 'data', role: 'config' },
+    { path: 'documents', role: 'config' },
+    { path: 'skills', role: 'assets', exclude: ['market'] },
+  ])
+})
 
 describe('built-in centralized workspace layout', () => {
   const roots: string[] = []
