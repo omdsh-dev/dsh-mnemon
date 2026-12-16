@@ -5,6 +5,7 @@ import {
   normalizeDisplayMode,
   STARTER_COMPONENT_ROWS,
   type ClientConnectionHandle,
+  type ClientSettingsSnapshot,
   type Config,
   type InteractionConfig,
   type MnemonDisplayMode,
@@ -136,13 +137,27 @@ interface HostSettingsRevision {
   subscribe(listener: () => void): () => void
 }
 
-function followHostSettings(form: HostSettingsRevision, scopes: ReadonlyArray<MnemonSettingsScope<Config> | MnemonSettingsScope<InteractionConfig> | MnemonSettingsScope<SkillsConfig>>): () => void {
+function followHostSettings(
+  form: HostSettingsRevision,
+  primary: MnemonSettingsScope<Config>,
+  companions: ReadonlyArray<MnemonSettingsScope<InteractionConfig> | MnemonSettingsScope<SkillsConfig>>,
+): () => void {
   let seen = form.getSnapshot().revision
   return form.subscribe(() => {
     const revision = form.getSnapshot().revision
     if (revision === undefined || revision === seen) return
     seen = revision
-    for (const scope of scopes) if (scope.getSnapshot().revision !== revision) void scope.refresh()
+    void (async () => {
+      if (primary.getSnapshot().revision !== revision) {
+        await primary.syncToRevision(revision)
+      } else if (primary.bundledCompanions() && companions.some(scope => scope.getSnapshot().revision !== revision)) {
+        await primary.refresh()
+      }
+      if (revision !== seen) return
+      for (const scope of companions) {
+        if (scope.getSnapshot().revision !== revision) void scope.syncToRevision(revision)
+      }
+    })()
   })
 }
 
@@ -321,9 +336,23 @@ function mountBuiltinMemoryView(ctx: MnemonClientContext, settings: MnemonSettin
 
 export function apply(rawContext: unknown): void {
   const ctx = rawContext as MnemonClientContext
-  const settings = new MnemonSettingsScope<Config>(ctx.connection, MNEMON_SETTINGS_NAMESPACE)
-  const interactionSettings = new MnemonSettingsScope<InteractionConfig>(ctx.connection, MNEMON_UI_SETTINGS_NAMESPACE)
-  const skillsSettings = new MnemonSettingsScope<SkillsConfig>(ctx.connection, MNEMON_SKILLS_SETTINGS_NAMESPACE)
+  const interactionSettings = new MnemonSettingsScope<InteractionConfig>(ctx.connection, MNEMON_UI_SETTINGS_NAMESPACE, undefined, { deferInitialRead: true })
+  const skillsSettings = new MnemonSettingsScope<SkillsConfig>(ctx.connection, MNEMON_SKILLS_SETTINGS_NAMESPACE, undefined, { deferInitialRead: true })
+  const companions: ReadonlyArray<MnemonSettingsScope<InteractionConfig> | MnemonSettingsScope<SkillsConfig>> = [interactionSettings, skillsSettings]
+  const settings = new MnemonSettingsScope<Config>(ctx.connection, MNEMON_SETTINGS_NAMESPACE, undefined, {
+    include: [MNEMON_UI_SETTINGS_NAMESPACE, MNEMON_SKILLS_SETTINGS_NAMESPACE],
+    onIncluded: included => {
+      const ui = included[MNEMON_UI_SETTINGS_NAMESPACE]
+      if (ui !== undefined) interactionSettings.hydrate(ui as ClientSettingsSnapshot<InteractionConfig>)
+      const skills = included[MNEMON_SKILLS_SETTINGS_NAMESPACE]
+      if (skills !== undefined) skillsSettings.hydrate(skills as ClientSettingsSnapshot<SkillsConfig>)
+    },
+    onInitialAttempt: () => {
+      for (const scope of companions) {
+        if (scope.getSnapshot().status === 'loading') void scope.retry()
+      }
+    },
+  })
   const seats: MnemonSeats = {
     configuration: new MnemonActionSeat(), workspace: new MnemonActionSeat(), conversationView: new MnemonConversationViewSeat(), components: new MnemonChangeSignal(), componentList: new MnemonComponentListSeat(),
     skills: { scope: skillsSettings, panel: new SkillsPanelSeat() },
@@ -353,7 +382,15 @@ export function apply(rawContext: unknown): void {
       const remote = inner.remote as unknown as { $on(event: 'plugin-manager/changed', listener: () => void): () => void }
       const recoverSettings = () => {
         seats.components.bump()
-        for (const scope of [settings, interactionSettings, skillsSettings]) {
+        if (settings.getSnapshot().status === 'unavailable') {
+          void settings.retry().then(() => {
+            for (const scope of companions) {
+              if (scope.getSnapshot().status === 'unavailable') void scope.retry()
+            }
+          })
+          return
+        }
+        for (const scope of companions) {
           if (scope.getSnapshot().status === 'unavailable') void scope.retry()
         }
       }
@@ -362,7 +399,7 @@ export function apply(rawContext: unknown): void {
     }, 'dsh-mnemon: component changes')
   })
   ctx.inject(['configForms'], inner => {
-    inner.effect(() => followHostSettings(inner.configForms.get(MNEMON_SETTINGS_NAMESPACE), [settings, interactionSettings, skillsSettings]), 'dsh-mnemon: DSH settings revisions')
+    inner.effect(() => followHostSettings(inner.configForms.get(MNEMON_SETTINGS_NAMESPACE), settings, companions), 'dsh-mnemon: DSH settings revisions')
   })
   ctx.slots.inject(
     'conversation.session.header.lineage',

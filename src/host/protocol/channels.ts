@@ -78,6 +78,11 @@ export interface ClientSettingsSnapshot<T> {
   mode: 'host' | 'memory'
 }
 
+export interface ClientSettingsGetResponse<T = Record<string, unknown>> extends ClientSettingsSnapshot<T> {
+  applies?: 'live' | 'restart'
+  included?: Record<string, ClientSettingsSnapshot<Record<string, unknown>> & { applies?: 'live' | 'restart' }>
+}
+
 export interface ClientSettingsScope<T> {
   getSnapshot(): ClientSettingsSnapshot<T>
   subscribe(listener: () => void): () => void

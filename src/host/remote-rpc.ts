@@ -86,7 +86,17 @@ export class MnemonRemoteService extends TypertRemoteService {
     if (access === undefined) return unknownSettingsEndpoint(endpoint)
     const response = await this.handlers.settings(endpoint, payload, signal)
     if (endpoint !== 'get' || this.handlers.management || !response.ok || typeof response.value !== 'object' || response.value === null || Array.isArray(response.value)) return response
-    return { ...response, value: { ...(response.value as Record<string, unknown>), writable: false } }
+    const value = response.value as Record<string, unknown>
+    const rawIncluded = value.included
+    const included = typeof rawIncluded === 'object' && rawIncluded !== null && !Array.isArray(rawIncluded)
+      ? Object.fromEntries(Object.entries(rawIncluded as Record<string, unknown>).map(([key, item]) => [
+        key,
+        typeof item === 'object' && item !== null && !Array.isArray(item)
+          ? { ...(item as Record<string, unknown>), writable: false }
+          : item,
+      ]))
+      : undefined
+    return { ...response, value: { ...value, writable: false, ...(included === undefined ? {} : { included }) } }
   }
 
   @Remote('view')
