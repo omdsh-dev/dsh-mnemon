@@ -1,6 +1,6 @@
 {
   "name": "dsh-mnemon",
-  "version": "0.5.69",
+  "version": "0.5.70",
   "description": "Composable, view-based context for DeepSeek Harness. Pluggable sources and strategies, with layered memory and self-evolving skills out of the box.",
   "keywords": [
     "deepseek-harness",
@@ -125,34 +125,53 @@
         "path": ".mnemon",
         "role": "config",
         "backup": "skip",
-        "env": ["MNEMON_DATA_DIR"],
+        "env": [
+          "MNEMON_DATA_DIR"
+        ],
         "allowOutsideHome": true,
-        "label": { "zh": "Mnemon 数据", "en": "Mnemon data" },
+        "label": {
+          "zh": "Mnemon 数据",
+          "en": "Mnemon data"
+        },
         "children": [
           {
             "id": "runtime",
             "path": "runtime",
             "role": "config",
-            "label": { "zh": "运行时记忆", "en": "Runtime memory" }
+            "label": {
+              "zh": "运行时记忆",
+              "en": "Runtime memory"
+            }
           },
           {
             "id": "data",
             "path": "data",
             "role": "config",
-            "label": { "zh": "本地记忆空间", "en": "Local memory spaces" }
+            "label": {
+              "zh": "本地记忆空间",
+              "en": "Local memory spaces"
+            }
           },
           {
             "id": "documents",
             "path": "documents",
             "role": "config",
-            "label": { "zh": "项目档案", "en": "Project documents" }
+            "label": {
+              "zh": "项目档案",
+              "en": "Project documents"
+            }
           },
           {
             "id": "skills",
             "path": "skills",
             "role": "assets",
-            "exclude": ["market"],
-            "label": { "zh": "技能管理数据", "en": "Skill management data" }
+            "exclude": [
+              "market"
+            ],
+            "label": {
+              "zh": "技能管理数据",
+              "en": "Skill management data"
+            }
           }
         ]
       }
