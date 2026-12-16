@@ -41,6 +41,7 @@ dsh-mnemon gives DeepSeek Harness three kinds of memory: **runtime memory** in e
 
 ## What is new
 
+- Idle reviews now stop after repeated tool rejections and have configurable step and time limits. The settings page makes fewer requests. Backup tools can discover four global Mnemon directories. [v0.5.70](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.70)
 - Runtime memory now starts in Concise mode unless you have saved a capture rule. Turn memory includes calls made through PTC. Skills Market previews show file totals and warn when a skill exceeds installation limits. [v0.5.69](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.69)
 - Large skill bundles can now back up just the files a draft changes. Layered memory can query additional read-only Sources when enabled. Document searches preserve the prompt prefix when only access times change. [v0.5.68](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.68)
 - Conversations in excluded workspaces can resume while sources load. Adding searchable documents can preserve the prompt prefix. Windows CLI discovery now checks custom pnpm and npm directories. [v0.5.67](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.67)
