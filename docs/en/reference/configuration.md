@@ -88,6 +88,8 @@ mnemon:
     globalMaxPerDay: 0 # 0 = unlimited per rolling 24h
     maxContextChars: 24000
     maxTokens: 16384
+    maxSteps: 12
+    timeoutMs: 180000
   tabEnabled: true
   writeEnabled: true
   confirmWrites: false
@@ -154,6 +156,8 @@ mnemon:
 | `idleReview.globalMaxPerDay` | `0` | 0–2000 | Maximum automatic idle review attempts across all sessions on the Host in a rolling 24-hour window (`0` = unlimited) |
 | `idleReview.maxContextChars` | `24000` | 1000–1000000 | Spawn checkpoint character limit |
 | `idleReview.maxTokens` | `16384` | 128–131072 | Per-response model output limit |
+| `idleReview.maxSteps` | `12` | 1–100 | Maximum agent steps per single idle review run |
+| `idleReview.timeoutMs` | `180000` | 5000–3600000 ms | Hard wall-clock timeout for a single idle review run |
 | `displayMode` | `sidebar` | `sidebar` / `builtin`; legacy `buildin` accepted | Where the Memory System opens: standalone Sidebar or a conversation tab using the same workspace UI; legacy spelling is migrated to `builtin` |
 | `tabEnabled` | `true` | boolean | Whether to mount the selected entry and workbench; Host RPC, commands, and Agent tools remain registered when off |
 | `writeEnabled` | `true` | boolean | Whether to expose semantic write tools, write RPC, and write commands |
@@ -554,7 +558,7 @@ If the model adapter rejects malformed JSON arguments for this completion tool b
 
 Idle review defaults to a non-inheriting `spawn` provider and an explicit, bounded checkpoint from the parent's current public surface. It includes whole visible text messages and successful tool results; omitted or unavailable context is not reconstructed. `idleReview.provider: fork` retains full-parent-context review and requires `inheritsParentContext=true`. If fork is missing or incompatible, `idleReview.fallback` chooses `spawn` or `skip` before startup. A started run is never retried through another provider.
 
-Review requires local child publication, `agents.isOwnedBy`, and `agent.ctx.tools.guard`; the guard also blocks unrelated own-scope plugin tools and Code Mode subcalls. `maxContextChars` bounds the spawn checkpoint, while `maxTokens` limits each model response, not the inherited fork input or total multi-step usage.
+Review requires local child publication, `agents.isOwnedBy`, and `agent.ctx.tools.guard`; the guard also blocks unrelated own-scope plugin tools and Code Mode subcalls. `maxContextChars` bounds the spawn checkpoint, while `maxTokens` limits each model response, not the inherited fork input or total multi-step usage. Each single review pass is also bounded by `idleReview.maxSteps` (default `12`), `idleReview.timeoutMs` (default `180000` ms), and a hard tool-rejection circuit breaker (3 consecutive or 6 total rejected tool calls); hitting any of those limits aborts the pass immediately, records it as a failure with any committed receipts preserved, and leaves `minIntervalMs` and `maxPerSession` in effect without immediate retry.
 
 **What review writes.** Each piece of knowledge goes to one layer. Project records, such as a design, implementation details, paths, ports, scope agreements or a handoff, go to at most one Document. Working memory (MEMORY.md) takes only a compact rule the user stated, such as a convention, a correction, an environment fact or a tool quirk, that no Document or existing entry already covers; USER.md takes identity and preferences. The guard holds each pass to one layer: after a Document, working-memory changes are refused, and after a working-memory change, a Document is refused; USER.md changes stay independent. `idleReview.runtimeMemory: false` withholds `mnemon_runtime_memory` from review, so it only creates Documents. Review never writes Memory Spaces: working memory reaches them through capacity archiving and Documents through cold archiving, while **Save to memory** and `mnemon_remember` write them directly.
 

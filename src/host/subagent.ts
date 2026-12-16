@@ -1,6 +1,6 @@
 import { memoryTool } from './memory-tools.ts'
 import { randomUUID } from 'node:crypto'
-import type { HostAgent, HostPreStepDecision, HostSubagentResult, HostSubagentRun, HostSubagentsService, HostUserMessage, ToolDefinition, ToolExecution } from "./dsh.ts"
+import type { HostAgent, HostAgentContext, HostPreStepDecision, HostSubagentResult, HostSubagentRun, HostSubagentsService, HostUserMessage, ToolDefinition, ToolExecution } from "./dsh.ts"
 import type { DocumentMutation, DocumentSearchResult, DocumentSnapshot, DocumentView } from 'dsh-mnemon-source-documents/contracts'
 import type { RuntimeMemoryMutation, RuntimeMemoryMutationResult, RuntimeMemorySnapshot } from 'dsh-mnemon-source-runtime/contracts'
 import type { ModelRoute } from 'dsh-mnemon-source-skills/contracts'
@@ -15,7 +15,7 @@ import { emptyDocumentSnapshot, foreignMachines, parseReconcileResult, pendingOp
 import { DEFAULT_MEMORY_VIEW_BUDGET, type ComposableMemoryView, type MemoryEvidence, type MemoryJsonValue, type MemoryMutationReceipt, type MemoryOperationScope, type MemorySourceManagementRequest, type MemorySourceManagementResult } from '../core/contracts/index.ts'
 import { agentScope, type MnemonAgentRuntimeSource, type MnemonRuntimeGraph } from './runtime.ts'
 import type { ComposableMemoryTurn } from '../core/turns.ts'
-import { confineReadOnlyPolicy, idleReviewBlockReason, presentNativeTools, reviewLayerPolicy, startGuardedChild, startGuardedReview, type ReviewToolHost } from './review-tools.ts'
+import { confineReadOnlyPolicy, idleReviewBlockReason, presentNativeTools, ReviewExecutionBudget, reviewLayerPolicy, startGuardedChild, startGuardedReview, type ReviewToolHost } from './review-tools.ts'
 import { isPtcRootRegistry, ptcBindingVisible, ptcGuidance, usesRootToolRegistry, usesToolBatchExecution } from './tool-execution.ts'
 import { reviewCheckpoint } from './review-checkpoint.ts'
 import { startWithContinuationTurns } from './continuation-turn.ts'
@@ -121,6 +121,7 @@ export interface IsolatedReviewRequest {
   maxTokens: number
   signal: AbortSignal
   guardTools: (execution: ToolExecution) => string | undefined
+  attachChild?: (agentCtx: HostAgentContext | undefined, child: HostAgent) => () => void
 }
 
 export type IsolatedReviewRunner = (request: IsolatedReviewRequest) => Promise<{ stopReason: string; detail?: string }>
@@ -937,6 +938,7 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
     recovery: ToolReceiptRecovery | undefined,
     persona: string,
     ptc?: ReturnType<typeof ptcGuidance>,
+    onToolResult?: (execution: ToolExecution, result: HostToolResultObservation) => void,
   ) {
     const resultToolName = RESULT_TOOL_NAME
     const requestId = randomUUID()
@@ -954,6 +956,9 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
     const canSubmit = (agent: HostAgent | undefined) => isSubagent(agent) || (agent !== undefined && this.standaloneReviewIds.has(agent.id))
     const observer = this.resultRuntime!.on('tools/result', ((execution: ToolExecution, result: HostToolResultObservation) => {
       if (!this.resultRequests.has(requestId)) return
+      if (onToolResult !== undefined && execution.agent !== undefined && execution.agent.id === expectedChildId) {
+        onToolResult(execution, result)
+      }
       if (operation === 'review' && execution.agent !== undefined && execution.agent.id === expectedChildId && execution.name !== undefined
         && recoverableTools.has(execution.name) && result.isError !== true && Object.hasOwn(result, 'value')) {
         reviewReceipts.push({ agentId: execution.agent.id, name: execution.name, arguments: execution.arguments, value: result.value })
@@ -1101,7 +1106,8 @@ This is the only completion channel for this run. Do not finish with a plain-tex
     const runner = this.isolatedReviewRunner
     if (runner === undefined) throw new Error('dsh-mnemon isolated review runner is unavailable')
     const sessionId = `mnemon-review-v1-${randomUUID()}`
-    const maxTokens = this.runtimeSource.config.idleReview.maxTokens
+    const reviewConfig = this.runtimeSource.config.idleReview
+    const maxTokens = reviewConfig.maxTokens
     if (this.resultToolBlocked(parent)) throw new Error('dsh-mnemon: delegated review cannot start because mnemon_subagent_result is not exposed in the current PTC session tool bindings.')
     const available = this.availableTools(parent, tools)
     requireDelegatedTools('review', tools, available, recovery?.terminalTools)
@@ -1109,12 +1115,14 @@ This is the only completion channel for this run. Do not finish with a plain-tex
     const allowedWithPtc = new Set([...allowedTools, 'run_code'])
     const layerPolicy = reviewLayerPolicy()
     const ptc = ptcGuidance(parent.ctx?.tools, parent, allowedTools)
-    const capture = this.openResultCapture('review', outputSchema, signal, recovery, persona, ptc)
-    capture.setRunId(sessionId)
-    this.standaloneReviewIds.add(sessionId)
+    const budget = new ReviewExecutionBudget({ signal, maxSteps: reviewConfig.maxSteps, timeoutMs: reviewConfig.timeoutMs })
+    let capture: ReturnType<MnemonSubagentCoordinator['openResultCapture']> | undefined
     let completed: { provider: string; runId: string; result: HostSubagentResult } | undefined
     let failure: unknown
     try {
+      capture = this.openResultCapture('review', outputSchema, budget.signal, recovery, persona, ptc, (execution, result) => budget.observeResult(execution, result))
+      capture.setRunId(sessionId)
+      this.standaloneReviewIds.add(sessionId)
       signal.throwIfAborted()
       admission?.()
       const outcome = await runner({
@@ -1125,15 +1133,18 @@ This is the only completion channel for this run. Do not finish with a plain-tex
         persona: capture.completionPersona,
         allowedTools,
         maxTokens,
-        signal,
-        guardTools: execution => {
+        signal: budget.signal,
+        guardTools: budget.guard(execution => {
           const name = execution.name
           if (name !== undefined && !allowedWithPtc.has(name)) {
             return `Mnemon review cannot execute ${JSON.stringify(name)}.`
           }
           return layerPolicy(execution)
-        },
+        }),
+        attachChild: (agentCtx, child) => budget.attachChild(agentCtx, child),
       })
+      budget.dispose()
+      budget.throwIfTripped()
       completed = capture.finish(sessionId, undefined, {
         output: [],
         stopReason: outcome.stopReason,
@@ -1142,19 +1153,25 @@ This is the only completion channel for this run. Do not finish with a plain-tex
       this.recordOperationCompletion('review', completed)
       return completed
     } catch (error) {
-      failure = capture.toReviewError(provider, error, sessionId)
+      budget.dispose()
+      const cause = budget.reason !== undefined && !signal.aborted ? new Error(budget.reason) : error
+      failure = capture?.toReviewError(provider, cause, sessionId)
+        ?? (() => { this.counters.failures += 1; return new IdleReviewError(cause instanceof Error ? cause.message : String(cause), { status: 'failed', provider, runId: sessionId, receipts: [] }, { cause }) })()
       throw failure
     } finally {
-      capture.revoke()
+      budget.dispose()
+      capture?.revoke()
       this.standaloneReviewIds.delete(sessionId)
       this.finished(sessionId)
       let cleanupFailure: unknown
-      try {
-        await capture.disposeObserver()
-      } catch (error) {
-        if (failure === undefined) cleanupFailure = error
+      if (capture !== undefined) {
+        try {
+          await capture.disposeObserver()
+        } catch (error) {
+          if (failure === undefined) cleanupFailure = error
+        }
       }
-      if (cleanupFailure !== undefined) throw capture.toReviewError(provider, cleanupFailure, sessionId)
+      if (cleanupFailure !== undefined) throw capture!.toReviewError(provider, cleanupFailure, sessionId)
     }
   }
 
@@ -1181,6 +1198,7 @@ This is the only completion channel for this run. Do not finish with a plain-tex
     if (this.resultRuntime === undefined) throw new Error('dsh-mnemon subagent result tool runtime is unavailable')
     const resultToolName = RESULT_TOOL_NAME
     let capture: ReturnType<MnemonSubagentCoordinator['openResultCapture']> | undefined
+    let reviewBudget: ReviewExecutionBudget | undefined
     let run: HostSubagentRun | undefined
     let completed: { provider: string; runId: string; result: HostSubagentResult; receipts: CapturedToolReceipt[]; writes: CapturedToolReceipt[] } | undefined
     let failure: unknown
@@ -1199,7 +1217,20 @@ This is the only completion channel for this run. Do not finish with a plain-tex
       const ptc = tools.length > 0 || typeof parent.ctx?.tools?.presentAs !== 'function'
         ? ptcGuidance(parent.ctx?.tools, parent, allowedTools)
         : undefined
-      capture = this.openResultCapture(operation, outputSchema, signal, recovery, persona, ptc)
+      if (operation === 'review') {
+        const reviewConfig = this.runtimeSource.config.idleReview
+        reviewBudget = new ReviewExecutionBudget({ signal, maxSteps: reviewConfig.maxSteps, timeoutMs: reviewConfig.timeoutMs })
+      }
+      const runSignal = reviewBudget?.signal ?? signal
+      capture = this.openResultCapture(
+        operation,
+        outputSchema,
+        runSignal,
+        recovery,
+        persona,
+        ptc,
+        reviewBudget === undefined ? undefined : (execution, result) => reviewBudget!.observeResult(execution, result),
+      )
       const perOpMaxTokens = operation === 'migration' || operation === 'compaction' || operation === 'reconcile'
         ? this.maintenanceMaxTokens?.() ?? 8_192
         : operation === 'document-archive' ? 8_192
@@ -1212,13 +1243,13 @@ This is the only completion channel for this run. Do not finish with a plain-tex
       const resolvedAgentOptions = fixed === undefined ? baseAgentOptions : { ...(baseAgentOptions ?? {}), provider: fixed.provider, model: fixed.model }
       const host = this.resultRuntime
       const start = () => startWithContinuationTurns(host, parent, () => {
-        if (operation === 'review') { signal.throwIfAborted(); admission?.() }
+        if (operation === 'review') { runSignal.throwIfAborted(); admission?.() }
         return startSubagent(this.subagents, host.agents, provider, {
           label,
           name: `mnemon-${operation}`.slice(0, 15).replace(/-$/u, '') + '-' + randomUUID().replaceAll('-', '').slice(0, 16),
           prompt: [{ type: 'text', text: `${delegatedTaskLine(operation)}\n${prompt}` }],
           parent,
-          signal,
+          signal: runSignal,
           ...(resolvedAgentOptions === undefined ? {} : { agentOptions: resolvedAgentOptions }),
           maxDepth: this.delegationLimit(parent),
           toolFilter: { allow: allowedTools },
@@ -1226,7 +1257,7 @@ This is the only completion channel for this run. Do not finish with a plain-tex
         }, host)
       }, ptc === undefined ? undefined : { ptcTools: ptc.tools })
       if (operation === 'review') {
-        run = await startGuardedReview(this.resultRuntime, parent, allowedTools, start, child => { capture!.setRunId(child.id) }, reviewLayerPolicy())
+        run = await startGuardedReview(this.resultRuntime, parent, allowedTools, start, child => { capture!.setRunId(child.id) }, reviewLayerPolicy(), reviewBudget)
       } else {
         const allowed = new Set(allowedTools)
         const textOnly = tools.length === 0
@@ -1256,17 +1287,22 @@ This is the only completion channel for this run. Do not finish with a plain-tex
       const activeRun = run
       capture.setRunId(activeRun.id)
       const result = await activeRun.result
+      reviewBudget?.dispose()
+      reviewBudget?.throwIfTripped()
       completed = capture.finish(activeRun.id, activeRun, result, perOpMaxTokens, provider)
     } catch (error) {
+      reviewBudget?.dispose()
       if (operation === 'review') {
-        failure = capture?.toReviewError(provider, error, capture.getRunId())
-          ?? (() => { this.counters.failures += 1; return new IdleReviewError(error instanceof Error ? error.message : String(error), { status: 'failed', provider, receipts: [] }, { cause: error }) })()
+        const cause = reviewBudget?.reason !== undefined && !signal.aborted ? new Error(reviewBudget.reason) : error
+        failure = capture?.toReviewError(provider, cause, capture.getRunId())
+          ?? (() => { this.counters.failures += 1; return new IdleReviewError(cause instanceof Error ? cause.message : String(cause), { status: 'failed', provider, receipts: [] }, { cause }) })()
       } else {
         this.counters.failures += 1
         failure = error
       }
       throw failure
     } finally {
+      reviewBudget?.dispose()
       capture?.revoke()
       let cleanupFailure: unknown
       if (run !== undefined) {

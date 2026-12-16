@@ -200,6 +200,8 @@ export const zh = {
   'config.review.globalMaxPerDay': '跨会话每天最多审查次数（0 表示不限）',
   'config.review.maxContextChars': 'spawn 检查点字符预算',
   'config.review.maxTokens': '每次模型输出 token 上限',
+  'config.review.maxSteps': '单次审查最大步数',
+  'config.review.timeoutMs': '单次审查超时（秒）',
   'config.reviewLimitInvalid': '{field}需在 {min}–{max} 之间',
   'status.checkRequired': '需要检查',
   'status.memoryOff': '记忆未生效',

@@ -357,6 +357,8 @@ Host 判断是否存在待整理内容
     （idleReview.runtimeMemory: false 时关闭）
   - 建了档案就不能再改工作记忆，反之亦然
   - 不提供记忆空间写入工具
+  - 单次运行受 idleReview.maxSteps、idleReview.timeoutMs
+    与重复工具拒绝熔断（连续 3 次 / 累计 6 次）约束
       |
       +-- 已完成（含跳过）--> 清空累计活动
       |

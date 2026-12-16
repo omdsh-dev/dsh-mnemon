@@ -202,6 +202,8 @@ export const coreJa: Record<CoreMnemonKey, string> = {
   'config.review.globalMaxPerDay': 'セッション横断の 1 日あたり最大レビュー回数（0 = 無制限）',
   'config.review.maxContextChars': 'spawn チェックポイント文字数上限',
   'config.review.maxTokens': '1 リクエストあたりのモデル出力トークン上限',
+  'config.review.maxSteps': '1 回のレビューあたりの最大ステップ数',
+  'config.review.timeoutMs': 'レビューのタイムアウト（秒）',
   'config.reviewLimitInvalid': '{field}は {min}〜{max} の範囲で指定してください',
   'status.checkRequired': '確認が必要',
   'status.memoryOff': 'メモリ無効',

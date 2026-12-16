@@ -283,6 +283,8 @@ export const IdleReviewSchema = z.object({
   globalMaxPerDay: z.number().step(1).min(IDLE_REVIEW_BOUNDS.globalMaxPerDay.min).max(IDLE_REVIEW_BOUNDS.globalMaxPerDay.max).default(DEFAULT_IDLE_REVIEW.globalMaxPerDay),
   maxContextChars: z.number().step(1).min(IDLE_REVIEW_BOUNDS.maxContextChars.min).max(IDLE_REVIEW_BOUNDS.maxContextChars.max).default(DEFAULT_IDLE_REVIEW.maxContextChars),
   maxTokens: z.number().step(1).min(IDLE_REVIEW_BOUNDS.maxTokens.min).max(IDLE_REVIEW_BOUNDS.maxTokens.max).default(DEFAULT_IDLE_REVIEW.maxTokens),
+  maxSteps: z.number().step(1).min(IDLE_REVIEW_BOUNDS.maxSteps.min).max(IDLE_REVIEW_BOUNDS.maxSteps.max).default(DEFAULT_IDLE_REVIEW.maxSteps),
+  timeoutMs: z.number().step(1).min(IDLE_REVIEW_BOUNDS.timeoutMs.min).max(IDLE_REVIEW_BOUNDS.timeoutMs.max).default(DEFAULT_IDLE_REVIEW.timeoutMs),
 })
 
 const MemoryParticipationModeSchema = z.union(['off', 'manual', 'automatic'] as const)

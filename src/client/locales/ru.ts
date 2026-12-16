@@ -202,6 +202,8 @@ export const coreRu: Record<CoreMnemonKey, string> = {
   'config.review.globalMaxPerDay': 'Максимум проверок в день по всем сессиям (0 = без лимита)',
   'config.review.maxContextChars': 'Лимит символов контрольной точки spawn',
   'config.review.maxTokens': 'Лимит выходных токенов модели на запрос',
+  'config.review.maxSteps': 'Максимум шагов на проверку',
+  'config.review.timeoutMs': 'Тайм-аут проверки (секунды)',
   'config.reviewLimitInvalid': 'Значение поля «{field}» должно быть от {min} до {max}',
   'status.checkRequired': 'Требуется проверка',
   'status.memoryOff': 'Память не используется',

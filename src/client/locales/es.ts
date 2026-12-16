@@ -202,6 +202,8 @@ export const coreEs: Record<CoreMnemonKey, string> = {
   'config.review.globalMaxPerDay': 'Máximo de revisiones por día entre sesiones (0 = sin límite)',
   'config.review.maxContextChars': 'Presupuesto de caracteres del punto de control spawn',
   'config.review.maxTokens': 'Límite de tokens de salida del modelo por solicitud',
+  'config.review.maxSteps': 'Máximo de pasos por revisión',
+  'config.review.timeoutMs': 'Tiempo límite de revisión (segundos)',
   'config.reviewLimitInvalid': '{field} debe estar entre {min} y {max}',
   'status.checkRequired': 'Revisión necesaria',
   'status.memoryOff': 'Memoria sin uso',
