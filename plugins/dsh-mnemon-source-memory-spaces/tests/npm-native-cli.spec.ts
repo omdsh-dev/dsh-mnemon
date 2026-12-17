@@ -68,13 +68,43 @@ describe('npm native CLI in desktop Hosts', () => {
     expect(run).toHaveBeenCalledWith(process.execPath, [launcher, 'update'], expect.anything())
   })
 
-  it.each(['wrong-bin', 'lookalike', 'dynamic-target'])('rejects a %s launcher without interpreting its batch content', reason => {
+  it.each(['wrong-bin', 'lookalike', 'dynamic-target', 'cyclic-cmd', 'unverified-nested-cmd'])('rejects a %s launcher without interpreting its batch content', reason => {
     const f = npmFixture()
     if (reason === 'wrong-bin') writeFileSync(join(f.packageRoot, 'package.json'), JSON.stringify({ ...f.metadata, bin: { mnemon: 'bin/other.js' } }))
-    else writeFileSync(f.shim, reason === 'lookalike'
+    else if (reason === 'cyclic-cmd') writeFileSync(f.shim, '@"%~dp0\\mnemon.cmd" %*')
+    else if (reason === 'unverified-nested-cmd') {
+      const inner = join(f.root, 'inner.cmd')
+      writeFileSync(inner, '@echo unrelated %*')
+      writeFileSync(f.shim, '@"%~dp0\\inner.cmd" %*')
+    } else writeFileSync(f.shim, reason === 'lookalike'
       ? '@"%dp0%\\node_modules\\@mnemon-dev\\mnemon\\bin\\mnemon.jsx" %*'
       : '@"%OTHER_HOME%\\node_modules\\@mnemon-dev\\mnemon\\bin\\mnemon.js" %*')
     expect(mnemonNpmLauncher(f.shim)).toBeUndefined()
+  })
+
+  it('resolves pnpm global/v11 and two-hop Yarn shims including %~dp0 without trailing slash (#855)', async () => {
+    const f = npmFixture()
+    const globalRoot = join(f.root, 'global', 'v11', 'node_modules', '@mnemon-dev', 'mnemon')
+    const innerBin = join(f.root, 'global', 'v11', 'node_modules', '.bin')
+    const binDir = join(f.root, 'bin')
+    mkdirSync(join(f.root, 'global', 'v11', 'node_modules', '@mnemon-dev'), { recursive: true })
+    mkdirSync(innerBin, { recursive: true })
+    mkdirSync(binDir, { recursive: true })
+    renameSync(f.packageRoot, globalRoot)
+    renameSync(f.nativeRoot, join(f.root, 'global', 'v11', 'node_modules', `@mnemon-dev/mnemon-${process.platform}-${process.arch}`))
+    const launcher = join(globalRoot, 'bin', 'mnemon.js')
+    const pnpmShim = join(binDir, 'mnemon.cmd')
+    writeFileSync(pnpmShim, '@"%~dp0..\\global\\v11\\node_modules\\@mnemon-dev\\mnemon\\bin\\mnemon.js" %*')
+    expect(mnemonNpmLauncher(pnpmShim)).toBe(launcher)
+
+    const innerCmd = join(innerBin, 'mnemon.cmd')
+    const yarnShim = join(binDir, 'yarn-mnemon.cmd')
+    writeFileSync(innerCmd, '@"%~dp0..\\@mnemon-dev\\mnemon\\bin\\mnemon.js" %*')
+    writeFileSync(yarnShim, '@"%~dp0\\..\\global\\v11\\node_modules\\.bin\\mnemon.cmd" %*')
+    expect(mnemonNpmLauncher(yarnShim)).toBe(launcher)
+
+    const runner = createRunner(resolveMemorySpacesConfig({ cliPath: yarnShim, dataDir: f.root }))
+    expect(await runner.runJson([f.probe, 'yarn & literal %PATH%'], { globalFlags: false })).toMatchObject({ parent: process.pid, args: ['yarn & literal %PATH%'] })
   })
 
   it.each([false, true])('runs the native child directly instead of a wrapper that can open a console (nested: %s)', async nested => {

@@ -1,10 +1,10 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, win32 } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveMemorySpacesConfig, resolveMemorySpacesConfig as resolveConfig } from '../src/config.ts'
 import { createRunner } from '../src/runner.ts'
-import { ProcessError, type ProcessOptions, type ProcessRunner } from '../src/providers/process.ts'
+import { configuredWindowsBins, isWindowsNvmShimExecutable, ProcessError, type ProcessOptions, type ProcessRunner } from '../src/providers/process.ts'
 import { findMnemonCommand, nodeLauncherEnvironment } from '../src/native-cli.ts'
 
 const temporaryDirectories: string[] = []
@@ -157,6 +157,103 @@ describe('Mnemon CLI discovery', () => {
     expect(find({ Path: 'C:\\path' })).toBe('C:\\path\\mnemon.exe')
     writeFileSync(join(home, '.npmrc'), 'global-bin-dir=relative\nprefix=E:\\npm\n')
     expect(find({})).toBe('E:\\npm\\mnemon.exe')
+  })
+
+  it('defers nvm-2 .nodejs and proxy hardlink shims to real pnpm, npm, or Yarn entries (#855)', () => {
+    const home = temporaryDirectory()
+    const nvmShimDir = 'C:\\Users\\alice\\AppData\\Local\\Author Software\\nvm\\.nodejs'
+    const nvmShimExe = `${nvmShimDir}\\mnemon.exe`
+    const pnpmRoot = 'D:\\software\\data\\pnpm'
+    const pnpmBin = `${pnpmRoot}\\bin`
+    const pnpmExe = `${pnpmBin}\\mnemon.exe`
+    const pnpmConfig = join(home, 'local-app', 'pnpm', 'config')
+    mkdirSync(pnpmConfig, { recursive: true })
+    writeFileSync(join(pnpmConfig, 'config.yaml'), `global-bin-dir: "${pnpmBin.replaceAll('\\', '\\\\')}" # configured\n`)
+
+    const executables = new Set([nvmShimExe, pnpmExe])
+    const isExecutable = (path: string) => executables.has(path)
+
+    expect(findMnemonCommand({}, {
+      platform: 'win32',
+      env: { PATH: `${nvmShimDir};${pnpmBin}` },
+      home,
+      isExecutable,
+    })).toBe(pnpmExe)
+
+    expect(findMnemonCommand({}, {
+      platform: 'win32',
+      env: { PATH: nvmShimDir, LOCALAPPDATA: join(home, 'local-app') },
+      home,
+      isExecutable,
+    })).toBe(pnpmExe)
+
+    expect(findMnemonCommand({}, {
+      platform: 'win32',
+      env: { PATH: nvmShimDir, PNPM_HOME: pnpmRoot },
+      home,
+      isExecutable,
+    })).toBe(pnpmExe)
+
+    expect(findMnemonCommand({}, {
+      platform: 'win32',
+      env: { PATH: nvmShimDir },
+      home,
+      isExecutable: path => path === nvmShimExe,
+    })).toBe(nvmShimExe)
+
+    expect(findMnemonCommand({ cliPath: nvmShimExe }, {
+      platform: 'win32',
+      env: { PATH: pnpmBin },
+      home,
+      isExecutable,
+    })).toBe(nvmShimExe)
+
+    const nvmRoot = join(home, 'Author Software', 'nvm')
+    const realShimDir = join(nvmRoot, '.nodejs')
+    mkdirSync(realShimDir, { recursive: true })
+    writeFileSync(join(nvmRoot, 'proxy.exe'), 'nvm2-proxy')
+    linkSync(join(nvmRoot, 'proxy.exe'), join(realShimDir, 'mnemon.exe'))
+    expect(isWindowsNvmShimExecutable(join(realShimDir, 'mnemon.exe'), {})).toBe(true)
+
+    const customShimDir = join(home, 'custom-shims')
+    mkdirSync(customShimDir, { recursive: true })
+    writeFileSync(join(customShimDir, 'proxy.exe'), 'nvm2-proxy')
+    linkSync(join(customShimDir, 'proxy.exe'), join(customShimDir, 'mnemon.exe'))
+    expect(isWindowsNvmShimExecutable(join(customShimDir, 'mnemon.exe'), {})).toBe(true)
+
+    const realNativeDir = join(home, 'native-bin')
+    mkdirSync(realNativeDir, { recursive: true })
+    writeFileSync(join(realNativeDir, 'mnemon.exe'), 'native-binary')
+    expect(isWindowsNvmShimExecutable(join(realNativeDir, 'mnemon.exe'), {})).toBe(false)
+    expect(isWindowsNvmShimExecutable(join(customShimDir, 'mnemon.cmd'), {})).toBe(false)
+  })
+
+  it('discovers Yarn global bin directories from LOCALAPPDATA, YARN_PREFIX, and .yarnrc (#855)', () => {
+    const home = temporaryDirectory()
+    const localYarnExe = 'C:\\Users\\alice\\AppData\\Local\\Yarn\\bin\\mnemon.exe'
+    expect(findMnemonCommand({}, {
+      platform: 'win32',
+      env: { PATH: '', LOCALAPPDATA: 'C:\\Users\\alice\\AppData\\Local' },
+      home,
+      isExecutable: path => path === localYarnExe,
+    })).toBe(localYarnExe)
+
+    const customYarnExe = 'D:\\yarn-global\\bin\\mnemon.exe'
+    expect(findMnemonCommand({}, {
+      platform: 'win32',
+      env: { PATH: '', YARN_PREFIX: 'D:\\yarn-global' },
+      home,
+      isExecutable: path => path === customYarnExe,
+    })).toBe(customYarnExe)
+
+    writeFileSync(join(home, '.yarnrc'), 'prefix "D:\\\\yarn-global" # yarn\n')
+    expect(configuredWindowsBins({}, home)).toEqual(['D:\\yarn-global\\bin', 'D:\\yarn-global'])
+    expect(findMnemonCommand({}, {
+      platform: 'win32',
+      env: { PATH: '' },
+      home,
+      isExecutable: path => path === customYarnExe,
+    })).toBe(customYarnExe)
   })
 
   it('rejects a directory and accepts a regular .exe file on Windows', () => {

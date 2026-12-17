@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { findMnemonCommand, resolveMnemonInvocation } from '../plugins/dsh-mnemon-source-memory-spaces/lib/native-cli.js'
@@ -51,6 +51,18 @@ try {
   writeFileSync(join(switched.NVM_SYMLINK, 'etc', 'npmrc'), 'prefix=' + bin)
   assert.equal(findMnemonCommand({}, { env: switched }), mnemon)
   assert.deepEqual(resolveByteRoverInvocation('brv', args, switched, cwd).args, resolveByteRoverInvocation('brv', args, env, cwd).args)
+  const nvmRoot = join(scratch, 'Author Software', 'nvm')
+  const nvmShimDir = join(nvmRoot, '.nodejs')
+  mkdirSync(nvmShimDir, { recursive: true })
+  writeFileSync(join(nvmRoot, 'proxy.exe'), 'nvm2-proxy')
+  linkSync(join(nvmRoot, 'proxy.exe'), join(nvmShimDir, 'mnemon.exe'))
+  linkSync(join(nvmRoot, 'proxy.exe'), join(nvmShimDir, 'brv.exe'))
+  const shadowed = { ...inherited, PATH: `${nvmShimDir};${bin}` }
+  assert.equal(findMnemonCommand({}, { env: shadowed }), mnemon)
+  assert.deepEqual(resolveByteRoverInvocation('brv', args, shadowed, cwd).args, resolveByteRoverInvocation('brv', args, env, cwd).args)
+  const shadowedFromConfig = { PATH: nvmShimDir, PNPM_CONFIG_HOME: config, NPM_CONFIG_USERCONFIG: custom.NPM_CONFIG_USERCONFIG }
+  assert.equal(findMnemonCommand({}, { env: shadowedFromConfig }), mnemon)
+  assert.deepEqual(resolveByteRoverInvocation('brv', args, shadowedFromConfig, cwd).args, resolveByteRoverInvocation('brv', args, env, cwd).args)
   for (const invocation of [resolveMnemonInvocation(mnemon, args, env), resolveByteRoverInvocation('brv', args, env, cwd)]) {
     assert.equal(invocation.command, process.execPath)
     const output = execFileSync(invocation.command, invocation.args, { cwd, env: invocation.env, encoding: 'utf8', timeout: 10_000 })

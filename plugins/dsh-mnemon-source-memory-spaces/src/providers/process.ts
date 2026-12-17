@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { join, parse } from 'node:path'
+import { readFileSync, statSync } from 'node:fs'
+import { join, parse, win32 } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 
 export interface ProcessResult {
@@ -114,8 +114,83 @@ function directory(raw?: string): string | undefined {
   return /^[a-z]:[\\/]/iu.test(value) || parse(value).root === '/' ? value : undefined
 }
 
+function yamlDirectory(raw?: string): string | undefined {
+  if (!raw) return
+  const trimmed = raw.trim()
+  if (trimmed.startsWith('"')) {
+    const match = trimmed.match(/^"((?:[^"\\]|\\.)*)"(?:[ \t]*(?:#.*)?)?$/u)
+    return match === null ? undefined : directory(`"${match[1]!}"`)
+  }
+  if (trimmed.startsWith("'")) {
+    const match = trimmed.match(/^'((?:[^']|'')*)'(?:[ \t]*(?:#.*)?)?$/u)
+    return match === null ? undefined : directory(`'${match[1]!.replaceAll("''", "'")}'`)
+  }
+  return directory(trimmed.replace(/[ \t]+#.*$/u, ''))
+}
+
 function settings(file: string): string {
   try { return readFileSync(file, 'utf8') } catch { return '' }
+}
+
+function joinPlatform(base: string, ...parts: string[]): string {
+  return /^[a-z]:[\\/]/iu.test(base) ? win32.join(base, ...parts) : join(base, ...parts)
+}
+
+function normalizeWindowsComparable(path: string): string {
+  return path.replaceAll('\\', '/').replace(/\/+$/u, '').toLowerCase()
+}
+
+function safeBigIntStat(path: string) {
+  try { return statSync(path, { bigint: true }) } catch { return undefined }
+}
+
+function pathExists(path: string): boolean {
+  try { statSync(path); return true } catch { return false }
+}
+
+export function isWindowsNvmShimExecutable(candidate: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (win32.extname(candidate).toLowerCase() !== '.exe') return false
+  const dir = win32.dirname(candidate)
+  const dirName = win32.basename(dir).toLowerCase()
+  const parent = win32.dirname(dir)
+  const parentName = win32.basename(parent).toLowerCase()
+  const variables = new Map(Object.entries(env).map(([key, value]) => [key.toUpperCase(), value]))
+  const get = (name: string) => directory(variables.get(name))
+  const nvmHome = get('NVM_HOME')
+  const nvmSymlink = get('NVM_SYMLINK')
+  if (dirName === '.nodejs') {
+    const normalizedDir = normalizeWindowsComparable(dir)
+    if (parentName === 'nvm') return true
+    if (nvmSymlink !== undefined && normalizedDir === normalizeWindowsComparable(nvmSymlink)) return true
+    if (nvmHome !== undefined && normalizeWindowsComparable(parent) === normalizeWindowsComparable(nvmHome)) return true
+    const markers = [
+      joinPlatform(dir, 'proxy.exe'),
+      joinPlatform(dir, 'reshim.exe'),
+      joinPlatform(parent, 'proxy.exe'),
+      joinPlatform(parent, 'reshim.exe'),
+      joinPlatform(parent, 'nvm.exe'),
+      joinPlatform(parent, 'settings.txt'),
+      joinPlatform(parent, '.shim'),
+    ]
+    if (markers.some(pathExists)) return true
+  }
+  const targetStat = safeBigIntStat(candidate)
+  if (targetStat === undefined || targetStat.ino === 0n) return false
+  const normalizedCandidate = normalizeWindowsComparable(candidate)
+  const proxyCandidates = [
+    joinPlatform(dir, 'proxy.exe'),
+    joinPlatform(parent, 'proxy.exe'),
+    joinPlatform(parent, '.shim', 'proxy.exe'),
+    joinPlatform(dir, '.shim', 'proxy.exe'),
+    ...(nvmHome === undefined ? [] : [joinPlatform(nvmHome, 'proxy.exe'), joinPlatform(nvmHome, '.shim', 'proxy.exe')]),
+    ...(dirName === '.nodejs' ? [joinPlatform(dir, 'npm.exe'), joinPlatform(dir, 'npx.exe'), joinPlatform(dir, 'pnpm.exe')] : []),
+  ]
+  for (const proxy of proxyCandidates) {
+    if (normalizeWindowsComparable(proxy) === normalizedCandidate) continue
+    const proxyStat = safeBigIntStat(proxy)
+    if (proxyStat !== undefined && proxyStat.dev === targetStat.dev && proxyStat.ino === targetStat.ino) return true
+  }
+  return false
 }
 
 export function configuredWindowsBins(env: NodeJS.ProcessEnv, home: string): string[] {
@@ -123,16 +198,26 @@ export function configuredWindowsBins(env: NodeJS.ProcessEnv, home: string): str
   const get = (name: string) => directory(variables.get(name))
   const user = settings(get('NPM_CONFIG_USERCONFIG') ?? join(home, '.npmrc'))
   const xdg = get('XDG_CONFIG_HOME')
-  const pnpm = get('PNPM_CONFIG_HOME') ?? (xdg
-    ? join(xdg, 'pnpm')
-    : join(get('LOCALAPPDATA') ?? join(home, 'AppData', 'Local'), 'pnpm', 'config'))
+  const local = get('LOCALAPPDATA') ?? join(home, 'AppData', 'Local')
+  const roaming = get('APPDATA')
+  const pnpmConfigHome = get('PNPM_CONFIG_HOME')
+  const pnpmDirs = pnpmConfigHome !== undefined
+    ? [pnpmConfigHome]
+    : xdg !== undefined
+      ? [join(xdg, 'pnpm')]
+      : [...new Set([join(local, 'pnpm', 'config'), ...(roaming === undefined ? [] : [join(roaming, 'pnpm', 'config')])])]
   const globalBin = /^[ \t]*global-bin-dir[ \t]*=[ \t]*(.+)$/imu
+  const yamlGlobalBin = /^[ \t]*(?:globalBinDir|global-bin-dir)[ \t]*:[ \t]*(.+)$/imu
   const prefix = /^[ \t]*prefix[ \t]*=[ \t]*(.+)$/imu
+  const yarnPrefixLine = /^[ \t]*prefix(?:[ \t]*=[ \t]*|[ \t]+)(.+)$/imu
   const nvm = get('NVM_SYMLINK')
   const global = get('NPM_CONFIG_GLOBALCONFIG') ?? (nvm && join(nvm, 'etc', 'npmrc'))
+  const pnpmYamlBin = pnpmDirs.map(dir => yamlDirectory(settings(join(dir, 'config.yaml')).match(yamlGlobalBin)?.[1])).find(value => value !== undefined)
+  const pnpmRcBin = pnpmDirs.map(dir => directory(settings(join(dir, 'rc')).match(globalBin)?.[1])).find(value => value !== undefined)
   const pnpmBin = get('PNPM_CONFIG_GLOBAL_BIN_DIR') ?? get('NPM_CONFIG_GLOBAL_BIN_DIR')
-    ?? directory(settings(join(pnpm, 'config.yaml')).match(/^globalBinDir:[ \t]*(.+)$/mu)?.[1])
-    ?? directory(user.match(globalBin)?.[1]) ?? directory(settings(join(pnpm, 'rc')).match(globalBin)?.[1])
+    ?? pnpmYamlBin ?? directory(user.match(globalBin)?.[1]) ?? pnpmRcBin
   const npmBin = get('NPM_CONFIG_PREFIX') ?? directory(user.match(prefix)?.[1]) ?? (global && directory(settings(global).match(prefix)?.[1]))
-  return [pnpmBin, npmBin].filter((path): path is string => path !== undefined)
+  const yarnPrefix = get('YARN_PREFIX') ?? yamlDirectory(settings(join(home, '.yarnrc')).match(yarnPrefixLine)?.[1])
+  const yarnBins = yarnPrefix === undefined ? [] : [joinPlatform(yarnPrefix, 'bin'), yarnPrefix]
+  return [...new Set([pnpmBin, npmBin, ...yarnBins].filter((path): path is string => path !== undefined))]
 }
