@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type {
   MemoryJsonValue,
   MemoryOperationScope,
@@ -33,11 +34,20 @@ import {
 import { inspectMemoryView } from './view-presentation.ts'
 import { preferences, resolveLoaderAnchor, schema, withMainStrategy } from './config/index.ts'
 
+export interface MemoryPluginLoaderFiber {
+  uid?: number | null
+  state?: number
+  config?: unknown
+  ctx?: { fiber?: MemoryPluginLoaderFiber }
+  runtime?: { callback?: unknown }
+  await?(): Promise<unknown>
+}
+
 export interface MemoryPluginLoaderEntry {
   id: string
   disabled: boolean
   options: { id: string; name: string; disabled?: unknown; config?: unknown; group?: unknown }
-  fiber?: { runtime?: { callback?: unknown }; await?(): Promise<unknown> }
+  fiber?: MemoryPluginLoaderFiber
   parent: { tree: { import(name: string): Promise<unknown> | unknown }; ctx?: { fiber?: { entry?: { disabled: boolean } } } }
   update(options: { disabled?: boolean | null; config?: unknown }): Promise<void>
 }
@@ -69,9 +79,33 @@ interface ManagedPlugin {
   value: MemoryPluginEntryView
 }
 
+interface AppliedEntryConfig {
+  entryId: string
+  rawHash: string
+  resolvedHash?: string
+}
+
 const PACKAGE = /^(?:@[a-z0-9._-]+\/)?dsh-mnemon-(source|strategy)-[a-z0-9._-]+$/u
 const hash = (value: unknown) => createHash('sha256').update(canonicalMemoryJson(value)).digest('hex')
+const safeHash = (value: unknown): string | undefined => {
+  try { return hash(value) } catch { return undefined }
+}
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+const unwrapFiber = (fiber: MemoryPluginLoaderFiber | undefined): MemoryPluginLoaderFiber | undefined => fiber?.ctx?.fiber ?? fiber
+const isPlainConfig = (value: unknown): value is Record<string, MemoryJsonValue> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+function onlyConfigRemoved(currentOptions: object, legacyOptions: object): boolean {
+  const current = currentOptions as Record<string, unknown>
+  const legacy = legacyOptions as Record<string, unknown>
+  if (current.config !== undefined || legacy.config === undefined) return false
+  for (const key of new Set([...Object.keys(current), ...Object.keys(legacy)])) {
+    if (key === 'config') continue
+    if (key === 'disabled' && (current.disabled === undefined || current.disabled === false) && (legacy.disabled === undefined || legacy.disabled === false)) continue
+    if (!isDeepStrictEqual(current[key], legacy[key])) return false
+  }
+  return true
+}
 
 function contributionRoles(snapshot: MemoryContributionSnapshot, entryId: string): MemoryPluginRole[] {
   const roles = new Set<MemoryPluginRole>()
@@ -154,6 +188,8 @@ export class MemoryPluginManagement {
   private changingEntries = false
   private restorePending = false
   private enablementMoveError: string | undefined
+  private readonly appliedConfigs = new WeakMap<MemoryPluginLoaderFiber, AppliedEntryConfig>()
+  private readonly preservedUpdates = new WeakMap<MemoryPluginLoaderFiber, AppliedEntryConfig>()
 
   constructor(private readonly ctx: HostContextShape, private readonly engine: MemoryRuntime, private readonly settingsService: HostSettingsService) {
     const anchor = resolveLoaderAnchor(ctx)
@@ -170,14 +206,80 @@ export class MemoryPluginManagement {
 
   start(): () => void {
     const schedule = () => this.scheduleRestore()
-    const stops = [this.ctx.on('loader/entry-init', schedule), this.ctx.on('loader/partial-dispose', schedule),
+    const management = this
+    const stops = [
+      this.ctx.on('loader/entry-init', schedule),
+      this.ctx.on('loader/partial-dispose', ((entry?: MemoryPluginLoaderEntry, legacy?: Record<string, unknown>, active?: unknown) => {
+        if (this.preserveReconciledConfig(entry, legacy, active)) return
+        schedule()
+      }) as never),
+      this.ctx.on('loader/patch-context', ((entry: MemoryPluginLoaderEntry, next: () => unknown) => {
+        const fiber = unwrapFiber(entry?.fiber)
+        if (fiber === undefined || !this.preservedUpdates.has(fiber)) return next()
+        try {
+          const result = next()
+          if (result !== null && typeof result === 'object' && 'finally' in result && typeof result.finally === 'function') {
+            return (result as Promise<unknown>).finally(() => { this.preservedUpdates.delete(fiber) })
+          }
+          this.preservedUpdates.delete(fiber)
+          return result
+        } catch (error) {
+          this.preservedUpdates.delete(fiber)
+          throw error
+        }
+      }) as never),
+      this.ctx.on('internal/update', function (this: MemoryPluginLoaderFiber | undefined, ...args: unknown[]) {
+        const next = args[args.length - 1] as (() => unknown) | undefined
+        if (this === undefined) return next?.()
+        const expected = management.preservedUpdates.get(this)
+        if (expected === undefined) return next?.()
+        management.preservedUpdates.delete(this)
+        const incomingHash = safeHash(args[0])
+        if (incomingHash !== undefined && (incomingHash === expected.rawHash || incomingHash === expected.resolvedHash)) {
+          if (!('effectiveConfig' in this)) this.config = args[0]
+          return
+        }
+        return next?.()
+      } as never, { global: true, prepend: true }),
       this.ctx.on('app-boot/config-reload', () => this.scheduleRestore(true)),
       this.settingsService.onUpdated(namespace => {
         if (namespace === this.settingsNamespace) schedule()
-      })]
+      }),
+    ]
     this.ctx.inject(['pluginManager'], () => { schedule() })
     schedule()
     return () => { this.closed = true; this.restorePending = false; clearTimeout(this.timer); for (const stop of stops.reverse()) stop() }
+  }
+
+  private recordAppliedConfig(entry: MemoryPluginLoaderEntry, config: Record<string, MemoryJsonValue>): void {
+    const fiber = unwrapFiber(entry.fiber)
+    if (fiber === undefined) return
+    const rawHash = hash(config)
+    const resolved = Reflect.get(fiber, 'effectiveConfig') ?? fiber.config
+    const resolvedHash = resolved === undefined ? undefined : safeHash(resolved)
+    this.appliedConfigs.set(fiber, {
+      entryId: entry.id,
+      rawHash,
+      ...(resolvedHash === undefined ? {} : { resolvedHash }),
+    })
+  }
+
+  private preserveReconciledConfig(entry: MemoryPluginLoaderEntry | undefined, legacy: Record<string, unknown> | undefined, active: unknown): boolean {
+    if (this.closed || this.changingEntries || active !== true || entry === undefined || legacy === undefined) return false
+    if (entry.options.group || !PACKAGE.test(entry.options.name) || entry.disabled) return false
+    if (!onlyConfigRemoved(entry.options, legacy) || !isPlainConfig(legacy.config)) return false
+    const fiber = unwrapFiber(entry.fiber)
+    if (fiber === undefined || fiber.uid === undefined || fiber.uid === null || fiber.state !== 2) return false
+    const applied = this.appliedConfigs.get(fiber)
+    const legacyHash = safeHash(legacy.config)
+    if (applied === undefined || applied.entryId !== entry.id || legacyHash === undefined || applied.rawHash !== legacyHash) return false
+    const saved = this.settings.get().entries?.[entry.id]
+    if (saved === undefined || (this.enablementOwner() === undefined && saved.enabled === false)) return false
+    if (safeHash(saved.config) !== legacyHash) return false
+    if (contributionRoles(this.engine.contributionSnapshot(), entry.id).length === 0) return false
+    entry.options.config = clone(saved.config)
+    this.preservedUpdates.set(fiber, applied)
+    return true
   }
 
   private scheduleRestore(profileReload = false): void {
@@ -538,9 +640,18 @@ export class MemoryPluginManagement {
         signal?.throwIfAborted()
         if (this.closed) throw new Error('Memory plugin management service is disposed')
         const desired = choices.get(item.entry.id)!
+        const desiredConfig = item.editor === undefined ? {} : configuration(item.editor, desired.config)
         const actual = { enabled: !item.entry.disabled, config: item.editor === undefined ? {} : configuration(item.editor, item.entry.options.config) }
+        if (desired.enabled && !item.entry.disabled && item.entry.fiber !== undefined && contributionRoles(this.engine.contributionSnapshot(), item.entry.id).length === 0) {
+          await item.entry.fiber.await?.().catch(() => {})
+        }
         const active = contributionRoles(this.engine.contributionSnapshot(), item.entry.id).length > 0
-        if (hash(desired) === hash(actual) && active === desired.enabled) continue
+        if (hash({ enabled: desired.enabled, config: desiredConfig }) === hash(actual) && active === desired.enabled) {
+          if (desired.enabled && item.editor !== undefined && isPlainConfig(item.entry.options.config)) {
+            this.recordAppliedConfig(item.entry, item.entry.options.config)
+          }
+          continue
+        }
         touched.add(item.entry.id)
         await item.entry.update(item.editor === undefined
           ? { disabled: !desired.enabled }
@@ -548,6 +659,7 @@ export class MemoryPluginManagement {
         await item.entry.fiber?.await?.()
         const registered = contributionRoles(this.engine.contributionSnapshot(), item.entry.id).length > 0
         if (item.entry.disabled === desired.enabled || registered !== desired.enabled) throw new Error('Cordis did not register the requested memory plugin state: ' + item.entry.id)
+        if (desired.enabled && item.editor !== undefined) this.recordAppliedConfig(item.entry, desired.config)
       }
     }
     let persisted = false
@@ -585,6 +697,11 @@ export class MemoryPluginManagement {
                 : { disabled: before.disabled, config: before.config })
               await entry.fiber?.await?.()
               if (!entry.disabled !== before.enabled || (contributionRoles(this.engine.contributionSnapshot(), entry.id).length > 0) !== before.active) throw new Error('Cordis did not restore the previous memory plugin state: ' + entry.id)
+              const fiber = unwrapFiber(entry.fiber)
+              if (fiber !== undefined) {
+                if (before.enabled && before.item.editor !== undefined && isPlainConfig(entry.options.config)) this.recordAppliedConfig(entry, entry.options.config)
+                else this.appliedConfigs.delete(fiber)
+              }
             } catch (rollback) { failures.push(rollback) }
           }
           if (failures.length) {

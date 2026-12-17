@@ -1,13 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
+import type { Session } from '@deepseek-ai/dsh-session'
 import { AgentMemoryTurn } from '../src/host/agent-memory-turn.ts'
-import type { HostAgent, HostContextShape } from '../src/host/dsh.ts'
+import type { HostAgent, HostContextShape, HostSession } from '../src/host/dsh.ts'
+import { prepareMemorySnapshot } from '../src/host/memory-snapshot.ts'
+import { memorySnapshotState } from '../src/host/memory-snapshot-state.ts'
 import { MemoryPluginManagement } from '../src/host/plugin-management.ts'
 import { modelMemoryWake } from '../src/host/view-presentation.ts'
 import { createViewHandler } from '../src/host/view-rpc.ts'
 import { createRuntimeGraph, LiveMnemonRuntime } from '../src/host/runtime.ts'
 import type { MemoryViewConfigurationRequest, MemoryViewPreferences } from '../src/host/view-protocol.ts'
 import { viewManagementFixture, type ViewManagementFixtureOptions } from './fixtures/view-management.ts'
+import { createEphemeralSession } from './helpers/installed-dsh.ts'
 import type { RuntimeMemorySnapshot } from 'dsh-mnemon-source-runtime/contracts'
 import type { Context } from '@deepseek-ai/cordis'
 import { COMPOSABLE_MEMORY_API_VERSION } from 'dsh-mnemon/contracts'
@@ -718,5 +722,130 @@ describe('memory plugin enablement owned by the DSH profile patch', () => {
     expect(f.pluginManager.setPluginEnabled).not.toHaveBeenCalled()
     expect(await entry(f, 'capture')).toMatchObject({ enabled: false, active: false })
     expect(saved(f).entries).toEqual({})
+  })
+
+  it('keeps runtimeGeneration and memory snapshot boundary stable across unrelated profile reconciliations (#848)', async () => {
+    const f = await fixture()
+    await f.graph.source('runtime').mutate('mutate', { action: 'add', target: 'memory', content: 'Keep prefix cache stable across effort switches.' })
+    await apply(f, {
+      capture: { enabled: true, config: { actionIds: ['remember'], instruction: 'Keep approved preferences.' } },
+      'mnemon-strategy-default-three-tier': { enabled: true, config: { routedSourceKeys: ['source:custom'] } },
+    })
+
+    const session = createEphemeralSession('effort-switch-stability') as Session
+    const agent = {
+      id: 'root',
+      session: session as unknown as HostSession,
+      options: { provider: 'openai-codex', model: 'gpt-5.3-codex', reasoningEffort: 'low' },
+    } as unknown as HostAgent
+
+    const runTurn = async (turnId: string, turn: number, effort: 'low' | 'high') => {
+      agent.options!.reasoningEffort = effort
+      const pinned = await f.graph.composableTurns.beginTurn(turnId, scope(f))
+      try {
+        const wake = modelMemoryWake(f.graph, pinned, true, agent)
+        const state = memorySnapshotState(pinned.view, 'on-change', agent)!
+        const beforeEvents = session.snapshotEvents().length
+        const update = prepareMemorySnapshot(session as unknown as HostSession, wake.text, state)
+        update.retire(turn, 1)
+        if (update.message !== undefined) session.append('user/message', update.message as never, { surfaceOp: 'append' })
+        const added = session.snapshotEvents().slice(beforeEvents)
+        return {
+          generation: pinned.view.runtimeGeneration,
+          boundary: state.boundary,
+          retired: added.filter(event => event.type === 'developer/message').length,
+          appended: added.filter(event => event.type === 'user/message').length,
+        }
+      } finally {
+        f.graph.composableTurns.endTurn(pinned.turnId)
+      }
+    }
+
+    const revisionBefore = f.engine.contributionSnapshot().revision
+    const turn1 = await runTurn('turn-1', 1, 'low')
+    const turn2 = await runTurn('turn-2', 2, 'low')
+
+    await f.reconcileProfile()
+    await f.management.catalog()
+    const turn3 = await runTurn('turn-3', 3, 'high')
+    const turn4 = await runTurn('turn-4', 4, 'high')
+
+    await f.reconcileProfile()
+    await f.management.catalog()
+    const turn5 = await runTurn('turn-5', 5, 'low')
+
+    expect(f.engine.contributionSnapshot().revision).toBe(revisionBefore)
+    expect(turn1).toMatchObject({ retired: 0, appended: 1 })
+    expect(turn2).toMatchObject({ generation: turn1.generation, boundary: turn1.boundary, retired: 0, appended: 0 })
+    expect(turn3).toMatchObject({ generation: turn1.generation, boundary: turn1.boundary, retired: 0, appended: 0 })
+    expect(turn4).toMatchObject({ generation: turn1.generation, boundary: turn1.boundary, retired: 0, appended: 0 })
+    expect(turn5).toMatchObject({ generation: turn1.generation, boundary: turn1.boundary, retired: 0, appended: 0 })
+
+    await apply(f, {
+      capture: { enabled: true, config: { actionIds: ['remember'], instruction: 'Updated capture rule.' } },
+    })
+    const afterConfigEdit = await runTurn('turn-6', 6, 'low')
+    expect(afterConfigEdit.generation).not.toBe(turn1.generation)
+    expect(afterConfigEdit.boundary).not.toBe(turn1.boundary)
+    expect(afterConfigEdit).toMatchObject({ retired: 1, appended: 1 })
+
+    await f.pluginManager.setPluginEnabled('capture', false)
+    await f.management.catalog()
+    const afterDisable = await runTurn('turn-7', 7, 'low')
+    expect(afterDisable.generation).not.toBe(afterConfigEdit.generation)
+    expect(afterDisable.boundary).not.toBe(afterConfigEdit.boundary)
+    expect(afterDisable).toMatchObject({ retired: 1, appended: 1 })
+  })
+
+  it('preserves startup-restored plugin config across profile reconciliations and still applies external config edits', async () => {
+    const f = await fixture({
+      strategyTypeId: 'default-three-tier',
+      entries: {
+        capture: { enabled: true, config: { instruction: 'Startup capture rule.' } },
+      },
+    })
+    await f.management.catalog()
+    const revisionBefore = f.engine.contributionSnapshot().revision
+    const firstTurn = await f.graph.composableTurns.beginTurn('startup-1', scope(f))
+    const firstGeneration = firstTurn.view.runtimeGeneration
+    f.graph.composableTurns.endTurn(firstTurn.turnId)
+
+    await f.reconcileProfile()
+    await f.reconcileProfile()
+    await f.management.catalog()
+
+    const secondTurn = await f.graph.composableTurns.beginTurn('startup-2', scope(f))
+    expect(secondTurn.view.runtimeGeneration).toBe(firstGeneration)
+    expect(f.engine.contributionSnapshot().revision).toBe(revisionBefore)
+    expect(await entry(f, 'capture')).toMatchObject({ enabled: true, active: true, config: { instruction: 'Startup capture rule.' } })
+    f.graph.composableTurns.endTurn(secondTurn.turnId)
+
+    const doc = f.settingsDocuments.get(f.management.settingsNamespace)!
+    doc.value = { strategyTypeId: 'default-three-tier', entries: {} }
+    doc.revision += 1
+    await f.reconcileProfile()
+    await f.management.catalog()
+
+    const thirdTurn = await f.graph.composableTurns.beginTurn('startup-3', scope(f))
+    expect(thirdTurn.view.runtimeGeneration).not.toBe(firstGeneration)
+    expect(await entry(f, 'capture')).toMatchObject({ enabled: true, active: true, config: {} })
+    f.graph.composableTurns.endTurn(thirdTurn.turnId)
+
+    await apply(f, {
+      capture: { enabled: true, config: { instruction: 'Managed capture rule.' } },
+    })
+    const fourthTurn = await f.graph.composableTurns.beginTurn('startup-4', scope(f))
+    const fourthGeneration = fourthTurn.view.runtimeGeneration
+    f.graph.composableTurns.endTurn(fourthTurn.turnId)
+
+    const profileRow = f.profileEntries.find(item => item.id === 'capture') as { id: string; name: string; disabled?: boolean; config?: Record<string, unknown> }
+    profileRow.config = { instruction: 'Direct profile override.' }
+    await f.reconcileProfile()
+    await f.management.catalog()
+
+    const fifthTurn = await f.graph.composableTurns.beginTurn('startup-5', scope(f))
+    expect(fifthTurn.view.runtimeGeneration).not.toBe(fourthGeneration)
+    expect(await entry(f, 'capture')).toMatchObject({ enabled: true, active: true, config: { instruction: 'Managed capture rule.' } })
+    f.graph.composableTurns.endTurn(fifthTurn.turnId)
   })
 })

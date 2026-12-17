@@ -178,7 +178,7 @@ export interface HostAgentContext {
     section?(section: { name: string; order: number; text: string }): unknown
     getSectionOrder?(name: string): number
   }
-  on(name: string, listener: (...args: never[]) => unknown, options?: { prepend?: boolean }): () => unknown
+  on(name: string, listener: (...args: never[]) => unknown, options?: { prepend?: boolean; global?: boolean }): () => unknown
   effect(callback: () => (() => unknown) | void, label?: string): () => unknown
   get?(name: string): unknown
 }
@@ -322,6 +322,6 @@ export interface HostContextShape {
   get(name: string): unknown
   provide(name: string, value?: unknown, check?: () => boolean): unknown
   inject(services: string[], callback: (ctx: HostContextShape) => void): unknown
-  on(name: string, listener: (...args: never[]) => unknown, options?: { prepend?: boolean }): () => unknown
+  on(name: string, listener: (...args: never[]) => unknown, options?: { prepend?: boolean; global?: boolean }): () => unknown
   effect(callback: () => (() => unknown) | void, label?: string): () => unknown
 }
