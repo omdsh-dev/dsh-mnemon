@@ -6,6 +6,7 @@
 
 ## v0.5
 
+- [v0.5.71 · 切换推理强度时保留记忆快照](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.71) · 在同一模型上切换推理强度时，内容未变的运行时记忆快照会保留在原位，便于复用提示词前缀。
 - [v0.5.70 · 空闲审查上限、设置加载与备份目录识别](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.70) · 空闲审查会在工具反复被拒时停止，步数和时长上限可调。设置页减少了重复请求。备份工具可识别四个全局数据目录。
 - [v0.5.69 · 收集规则、PTC 活动统计与技能预览](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.69) · 未配置自动收集规则时，运行时记忆使用「精简」模式。「本回合记忆」会统计 PTC 调用。技能市场预览会显示文件总数，并在安装前提示超限。
 - [v0.5.68 · 技能备份、只读源与文档检索](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.68) · 大技能包可按草案改动范围备份和恢复。分层策略可选用额外只读源。文档检索仅更新访问时间时，保留原有提示词前缀。
