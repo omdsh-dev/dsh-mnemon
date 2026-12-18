@@ -23,7 +23,7 @@ function* searchDirectories(env: NodeJS.ProcessEnv): Generator<string> {
   const local = directory('LOCALAPPDATA') ?? join(homedir(), 'AppData', 'Local')
   const roaming = directory('APPDATA') ?? join(homedir(), 'AppData', 'Roaming')
   yield* [pnpm, pnpm === undefined ? undefined : join(pnpm, 'bin'), directory('NVM_SYMLINK'),
-    join(local, 'pnpm'), join(local, 'pnpm', 'bin'), join(local, 'Yarn', 'bin'), join(roaming, 'npm')].filter((value): value is string => value !== undefined)
+    join(local, 'pnpm'), join(local, 'pnpm', 'bin'), join(roaming, 'npm'), join(local, 'Yarn', 'bin')].filter((value): value is string => value !== undefined)
 }
 
 function collectByteRoverLaunchers(
@@ -58,10 +58,17 @@ function collectByteRoverLaunchers(
   }
 }
 
+function byteRoverLauncher(command: string): string | undefined {
+  const launchers = new Set<string>()
+  collectByteRoverLaunchers(command, 0, new Set(), launchers)
+  return launchers.size === 1 ? [...launchers][0] : undefined
+}
+
 export function resolveByteRoverInvocation(command: string, args: readonly string[], env: NodeJS.ProcessEnv, cwd = process.cwd()): {
   command: string; args: string[]; env: NodeJS.ProcessEnv
 } {
   if (process.platform !== 'win32') return { command, args: [...args], env }
+  let launcher: string | undefined
   if (/^brv(?:\.cmd)?$/i.test(command)) {
     let found: string | undefined
     let deferred: string | undefined
@@ -75,6 +82,10 @@ export function resolveByteRoverInvocation(command: string, args: readonly strin
           deferred ??= candidate
           continue
         }
+        if (name === 'brv.cmd') {
+          launcher = byteRoverLauncher(candidate)
+          if (launcher === undefined) continue
+        }
         found = candidate
         break
       }
@@ -85,12 +96,8 @@ export function resolveByteRoverInvocation(command: string, args: readonly strin
     command = found
   }
   if (!/\.cmd$/i.test(command)) return { command, args: [...args], env }
-  command = resolve(cwd, command)
-  const launchers = new Set<string>()
-  collectByteRoverLaunchers(command, 0, new Set(), launchers)
-  if (launchers.size === 1) {
-    const inherited = Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== 'ELECTRON_RUN_AS_NODE'))
-    return { command: process.execPath, args: [[...launchers][0]!, ...args], env: { ...inherited, ELECTRON_RUN_AS_NODE: '1' } }
-  }
-  throw new Error(`ByteRover cliPath is not a recognized npm/pnpm/yarn brv.cmd launcher. ${INSTALL_GUIDANCE}`)
+  launcher ??= byteRoverLauncher(resolve(cwd, command))
+  if (launcher === undefined) throw new Error(`ByteRover cliPath is not a recognized npm/pnpm/yarn brv.cmd launcher. ${INSTALL_GUIDANCE}`)
+  const inherited = Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== 'ELECTRON_RUN_AS_NODE'))
+  return { command: process.execPath, args: [launcher, ...args], env: { ...inherited, ELECTRON_RUN_AS_NODE: '1' } }
 }

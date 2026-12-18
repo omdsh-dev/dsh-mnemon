@@ -173,7 +173,7 @@ function windowsCommonCliPaths(env: NodeJS.ProcessEnv, home: string): string[] {
   const local = directory('LOCALAPPDATA') ?? win32.join(home, 'AppData', 'Local')
   const roaming = directory('APPDATA') ?? win32.join(home, 'AppData', 'Roaming')
   const globalBins = [pnpmHome, pnpmHome === undefined ? undefined : win32.join(pnpmHome, 'bin'), directory('NVM_SYMLINK'),
-    win32.join(local, 'pnpm'), win32.join(local, 'pnpm', 'bin'), win32.join(local, 'Yarn', 'bin'), win32.join(roaming, 'npm')]
+    win32.join(local, 'pnpm'), win32.join(local, 'pnpm', 'bin'), win32.join(roaming, 'npm'), win32.join(local, 'Yarn', 'bin')]
   for (const bin of globalBins) {
     if (bin !== undefined && win32.isAbsolute(bin)) candidates.push(win32.join(bin, 'mnemon.exe'), win32.join(bin, 'mnemon.cmd'))
   }

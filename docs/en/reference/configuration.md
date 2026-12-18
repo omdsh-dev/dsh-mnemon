@@ -440,7 +440,7 @@ config.cliPath
               %LOCALAPPDATA%/Programs/mnemon/mnemon.exe
               %ProgramFiles%/mnemon/mnemon.exe
               PNPM_HOME, PNPM_HOME/bin, NVM_SYMLINK
-              %LOCALAPPDATA%/pnpm, %LOCALAPPDATA%/pnpm/bin, %LOCALAPPDATA%/Yarn/bin, %APPDATA%/npm
+              %LOCALAPPDATA%/pnpm, %LOCALAPPDATA%/pnpm/bin, %APPDATA%/npm, %LOCALAPPDATA%/Yarn/bin
               (mnemon.exe or verified mnemon.cmd in these global bin directories; nvm-2 .nodejs / proxy.exe shims are deferred behind real entries)
   -> Unix: ~/.local/bin/mnemon
            /opt/homebrew/bin/mnemon

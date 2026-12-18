@@ -228,6 +228,17 @@ describe('Mnemon CLI discovery', () => {
     expect(isWindowsNvmShimExecutable(join(customShimDir, 'mnemon.cmd'), {})).toBe(false)
   })
 
+  it('keeps the existing npm default ahead of a second Yarn installation', () => {
+    const npm = 'D:\\Roaming\\npm\\mnemon.exe'
+    const yarn = 'D:\\Local\\Yarn\\bin\\mnemon.exe'
+    expect(findMnemonCommand({}, {
+      platform: 'win32',
+      env: { PATH: '', LOCALAPPDATA: 'D:\\Local', APPDATA: 'D:\\Roaming' },
+      home: temporaryDirectory(),
+      isExecutable: path => path === npm || path === yarn,
+    })).toBe(npm)
+  })
+
   it('discovers Yarn global bin directories from LOCALAPPDATA, YARN_PREFIX, and .yarnrc (#855)', () => {
     const home = temporaryDirectory()
     const localYarnExe = 'C:\\Users\\alice\\AppData\\Local\\Yarn\\bin\\mnemon.exe'

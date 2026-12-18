@@ -124,6 +124,34 @@ describe('Windows npm ByteRover launcher', () => {
     expect(resolveByteRoverInvocation('brv', ['status'], { PATH: '', LOCALAPPDATA: yarnLocal }).args).toEqual([f.launcher, 'status'])
   })
 
+  it('skips stale brv.cmd candidates during discovery but rejects an invalid explicit path', () => {
+    const f = fixture()
+    const nvm = join(f.root, 'nvm', '.nodejs')
+    mkdirSync(nvm, { recursive: true })
+    const proxy = join(nvm, 'brv.exe')
+    const stale = join(nvm, 'brv.cmd')
+    writeFileSync(proxy, 'shim')
+    writeFileSync(stale, '@echo stale')
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    const env = { PATH: `${nvm};${f.root}`, LOCALAPPDATA: f.root, APPDATA: f.root }
+    expect(resolveByteRoverInvocation('brv', ['status'], env).args).toEqual([f.launcher, 'status'])
+    expect(resolveByteRoverInvocation('brv', [], { ...env, PATH: nvm }).command).toBe(proxy)
+    expect(() => resolveByteRoverInvocation(stale, [], env)).toThrow(/not a recognized/)
+  })
+
+  it('keeps the existing npm default ahead of a second Yarn installation', () => {
+    const f = fixture()
+    const npm = join(f.root, 'npm')
+    const yarn = join(f.root, 'Yarn', 'bin')
+    for (const bin of [npm, yarn]) {
+      mkdirSync(bin, { recursive: true })
+      writeFileSync(join(bin, 'brv.exe'), 'native fixture')
+    }
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    const env = { PATH: '', LOCALAPPDATA: f.root, APPDATA: f.root }
+    expect(resolveByteRoverInvocation('brv', [], env).command).toBe(join(npm, 'brv.exe'))
+  })
+
   it.each(['default', 'bare-cmd', 'explicit'] as const)('runs the %s npm shim through Node with literal query and curate arguments', async mode => {
     const f = fixture()
     vi.stubEnv('PATH', f.root)
