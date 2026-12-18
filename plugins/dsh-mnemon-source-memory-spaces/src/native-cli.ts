@@ -2,7 +2,7 @@ import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, posix, resolve, win32 } from 'node:path'
-import { configuredWindowsBins } from './providers/process.ts'
+import { configuredWindowsBins, isWindowsNvmShimExecutable } from './providers/process.ts'
 
 interface NpmManifest { name?: string; version?: string; bin?: string | { mnemon?: string }; optionalDependencies?: Record<string, string> }
 function manifest(path: string): NpmManifest | undefined {
@@ -26,25 +26,46 @@ export function nodeLauncherEnvironment(environment: NodeJS.ProcessEnv = process
   return { ...inherited, ELECTRON_RUN_AS_NODE: '1' }
 }
 
+const CMD_DP0_PREFIX = /^%(?:dp0%\/|~dp0\/?)/i
+const MAX_CMD_HOPS = 2
+
+function collectCmdLaunchers(
+  command: string,
+  depth: number,
+  visited: Set<string>,
+  launchers: Set<string>,
+): void {
+  let key = command
+  try { key = realpathSync(command) } catch {}
+  if (visited.has(key)) return
+  visited.add(key)
+  let content: string
+  try { content = readFileSync(command, 'utf8') } catch { return }
+  for (const match of content.replaceAll('\\', '/').matchAll(/"([^"\r\n]+)"/g)) {
+    let target = match[1]!
+    if (CMD_DP0_PREFIX.test(target)) target = target.replace(CMD_DP0_PREFIX, '')
+    else if (!isAbsolute(target)) continue
+    if (target.includes('%')) continue
+    if (target.endsWith('/bin/mnemon.js')) {
+      const launcher = verifiedLauncher(resolve(dirname(command), target))
+      if (launcher !== undefined) launchers.add(launcher)
+      continue
+    }
+    if (depth < MAX_CMD_HOPS && /\.cmd$/i.test(target)) {
+      collectCmdLaunchers(resolve(dirname(command), target), depth + 1, visited, launchers)
+    }
+  }
+}
+
 export function mnemonNpmLauncher(command: string): string | undefined {
   let realCommand = command
   try { realCommand = realpathSync(command) } catch {}
   const direct = verifiedLauncher(realCommand)
   if (direct !== undefined) return direct
   if (/\.cmd$/i.test(command)) {
-    try {
-      const launchers = new Set<string>()
-      for (const match of readFileSync(command, 'utf8').replaceAll('\\', '/').matchAll(/"([^"\r\n]+)"/g)) {
-        let target = match[1]!
-        if (!target.endsWith('/bin/mnemon.js')) continue
-        if (/^%(?:dp0%|~dp0)\//i.test(target)) target = target.replace(/^%(?:dp0%|~dp0)\//i, '')
-        else if (!isAbsolute(target)) continue
-        if (target.includes('%')) continue
-        const launcher = verifiedLauncher(resolve(dirname(command), target))
-        if (launcher !== undefined) launchers.add(launcher)
-      }
-      if (launchers.size === 1) return [...launchers][0]
-    } catch {}
+    const launchers = new Set<string>()
+    collectCmdLaunchers(command, 0, new Set(), launchers)
+    if (launchers.size === 1) return [...launchers][0]
   }
   return undefined
 }
@@ -152,7 +173,7 @@ function windowsCommonCliPaths(env: NodeJS.ProcessEnv, home: string): string[] {
   const local = directory('LOCALAPPDATA') ?? win32.join(home, 'AppData', 'Local')
   const roaming = directory('APPDATA') ?? win32.join(home, 'AppData', 'Roaming')
   const globalBins = [pnpmHome, pnpmHome === undefined ? undefined : win32.join(pnpmHome, 'bin'), directory('NVM_SYMLINK'),
-    win32.join(local, 'pnpm'), win32.join(local, 'pnpm', 'bin'), win32.join(roaming, 'npm')]
+    win32.join(local, 'pnpm'), win32.join(local, 'pnpm', 'bin'), win32.join(roaming, 'npm'), win32.join(local, 'Yarn', 'bin')]
   for (const bin of globalBins) {
     if (bin !== undefined && win32.isAbsolute(bin)) candidates.push(win32.join(bin, 'mnemon.exe'), win32.join(bin, 'mnemon.cmd'))
   }
@@ -169,7 +190,7 @@ const PACKAGE_BIN_ENV_KEYS = [
   'PNPM_CONFIG_GLOBAL_BIN_DIR', 'NPM_CONFIG_GLOBAL_BIN_DIR', 'NPM_CONFIG_PREFIX', 'NPM_CONFIG_USERCONFIG',
   'NPM_CONFIG_GLOBALCONFIG', 'PNPM_CONFIG_HOME', 'XDG_CONFIG_HOME',
 ] as const
-const WINDOWS_CACHE_ENV_KEYS = ['GOBIN', 'GOPATH', 'LOCALAPPDATA', 'ProgramFiles', 'PNPM_HOME', 'APPDATA', 'NVM_SYMLINK', ...PACKAGE_BIN_ENV_KEYS] as const
+const WINDOWS_CACHE_ENV_KEYS = ['GOBIN', 'GOPATH', 'LOCALAPPDATA', 'ProgramFiles', 'PNPM_HOME', 'APPDATA', 'NVM_SYMLINK', 'NVM_HOME', 'YARN_PREFIX', ...PACKAGE_BIN_ENV_KEYS] as const
 
 interface CachedMnemonCommand {
   found: string | undefined
@@ -223,18 +244,24 @@ export function findMnemonCommand(
     }
   }
 
-  const resolveCommand = (command: string): string | undefined => {
+  const resolveCommand = (command: string): { found?: string; deferred?: string } => {
     const expanded = expandHome(command, home, platform)
-    if (expanded.includes('/') || expanded.includes('\\')) return expanded
+    if (expanded.includes('/') || expanded.includes('\\')) return { found: expanded }
     const names = platform === 'win32' && paths.extname(expanded) === '' ? [`${expanded}.exe`, `${expanded}.cmd`] : [expanded]
+    let deferred: string | undefined
     for (const directory of pathEntries) {
       for (const name of names) {
         const path = paths.join(platform === 'win32' ? directory.replace(/^"(.*)"$/, '$1') : directory, name)
         if (/\.cmd$/i.test(name) && mnemonNpmLauncher(path) === undefined) continue
-        if (isExecutable(path)) return path
+        if (!isExecutable(path)) continue
+        if (platform === 'win32' && isWindowsNvmShimExecutable(path, env)) {
+          deferred ??= path
+          continue
+        }
+        return { found: path }
       }
     }
-    return undefined
+    return deferred === undefined ? {} : { deferred }
   }
 
   const remember = (found: string | undefined): string | undefined => {
@@ -245,16 +272,26 @@ export function findMnemonCommand(
     return found
   }
 
-  if (config.cliPath !== undefined) return remember(resolveCommand(config.cliPath))
+  if (config.cliPath !== undefined) {
+    const resolved = resolveCommand(config.cliPath)
+    return remember(resolved.found ?? resolved.deferred)
+  }
   if (envPath !== undefined && envPath !== '') {
-    const path = resolveCommand(envPath)
+    const resolved = resolveCommand(envPath)
+    const path = resolved.found ?? resolved.deferred
     if (path !== undefined && isExecutable(path)) return remember(path)
   }
   const fromPath = resolveCommand('mnemon')
-  if (fromPath !== undefined) return remember(fromPath)
+  if (fromPath.found !== undefined) return remember(fromPath.found)
+  let deferred = fromPath.deferred
   for (const path of commonCliPaths(platform, env, home)) {
     if (/\.cmd$/i.test(path) && mnemonNpmLauncher(path) === undefined) continue
-    if (isExecutable(path)) return remember(path)
+    if (!isExecutable(path)) continue
+    if (platform === 'win32' && isWindowsNvmShimExecutable(path, env)) {
+      deferred ??= path
+      continue
+    }
+    return remember(path)
   }
-  return remember(undefined)
+  return remember(deferred)
 }

@@ -35,6 +35,16 @@ npm install --global @mnemon-dev/mnemon@latest
 mnemon --version
 ```
 
+You can also install the Mnemon CLI globally with pnpm or Yarn Classic (v1):
+
+```sh
+pnpm add -g @mnemon-dev/mnemon@latest
+```
+
+```sh
+yarn global add @mnemon-dev/mnemon@latest
+```
+
 Both `--version` commands should print a version. Homebrew, Go and a manual Windows installation are covered in [Other ways to install the Mnemon CLI](#other-ways-to-install-the-mnemon-cli).
 
 ## 2. Start DSH
@@ -237,11 +247,11 @@ $mnemon = Join-Path $mnemonBin 'mnemon.exe'
 & $mnemon --version
 ```
 
-On Windows, dsh-mnemon discovers native `mnemon.exe` from `PATH`, the configured pnpm and npm global bin directories, an exported `GOBIN` or `GOPATH`, the default `%USERPROFILE%\go\bin`, `%LOCALAPPDATA%\Programs\mnemon`, and Program Files. It then checks `PNPM_HOME` (and its `bin` child), `NVM_SYMLINK`, `%LOCALAPPDATA%\pnpm` (and its `bin` child), and `%APPDATA%\npm`. For these global bin directories, if AppData variables are absent, the standard `AppData\Local` / `AppData\Roaming` directories under the user's home are used. Windows environment names are case-insensitive; quoted PATH entries are accepted. An existing PATH match and explicit `mnemon.cliPath` / `MNEMON_CLI_PATH` selection keep precedence.
+On Windows, dsh-mnemon discovers native `mnemon.exe` from `PATH`, the configured pnpm, npm and Yarn global bin directories, an exported `GOBIN` or `GOPATH`, the default `%USERPROFILE%\go\bin`, `%LOCALAPPDATA%\Programs\mnemon`, and Program Files. It then checks `PNPM_HOME` (and its `bin` child), `NVM_SYMLINK`, `%LOCALAPPDATA%\pnpm` (and its `bin` child), `%APPDATA%\npm`, and `%LOCALAPPDATA%\Yarn\bin`. For these global bin directories, if AppData variables are absent, the standard `AppData\Local` / `AppData\Roaming` directories under the user's home are used. Windows environment names are case-insensitive; quoted PATH entries are accepted. Under NVM for Windows v2 (shim mode), automatic discovery recognizes and defers `.nodejs\mnemon.exe` and `proxy.exe` hardlinked shims behind real `pnpm`, `npm`, or `yarn` launchers and native binaries (falling back to the shim only if no other installation exists). Other existing PATH matches and explicit `mnemon.cliPath` / `MNEMON_CLI_PATH` selections keep precedence.
 
-You can install with `pnpm add -g @mnemon-dev/mnemon@latest`. Both npm and pnpm `mnemon.cmd` launchers are supported, including versioned global directories and package links. The package and static JavaScript target are validated; normal commands directly use the matching native binary when installed, preserving hidden Windows launches. The verified JavaScript entry is the fallback. No batch content is executed through a shell. Update a pnpm installation with `pnpm add -g @mnemon-dev/mnemon@latest`; the Status page does not offer an npm update for a package outside npm's verified global root.
+You can install globally with `npm install --global @mnemon-dev/mnemon@latest`, `pnpm add -g @mnemon-dev/mnemon@latest`, or `yarn global add @mnemon-dev/mnemon@latest`. Verified npm, pnpm (including `global/v11` layouts) and Yarn Classic `mnemon.cmd` launchers are supported, including versioned global directories, two-hop Yarn `.cmd` wrappers and package links. The package and static JavaScript target are validated; normal commands directly use the matching native binary when installed, preserving hidden Windows launches. The verified JavaScript entry is the fallback. No batch content is executed through a shell. Update a pnpm installation with `pnpm add -g @mnemon-dev/mnemon@latest` or a Yarn installation with `yarn global add @mnemon-dev/mnemon@latest`; the Status page does not offer an npm update for a package outside npm's verified global root.
 
-On Windows, both Mnemon and ByteRover read absolute paths from the user `.npmrc` (`global-bin-dir` or `prefix`), pnpm global `rc` (`global-bin-dir`) or `config.yaml` (`globalBinDir`). Environment overrides include `npm_config_global_bin_dir` and `npm_config_prefix`. Discovery skips project configuration and does not start a package manager. Restart DSH after environment changes, or set an absolute `cliPath` to the generated launcher or native executable. `pnpm bin -g` and PowerShell `Get-Command mnemon` show the terminal's selected directory and command; the desktop process may inherit a different environment. Other arbitrary `.cmd` / `.bat` wrappers remain unsupported.
+On Windows, both Mnemon and ByteRover read absolute paths from the user `.npmrc` (`global-bin-dir` or `prefix`), pnpm global `rc` (`global-bin-dir`) or `config.yaml` (`globalBinDir` or `global-bin-dir`), and Yarn `YARN_PREFIX` or user `.yarnrc` (`prefix`). Environment overrides include `npm_config_global_bin_dir` and `npm_config_prefix`. Discovery skips project configuration and does not start a package manager. Restart DSH after environment changes, or set an absolute `cliPath` to the generated launcher or native executable. `pnpm bin -g`, `yarn global bin`, and PowerShell `Get-Command mnemon` show the terminal's selected directory and command; the desktop process may inherit a different environment. Other arbitrary `.cmd` / `.bat` wrappers remain unsupported.
 
 When DSH runs inside an Electron desktop main process, verified npm launchers run with `ELECTRON_RUN_AS_NODE=1` in the child process. This covers memory commands, version checks, and npm updates, while preserving saved embedding settings. The desktop application's own environment is unchanged. If the shell disables Electron's `runAsNode` fuse, point `mnemon.cliPath` at the platform's native Mnemon binary instead; see [Troubleshooting](./operations.md#troubleshooting).
 

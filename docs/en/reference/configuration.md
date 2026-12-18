@@ -434,21 +434,21 @@ External service settings, Memory Space scope settings, and secrets are stored i
 config.cliPath
   -> executable MNEMON_CLI_PATH
   -> each PATH directory
-  -> Windows: pnpm global-bin-dir, npm prefix
+  -> Windows: pnpm global-bin-dir, npm prefix, Yarn prefix
               GOBIN/mnemon.exe
               first GOPATH/bin/mnemon.exe, or ~/go/bin/mnemon.exe
               %LOCALAPPDATA%/Programs/mnemon/mnemon.exe
               %ProgramFiles%/mnemon/mnemon.exe
               PNPM_HOME, PNPM_HOME/bin, NVM_SYMLINK
-              %LOCALAPPDATA%/pnpm, %LOCALAPPDATA%/pnpm/bin, %APPDATA%/npm
-              (mnemon.exe or verified mnemon.cmd in these global bin directories)
+              %LOCALAPPDATA%/pnpm, %LOCALAPPDATA%/pnpm/bin, %APPDATA%/npm, %LOCALAPPDATA%/Yarn/bin
+              (mnemon.exe or verified mnemon.cmd in these global bin directories; nvm-2 .nodejs / proxy.exe shims are deferred behind real entries)
   -> Unix: ~/.local/bin/mnemon
            /opt/homebrew/bin/mnemon
            /usr/local/bin/mnemon
            /usr/bin/mnemon
 ```
 
-An explicit `cliPath` accepts either a path or a command name on PATH (for example, `mnemon`). Status checks and execution share the discovery rules and recognize CLI installation/removal on recheck without restarting DSH. If the explicitly configured command is unavailable, calls report a launch error rather than silently selecting another CLI. Windows discovery accepts regular `.exe` files and the verified official npm/pnpm `mnemon.cmd` launcher. Package launchers are invoked through Node without a shell; arbitrary `.cmd` and `.bat` wrappers remain excluded. After migrating to npm, update any explicit CLI override to the npm launcher and verify the executable path in **Status → Check versions**.
+An explicit `cliPath` accepts either a path or a command name on PATH (for example, `mnemon`). Status checks and execution share the discovery rules and recognize CLI installation/removal on recheck without restarting DSH. If the explicitly configured command is unavailable, calls report a launch error rather than silently selecting another CLI. Windows discovery accepts regular `.exe` files and the verified official npm/pnpm/yarn `mnemon.cmd` launcher, while deferring NVM for Windows v2 (shim mode) `.nodejs\mnemon.exe` and `proxy.exe` hardlinked shims behind real launchers and native binaries (falling back only if no non-shim candidate exists). Package launchers are invoked through Node without a shell; arbitrary `.cmd` and `.bat` wrappers remain excluded. After migrating to npm, update any explicit CLI override to the npm launcher and verify the executable path in **Status → Check versions**.
 
 ## Compatibility Store Hint Precedence
 

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -86,6 +86,70 @@ describe('Windows npm ByteRover launcher', () => {
     writeFileSync(env.npm_config_userconfig, 'prefix=' + f.root)
     expect(resolve()).toBe(f.launcher)
     expect(resolveByteRoverInvocation('brv', [], { ...env, PATH: stale.root }, cwd).args[0]).toBe(stale.launcher)
+  })
+
+  it('defers nvm-2 .nodejs and proxy hardlink shims to pnpm or Yarn brv launchers (#855)', () => {
+    const f = fixture(false, 'global/v11')
+    const pnpmBin = join(f.root, 'bin')
+    const nvmRoot = join(f.root, 'Author Software', 'nvm')
+    const nvmShimDir = join(nvmRoot, '.nodejs')
+    const config = join(f.root, 'local', 'pnpm', 'config')
+    mkdirSync(pnpmBin, { recursive: true })
+    mkdirSync(nvmShimDir, { recursive: true })
+    mkdirSync(config, { recursive: true })
+    writeFileSync(join(nvmRoot, 'proxy.exe'), 'nvm2-proxy')
+    linkSync(join(nvmRoot, 'proxy.exe'), join(nvmShimDir, 'brv.exe'))
+    writeFileSync(join(pnpmBin, 'brv.cmd'), '@"%~dp0..\\global\\v11\\node_modules\\byterover-cli\\bin\\run.js" %*')
+    writeFileSync(join(config, 'config.yaml'), `global-bin-dir: "${pnpmBin.replaceAll('\\', '\\\\')}"\n`)
+
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    expect(resolveByteRoverInvocation('brv', ['status'], { PATH: `${nvmShimDir};${pnpmBin}` }).args).toEqual([f.launcher, 'status'])
+    expect(resolveByteRoverInvocation('brv', ['status'], { PATH: nvmShimDir, LOCALAPPDATA: join(f.root, 'local') }).args).toEqual([f.launcher, 'status'])
+    expect(resolveByteRoverInvocation('brv', ['status'], { PATH: nvmShimDir, PNPM_HOME: f.root }).args).toEqual([f.launcher, 'status'])
+    expect(resolveByteRoverInvocation('brv', ['status'], { PATH: nvmShimDir }).command).toBe(join(nvmShimDir, 'brv.exe'))
+
+    const customShimDir = join(f.root, 'custom-shims')
+    mkdirSync(customShimDir, { recursive: true })
+    writeFileSync(join(customShimDir, 'proxy.exe'), 'nvm2-proxy')
+    linkSync(join(customShimDir, 'proxy.exe'), join(customShimDir, 'brv.exe'))
+    expect(resolveByteRoverInvocation('brv', ['status'], { PATH: `${customShimDir};${pnpmBin}` }).args).toEqual([f.launcher, 'status'])
+
+    const yarnLocal = join(f.root, 'yarn-local')
+    const yarnBin = join(yarnLocal, 'Yarn', 'bin')
+    const yarnInnerBin = join(yarnLocal, 'Yarn', 'Data', 'global', 'node_modules', '.bin')
+    mkdirSync(yarnBin, { recursive: true })
+    mkdirSync(yarnInnerBin, { recursive: true })
+    writeFileSync(join(yarnInnerBin, 'brv.cmd'), `@"${f.launcher}" %*`)
+    writeFileSync(join(yarnBin, 'brv.cmd'), '@"%~dp0\\..\\Data\\global\\node_modules\\.bin\\brv.cmd" %*')
+    expect(resolveByteRoverInvocation('brv', ['status'], { PATH: '', LOCALAPPDATA: yarnLocal }).args).toEqual([f.launcher, 'status'])
+  })
+
+  it('skips stale brv.cmd candidates during discovery but rejects an invalid explicit path', () => {
+    const f = fixture()
+    const nvm = join(f.root, 'nvm', '.nodejs')
+    mkdirSync(nvm, { recursive: true })
+    const proxy = join(nvm, 'brv.exe')
+    const stale = join(nvm, 'brv.cmd')
+    writeFileSync(proxy, 'shim')
+    writeFileSync(stale, '@echo stale')
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    const env = { PATH: `${nvm};${f.root}`, LOCALAPPDATA: f.root, APPDATA: f.root }
+    expect(resolveByteRoverInvocation('brv', ['status'], env).args).toEqual([f.launcher, 'status'])
+    expect(resolveByteRoverInvocation('brv', [], { ...env, PATH: nvm }).command).toBe(proxy)
+    expect(() => resolveByteRoverInvocation(stale, [], env)).toThrow(/not a recognized/)
+  })
+
+  it('keeps the existing npm default ahead of a second Yarn installation', () => {
+    const f = fixture()
+    const npm = join(f.root, 'npm')
+    const yarn = join(f.root, 'Yarn', 'bin')
+    for (const bin of [npm, yarn]) {
+      mkdirSync(bin, { recursive: true })
+      writeFileSync(join(bin, 'brv.exe'), 'native fixture')
+    }
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    const env = { PATH: '', LOCALAPPDATA: f.root, APPDATA: f.root }
+    expect(resolveByteRoverInvocation('brv', [], env).command).toBe(join(npm, 'brv.exe'))
   })
 
   it.each(['default', 'bare-cmd', 'explicit'] as const)('runs the %s npm shim through Node with literal query and curate arguments', async mode => {
