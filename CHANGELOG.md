@@ -6,6 +6,7 @@ This file summarizes each release. Full release notes and published artifacts ar
 
 ## v0.5
 
+- [v0.5.72 · Windows CLI discovery with NVM](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.72) · On Windows, Mnemon Native and ByteRover now prefer installed CLI launchers over NVM v2 proxies. Discovery also supports pnpm global directories and Yarn Classic wrappers.
 - [v0.5.71 · Stable memory snapshots when switching reasoning effort](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.71) · Changing reasoning effort on the same model now keeps an unchanged Runtime Memory snapshot in place, preserving the memory portion of the prompt prefix.
 - [v0.5.70 · Idle review limits, settings and backup discovery](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.70) · Idle reviews now stop after repeated tool rejections and have configurable step and time limits. The settings page makes fewer requests. Backup tools can discover four global Mnemon directories.
 - [v0.5.69 · Capture rules, PTC activity and skill previews](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.69) · Runtime memory now starts in Concise mode unless you have saved a capture rule. Turn memory includes calls made through PTC. Skills Market previews show file totals and warn when a skill exceeds installation limits.
