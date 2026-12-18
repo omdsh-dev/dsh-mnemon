@@ -6,6 +6,7 @@ This file summarizes each release. Full release notes and published artifacts ar
 
 ## v0.5
 
+- [v0.5.71 · Stable memory snapshots when switching reasoning effort](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.71) · Changing reasoning effort on the same model now keeps an unchanged Runtime Memory snapshot in place, preserving the memory portion of the prompt prefix.
 - [v0.5.70 · Idle review limits, settings and backup discovery](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.70) · Idle reviews now stop after repeated tool rejections and have configurable step and time limits. The settings page makes fewer requests. Backup tools can discover four global Mnemon directories.
 - [v0.5.69 · Capture rules, PTC activity and skill previews](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.69) · Runtime memory now starts in Concise mode unless you have saved a capture rule. Turn memory includes calls made through PTC. Skills Market previews show file totals and warn when a skill exceeds installation limits.
 - [v0.5.68 · Skill backups, read-only Sources and document search](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.68) · Large skill bundles can now back up just the files a draft changes. Layered memory can query additional read-only Sources when enabled. Document searches preserve the prompt prefix when only access times change.
