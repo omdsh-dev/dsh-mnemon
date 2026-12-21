@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { withMemoryStorageLock } from 'dsh-mnemon/extension-sdk'
 import { sha256 } from '../src/catalog.ts'
 import { skillCaseSignature, skillDraftSignature, type RunTarget, type ReviewRecordInput, type SkillSuggestion, type TrajectorySummary } from '../src/contracts.ts'
-import { setFrontmatterKey, withInvocation } from '../src/frontmatter.ts'
+import { parseSkill, repairSkillFrontmatter, setFrontmatterKey, withInvocation } from '../src/frontmatter.ts'
 import { SkillsService } from '../src/service.ts'
 import type { LedgerFile } from '../src/store.ts'
 import { triageSuggestion } from '../src/triage.ts'
@@ -1972,5 +1972,90 @@ describe('skill consolidation: rename and merge (#709)', () => {
     expect(skills.trashItems()).toEqual([])
     expect(skills.versions(absorbed.key)).toHaveLength(1)
     expect(skills.version(absorbed.key, skills.versions(absorbed.key)[0]!.id).content).toBe(absorbedOriginal)
+  })
+})
+
+describe('skill draft frontmatter repair (#859)', () => {
+  it('repairs unquoted frontmatter scalars in recordDraft and round-trips exact values', async () => {
+    const skills = service()
+    const raw = [
+      '---',
+      'name: example',
+      'description: Audit: a DSH plugin with #1 priority.',
+      'whenToUse: Use when you need to audit: a plugin or skill #draft.',
+      '---',
+      '',
+      '# Example',
+      '',
+      '1. Inspect the plugin.',
+      '',
+    ].join('\n')
+    const draft = await skills.recordDraft(workspace, {
+      skillName: 'example',
+      content: raw,
+      notes: 'Normalized frontmatter.',
+      changes: ['Add example workflow'],
+      guidance: [],
+    })
+    expect(draft.status).toBe('ready')
+    const parsed = parseSkill(draft.content)
+    expect('skill' in parsed).toBe(true)
+    if ('skill' in parsed) {
+      expect(parsed.skill.name).toBe('example')
+      expect(parsed.skill.description).toBe('Audit: a DSH plugin with #1 priority.')
+      expect(parsed.skill.whenToUse).toBe('Use when you need to audit: a plugin or skill #draft.')
+    }
+    const adopted = await skills.adoptDraft(workspace, draft.id)
+    expect(adopted.skill.description).toBe('Audit: a DSH plugin with #1 priority.')
+    expect(adopted.skill.whenToUse).toBe('Use when you need to audit: a plugin or skill #draft.')
+  })
+
+  it('quotes YAML-significant scalars while preserving valid YAML forms, literals, continuations, and CRLF', () => {
+    const validPreserved = [
+      '---',
+      'name: preserve-me',
+      'description: "Already: double-quoted #1"',
+      "whenToUse: 'It''s: already single-quoted #2'",
+      'disable-model-invocation: true',
+      'user-invocable: false',
+      'disable-evolution: true # keep opt-out',
+      'version: 2',
+      'scope:',
+      '  - Audit: DSH plugins',
+      'out-of-scope: [unrelated-ui, network-ops]',
+      'notes: |',
+      '  Line one: keep verbatim',
+      '  Line two #keep',
+      'summary: First line',
+      '  second line continuation',
+      '---',
+      '',
+      'Body: untouched #1',
+      '',
+    ].join('\r\n')
+    expect(repairSkillFrontmatter(validPreserved)).toBe(validPreserved)
+    const parsedPreserved = parseSkill(validPreserved)
+    expect('skill' in parsedPreserved).toBe(true)
+
+    const needsRepair = [
+      '---',
+      'name: repair-edge',
+      'description: [Step 1] Audit "draft": check #1 [v2]',
+      'whenToUse: `pnpm test` for @scope/pkg:',
+      '---',
+      '',
+      'Body',
+      '',
+    ].join('\n')
+    const repaired = repairSkillFrontmatter(needsRepair)
+    expect(repairSkillFrontmatter(repaired)).toBe(repaired)
+    const parsedRepaired = parseSkill(repaired)
+    expect('skill' in parsedRepaired).toBe(true)
+    if ('skill' in parsedRepaired) {
+      expect(parsedRepaired.skill.description).toBe('[Step 1] Audit "draft": check #1 [v2]')
+      expect(parsedRepaired.skill.whenToUse).toBe('`pnpm test` for @scope/pkg:')
+    }
+
+    expect(repairSkillFrontmatter('# no frontmatter\n')).toBe('# no frontmatter\n')
   })
 })

@@ -95,6 +95,7 @@ describe('skill model answers', () => {
       cases: [{ skillName: 'release-notes', title: 'T', prompt: 'P', checks: [{ text: 'grouped', must: true }], steps: [4] }],
     })
     expect(parseSkillDraft({ content: '```markdown\n---\nname: a\n---\nbody\n```', notes: 'n', changes: ['c'] })).toEqual({ content: '---\nname: a\n---\nbody\n', notes: 'n', changes: ['c'] })
+    expect(parseSkillDraft({ content: '---\nname: a\ndescription: Audit: a DSH plugin #1.\n---\nbody\n', notes: 'n', changes: ['c'] })).toEqual({ content: '---\nname: a\ndescription: "Audit: a DSH plugin #1."\n---\nbody\n', notes: 'n', changes: ['c'] })
     expect(() => parseSkillDraft({ content: '  ' })).toThrow('no SKILL.md')
   })
 
@@ -1401,6 +1402,37 @@ describe('skill evolution in the Host', () => {
     expect(await source.read('suggestions')).toEqual([])
     expect(await source.read('cases', { skill: 'release-notes' })).toEqual([])
     run.skills.dispose()
+  })
+
+  it('repairs unquoted frontmatter scalars containing ": " or " #" during skill drafting (#859)', async () => {
+    config = { ...config, targetScope: 'user', autoBacktest: false }
+    const unquoted = [
+      '---',
+      'name: example',
+      'description: Audit: a DSH plugin.',
+      'whenToUse: Use when you need to audit: a plugin or skill.',
+      '---',
+      '',
+      '# Example',
+      '',
+      '1. Inspect the plugin.',
+      '',
+    ].join('\n')
+    const { skills, skillTask } = evolution([() => ({ content: unquoted, notes: 'Initial draft.', changes: ['Add audit steps'] })])
+    await skills.draft(source, undefined, { skill: 'example' })
+    await vi.waitFor(async () => expect(await source.read<SkillDraft[]>('drafts')).toHaveLength(1))
+    expect(skillTask).toHaveBeenCalledTimes(1)
+    const [draft] = await source.read<SkillDraft[]>('drafts')
+    expect(draft?.status).toBe('ready')
+    await source.mutate('draft-adopt', { id: draft!.id })
+    const catalog = await source.read<SkillCatalog>('catalog')
+    const created = catalog.skills.find(entry => entry.name === 'example')
+    expect(created).toMatchObject({
+      name: 'example',
+      description: 'Audit: a DSH plugin.',
+      whenToUse: 'Use when you need to audit: a plugin or skill.',
+    })
+    expect(SKILL_DRAFT_PERSONA).toContain('": "')
   })
 })
 

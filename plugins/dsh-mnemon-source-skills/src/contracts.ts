@@ -682,6 +682,7 @@ export interface AutomaticAdoption {
   casesHash: string
 }
 export { skillCaseSignature, compareAutomaticSkillRuns } from './auto-adoption.ts'
+export { repairSkillFrontmatter } from './fence.ts'
 
 export function skillDraftSignature(draft: Pick<SkillDraft, 'content' | 'files'>): string {
   if (draft.files === undefined || draft.files.length === 0) return draft.content
