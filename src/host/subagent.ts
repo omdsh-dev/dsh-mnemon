@@ -26,6 +26,7 @@ import type { IdleReviewFailure, MemoryToolName } from './protocol.ts'
 import { assertDshOutputSchema, assertDshOutputValue } from './subagent-output-schema.ts'
 import { ANSWER_PERSONA, ANSWER_SCHEMA, AUTONOMOUS_WRITE_PERSONA, indentedText, METADATA_MAINTENANCE_PERSONA, METADATA_MAINTENANCE_SCHEMA, metadataSampleText, naturalEvidence, naturalRequest, PROVIDER_PLACEMENT_PERSONA, providerPlacementSchema, REQUEST_LABELS, reviewPersona, SUPERVISED_WRITE_PERSONA, TARGETED_WRITE_LABELS, WRITE_PERSONA, WRITE_SCHEMA } from './subagent-prompts.ts'
 import { isTool, missingSubagentResultMessage, object, optionalObject, recoverStructuredResult, reviewReceipt, strings, subagentFailureDetail, toolFailureDetail, type CapturedSubagentResult, type CapturedToolFailure, type CapturedToolReceipt, type HostToolResultObservation, type ToolReceiptRecovery } from './subagent-receipts.ts'
+import { normalizeResultToolArguments, recoverProseJson } from './subagent-result-json.ts'
 import { archivableElsewhere } from './archive-destinations.ts'
 import { runtimeArchiveSource, runtimeLocked, type RuntimeModelResult, type RuntimeWriteContext } from './runtime-capacity.ts'
 import { archiveDocumentLocked, documentLocked, type DocumentWorkflowHost } from './document-archive.ts'
@@ -55,6 +56,9 @@ function evidenceInsights(evidence: MemoryEvidence): RecallInsight[] {
 export const DELEGATED_TASK_PREFIX = '[dsh-mnemon:delegated '
 export const DELEGATED_OPERATIONS = ['write', 'answer', 'review', 'placement', 'migration', 'compaction', 'document-archive', 'metadata-maintenance', 'reconcile', 'skill'] as const
 export type DelegatedOperation = typeof DELEGATED_OPERATIONS[number]
+const READ_ONLY_DELEGATED_OPERATIONS: ReadonlySet<DelegatedOperation> = new Set([
+  'answer', 'placement', 'migration', 'compaction', 'document-archive', 'metadata-maintenance', 'reconcile', 'skill',
+])
 export const DELEGATED_TASK_LINE = /^\[dsh-mnemon:delegated [a-z-]+\]$/u
 export function delegatedTaskLine(operation: DelegatedOperation): string {
   return `${DELEGATED_TASK_PREFIX}${operation}]`
@@ -284,8 +288,9 @@ export class MnemonSubagentCoordinator {
         if (this.reviewAdmission.acknowledge(args, execution)) return { recorded: true }
         if (!isSubagent(execution.agent) && !this.standaloneReviewIds.has(execution.agent?.id ?? '')) throw new Error('Mnemon subagent result tools are restricted to delegated children')
         execution.signal.throwIfAborted()
-        assertDshOutputValue(RESULT_TOOL_INPUT_SCHEMA, args)
-        const request = object(args)
+        const normalized = normalizeResultToolArguments(args)
+        assertDshOutputValue(RESULT_TOOL_INPUT_SCHEMA, normalized)
+        const request = object(normalized)
         const submit = this.resultRequests.get(String(request.requestId))
         if (this.disposed || submit === undefined) throw new Error('Mnemon subagent result request is unknown or no longer active')
         return submit(request.result, execution)
@@ -1036,7 +1041,7 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
 Completion protocol: call \`${resultToolName}\` exactly once with requestId \`${requestId}\` and result matching this JSON schema:
 ${JSON.stringify(outputSchema)}
 ${invocationProtocol}
-This is the only completion channel for this run. Do not finish with a plain-text answer. The requestId expires when this run finishes or is cancelled.`
+Pass result as a JSON object, never as a stringified JSON string. This is the only completion channel for this run. Do not finish with a plain-text answer. The requestId expires when this run finishes or is cancelled.`
     return {
       requestId,
       completionPersona,
@@ -1044,15 +1049,20 @@ This is the only completion channel for this run. Do not finish with a plain-tex
       getRunId: () => expectedChildId,
       finish: (runId: string, activeRun: HostSubagentRun | undefined, result: HostSubagentResult, perOpMaxTokens: number | undefined, provider: string) => {
         if (captured !== undefined && captured.agentId !== runId) throw new Error('Mnemon subagent result was recorded by a different child')
-        let structured = captured?.value ?? result.structured
-        if (structured === undefined && result.stopReason === 'completed') {
-          structured = recoverStructuredResult(recovery, committedReceipts.filter(receipt => receipt.agentId === runId))
-        }
         if (result.stopReason !== 'completed') {
           const detail = subagentFailureDetail(activeRun, result)
           throw new SubagentStoppedError(result.stopReason, perOpMaxTokens, detail)
         }
-        if (structured !== undefined) assertDshOutputValue(outputSchema, structured)
+        let structured = captured?.value ?? result.structured
+        let validated = captured !== undefined
+        if (structured === undefined) {
+          structured = recoverStructuredResult(recovery, committedReceipts.filter(receipt => receipt.agentId === runId))
+        }
+        if (structured === undefined && READ_ONLY_DELEGATED_OPERATIONS.has(operation)) {
+          structured = recoverProseJson(activeRun, result, outputSchema)
+          validated = structured !== undefined
+        }
+        if (structured !== undefined && !validated) assertDshOutputValue(outputSchema, structured)
         if (structured === undefined) throw new Error(missingSubagentResultMessage(lastToolFailures.get(runId)))
         if (operation === 'review' && ['failed', 'partial', 'unknown'].includes(String(object(structured).action))) throw new Error(`memory review reported ${object(structured).action}`)
         return {
