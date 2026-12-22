@@ -2792,6 +2792,7 @@ describe('What delegated children read', () => {
     const runSkillProse = async (options: {
       output?: Array<{ type: string; text?: string }>
       assistantMessages?: Array<string | { text: string; interrupted?: true }>
+      beforeResult?: 'abort' | 'dispose'
       stopReason?: string
     }) => {
       const resultTools = toolRegistry()
@@ -2815,15 +2816,20 @@ describe('What delegated children read', () => {
         session: { header: { origin: 'subagent' as const }, ...sessionLog(events) },
       } as unknown as HostAgent
       const host = subagents(undefined, options.stopReason ?? 'completed', ['spawn'], child)
+      const controller = new AbortController()
+      const coordinator = new MnemonSubagentCoordinator(host.value, runtimeSource(), resultTools.value)
       host.start.mockImplementationOnce(async () => ({
         id: child.id,
         localAgent: child,
-        result: Promise.resolve({ output: (options.output ?? []) as never, structured: undefined, stopReason: options.stopReason ?? 'completed' }),
+        result: Promise.resolve().then(() => {
+          if (options.beforeResult === 'abort') controller.abort()
+          if (options.beforeResult === 'dispose') coordinator.dispose()
+          return { output: (options.output ?? []) as never, structured: undefined, stopReason: options.stopReason ?? 'completed' }
+        }),
         dispose: host.dispose,
       }))
-      const coordinator = new MnemonSubagentCoordinator(host.value, runtimeSource(), resultTools.value)
       try {
-        return await coordinator.skillTask(owner, 'Skill review', 'Review now', skillSchema, 'Review skills.', new AbortController().signal)
+        return await coordinator.skillTask(owner, 'Skill review', 'Review now', skillSchema, 'Review skills.', controller.signal)
       } finally {
         coordinator.dispose()
       }
@@ -2858,6 +2864,29 @@ describe('What delegated children read', () => {
       ],
     })
     expect(newestMessageWins.structured).toEqual({ outcome: 'suggest', summary: 'Final revision.' })
+
+    const draft = '{"outcome":"suggest","summary":"Earlier draft."}'
+    for (const beforeResult of ['abort', 'dispose'] as const) {
+      await expect(runSkillProse({ beforeResult, output: [{ type: 'text', text: draft }] }))
+        .rejects.toThrow('memory subagent completed without recording its result')
+    }
+    const split = await runSkillProse({ output: [
+      { type: 'text', text: draft.slice(0, 8) },
+      { type: 'text', text: draft.slice(8) },
+    ] })
+    expect(split.structured).toEqual(JSON.parse(draft))
+
+    for (const text of ['[' + draft + ']', '```json\n[' + draft + ']\n```', '```js\nconst example = ' + draft + '\n```']) {
+      await expect(runSkillProse({ output: [{ type: 'text', text }] }))
+        .rejects.toThrow('memory subagent completed without recording its result')
+    }
+    await expect(runSkillProse({
+      assistantMessages: [draft, 'Discard my earlier draft.'],
+    })).rejects.toThrow('memory subagent completed without recording its result')
+    await expect(runSkillProse({
+      assistantMessages: [{ text: draft, interrupted: true }],
+      output: [{ type: 'text', text: draft }],
+    })).rejects.toThrow('memory subagent completed without recording its result')
 
     await expect(runSkillProse({
       output: [{ type: 'text', text: 'I finished reviewing and found nothing worth extracting.' }],

@@ -1058,7 +1058,7 @@ Pass result as a JSON object, never as a stringified JSON string. This is the on
         if (structured === undefined) {
           structured = recoverStructuredResult(recovery, committedReceipts.filter(receipt => receipt.agentId === runId))
         }
-        if (structured === undefined && READ_ONLY_DELEGATED_OPERATIONS.has(operation)) {
+        if (structured === undefined && READ_ONLY_DELEGATED_OPERATIONS.has(operation) && !signal.aborted && !this.disposed) {
           structured = recoverProseJson(activeRun, result, outputSchema)
           validated = structured !== undefined
         }

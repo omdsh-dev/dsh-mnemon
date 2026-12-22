@@ -1,5 +1,5 @@
 import type { HostSubagentResult, HostSubagentRun } from './dsh.ts'
-import { reverseSessionEvents } from './session-events.ts'
+import { findSessionEvent } from './session-events.ts'
 import { assertDshOutputValue } from './subagent-output-schema.ts'
 import { optionalObject } from './subagent-receipts.ts'
 
@@ -41,16 +41,20 @@ function matchesOutputSchema(outputSchema: Record<string, unknown>, candidate: R
   }
 }
 
-function extractFencedBlocks(text: string): { json: string[]; plain: string[] } {
+function extractFencedBlocks(text: string): { json: string[]; plain: string[]; prose: string } {
   const json: string[] = []
   const plain: string[] = []
+  const prose: string[] = []
   const lines = text.split(/\r?\n/u)
   let active: { kind: 'json' | 'plain' | 'other'; ticks: number; lines: string[] } | undefined
   for (const line of lines) {
     const trimmed = line.trim()
     if (active === undefined) {
       const open = OPEN_FENCE.exec(trimmed)
-      if (open === null) continue
+      if (open === null) {
+        prose.push(line)
+        continue
+      }
       const language = open[2]!.toLowerCase()
       const kind = language === 'json' ? 'json' : language === '' ? 'plain' : 'other'
       active = { kind, ticks: open[1]!.length, lines: [] }
@@ -64,7 +68,7 @@ function extractFencedBlocks(text: string): { json: string[]; plain: string[] } 
     }
     active.lines.push(line)
   }
-  return { json, plain }
+  return { json, plain, prose: prose.join('\n') }
 }
 
 function extractTopLevelBracedSpans(text: string): Array<[number, number]> {
@@ -88,31 +92,31 @@ function extractTopLevelBracedSpans(text: string): Array<[number, number]> {
       inString = true
       continue
     }
-    if (ch === '{') {
+    if (ch === '{' || ch === '[') {
       openStack.push(index)
       continue
     }
-    if (ch === '}' && openStack.length > 0) {
+    if ((ch === '}' || ch === ']') && openStack.length > 0) {
       const start = openStack.pop()!
       while (maximal.length > 0 && maximal[maximal.length - 1]![0] >= start) maximal.pop()
-      maximal.push([start, index])
+      if (text[start] === '{' && ch === '}') maximal.push([start, index])
     }
   }
   return maximal
 }
 
 function recoverJsonObjectFromText(text: string, outputSchema: Record<string, unknown>): Record<string, unknown> | undefined {
-  const { json, plain } = extractFencedBlocks(text)
+  const { json, plain, prose } = extractFencedBlocks(text)
   for (const group of [json, plain]) {
     for (let index = group.length - 1; index >= 0; index -= 1) {
       const candidate = tryParseJsonObject(group[index]!.trim())
       if (candidate !== undefined && matchesOutputSchema(outputSchema, candidate)) return candidate
     }
   }
-  const spans = extractTopLevelBracedSpans(text)
+  const spans = extractTopLevelBracedSpans(prose)
   for (let index = spans.length - 1; index >= 0; index -= 1) {
     const [start, end] = spans[index]!
-    const candidate = tryParseJsonObject(text.slice(start, end + 1))
+    const candidate = tryParseJsonObject(prose.slice(start, end + 1))
     if (candidate !== undefined && matchesOutputSchema(outputSchema, candidate)) return candidate
   }
   return undefined
@@ -123,11 +127,11 @@ function joinTextBlocks(blocks: unknown): string {
   const parts: string[] = []
   for (const block of blocks) {
     const entry = optionalObject(block)
-    if (entry?.type === 'text' && typeof entry.text === 'string' && entry.text.trim() !== '') {
+    if (entry?.type === 'text' && typeof entry.text === 'string') {
       parts.push(entry.text)
     }
   }
-  return parts.join('\n')
+  return parts.join('').trim()
 }
 
 export function recoverProseJson(
@@ -135,25 +139,9 @@ export function recoverProseJson(
   result: HostSubagentResult,
   outputSchema: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
-  const checked = new Set<string>()
-  const tryText = (text: string): Record<string, unknown> | undefined => {
-    const trimmed = text.trim()
-    if (trimmed === '' || checked.has(trimmed)) return undefined
-    checked.add(trimmed)
-    return recoverJsonObjectFromText(trimmed, outputSchema)
-  }
-  const fromOutput = tryText(joinTextBlocks(result.output))
-  if (fromOutput !== undefined) return fromOutput
   const session = activeRun?.localAgent?.session
-  if (session === undefined) return undefined
-  const inherited = typeof session.inheritedEventCount === 'number' && session.inheritedEventCount > 0
-    ? session.inheritedEventCount
-    : 0
-  for (const { event } of reverseSessionEvents(session, inherited)) {
-    if (event.type !== 'assistant/message' || event.data.interrupted === true) continue
-    const message = optionalObject(event.data.message)
-    const recovered = tryText(joinTextBlocks(message?.content))
-    if (recovered !== undefined) return recovered
-  }
-  return undefined
+  const last = session && findSessionEvent(session, event => event.type === 'assistant/message', session.inheritedEventCount ?? 0)?.event
+  if (last?.data.interrupted === true) return undefined
+  const text = joinTextBlocks(result.output) || joinTextBlocks(optionalObject(last?.data.message)?.content)
+  return text === '' ? undefined : recoverJsonObjectFromText(text, outputSchema)
 }
