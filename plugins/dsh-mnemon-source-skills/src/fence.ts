@@ -23,12 +23,11 @@ export function splitFrontmatter(raw: string): SplitSkill | undefined {
 }
 
 const TOP_LEVEL_ENTRY = /^([A-Za-z0-9_.-]+)(:[ \t]+)(.+)$/u
-const DOUBLE_QUOTED_SCALAR = /^"(?:[^"\\]|\\.)*"$/u
-const SINGLE_QUOTED_SCALAR = /^'(?:[^']|'')*'$/u
+const DOUBLE_QUOTED_SCALAR = /^"(?:[^"\\]|\\.)*"(?:[ \t]+#.*)?$/u
+const SINGLE_QUOTED_SCALAR = /^'(?:[^']|'')*'(?:[ \t]+#.*)?$/u
 const BLOCK_SCALAR_HEADER = /^[|>](?:\d+[+-]?|[+-]\d*)?(?:[ \t]+#.*)?$/u
 const YAML_DIRECTIVE_VALUE = /^(?:&[A-Za-z0-9_-]+|\*[A-Za-z0-9_-]+|!!?[A-Za-z0-9_/-]+)(?:[ \t]|$)/u
 const YAML_SCALAR_LITERAL = /^(?:true|false|yes|no|on|off|null|~|[+-]?(?:\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|0x[0-9a-fA-F]+|0o[0-7]+|\.(?:inf|nan)))$/iu
-const NON_PROSE_COMMENTED_LITERAL = /^(?:true|false|yes|no|on|off|null|~|[+-]?\d+(?:\.\d+)?)[ \t]+#/iu
 const UNSAFE_PLAIN_START = /^(?:[\[\]{},#&*!|>'"%@`]|[-?:](?:[ \t]|$))/u
 const UNSAFE_PLAIN_BODY = /:[ \t]|:$|[ \t]#|[\x00-\x08\x0b-\x1f\x7f]/u
 const PROSE_KEYS = new Set(['description', 'whenToUse'])
@@ -53,7 +52,9 @@ function isBalancedFlowCollection(value: string): boolean {
       continue
     }
     if (ch === '"' || ch === '\'') {
-      quote = ch
+      let previous = index - 1
+      while (previous > 0 && /[ \t]/u.test(value[previous]!)) previous -= 1
+      if ('[{,:'.includes(value[previous]!)) quote = ch
       continue
     }
     if (ch === '[' || ch === '{') {
@@ -62,7 +63,7 @@ function isBalancedFlowCollection(value: string): boolean {
     }
     if (ch === ']' || ch === '}') {
       if (stack.pop() !== ch) return false
-      if (stack.length === 0) return index === value.length - 1
+      if (stack.length === 0) return index === value.length - 1 || /^[ \t]+#/u.test(value.slice(index + 1))
     }
   }
   return false
@@ -72,9 +73,9 @@ function isSafeYamlLineValue(key: string, value: string): boolean {
   if (DOUBLE_QUOTED_SCALAR.test(value) || SINGLE_QUOTED_SCALAR.test(value)) return true
   if (BLOCK_SCALAR_HEADER.test(value) || isBalancedFlowCollection(value) || YAML_DIRECTIVE_VALUE.test(value)) return true
   if (YAML_SCALAR_LITERAL.test(value)) return true
-  if (!PROSE_KEYS.has(key) && NON_PROSE_COMMENTED_LITERAL.test(value)) return true
   if (value === '---' || value === '...') return false
-  return !UNSAFE_PLAIN_START.test(value) && !UNSAFE_PLAIN_BODY.test(value)
+  const plain = PROSE_KEYS.has(key) ? value : value.replace(/(?:^|[ \t])#.*$/u, '').trimEnd()
+  return !UNSAFE_PLAIN_START.test(plain) && !UNSAFE_PLAIN_BODY.test(plain)
 }
 
 function splitLinesPreservingEndings(text: string): Array<{ line: string; ending: string }> {

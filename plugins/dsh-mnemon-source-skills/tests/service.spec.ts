@@ -2010,6 +2010,24 @@ describe('skill draft frontmatter repair (#859)', () => {
     expect(adopted.skill.whenToUse).toBe('Use when you need to audit: a plugin or skill #draft.')
   })
 
+  it('keeps comments on valid metadata separate from the prose being repaired', () => {
+    const raw = [
+      '---',
+      'name: example # stable id',
+      'description: "Audit: check #1" # preserve this note',
+      "whenToUse: 'Run: a check' # trigger",
+      'disable-evolution: "true" # keep opt-out',
+      "scope: [don't deploy, check] # list",
+      '---',
+      'Body',
+    ].join('\n')
+    expect(repairSkillFrontmatter(raw)).toBe(raw)
+    const draft = raw.replace('"Audit: check #1" # preserve this note', 'Audit: check #1')
+    expect(parseSkill(repairSkillFrontmatter(draft))).toMatchObject({
+      skill: { name: 'example', description: 'Audit: check #1', whenToUse: 'Run: a check', evolutionDisabled: true, scope: ["don't deploy", 'check'] },
+    })
+  })
+
   it('quotes YAML-significant scalars while preserving valid YAML forms, literals, continuations, and CRLF', () => {
     const validPreserved = [
       '---',
