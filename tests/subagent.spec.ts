@@ -2248,81 +2248,81 @@ describe('What delegated children read', () => {
     expect(read).toEqual({
       remember: [
         { label: 'Mnemon remember', persona: 'c2ef08b302b643b680f1e7d7e953981027d0e780d15ec931282a20fc4e20eeb6',
-          completion: '987bc84a080d1b0e6b5a65511c1ffe2ecade477576daf679bca04fc53d1b4a47', task: '1751ae61c39e985c6bd27da78fae45834a688eb7c33325675c7d92417ed341a4' },
+          completion: 'cd6ae6d1cf1a3ee6546252925157062cd00e259a8da7394d99e2dd7d06015266', task: '1751ae61c39e985c6bd27da78fae45834a688eb7c33325675c7d92417ed341a4' },
       ],
       'remember in a named space': [
         { label: 'Mnemon remember', persona: 'c2ef08b302b643b680f1e7d7e953981027d0e780d15ec931282a20fc4e20eeb6',
-          completion: '987bc84a080d1b0e6b5a65511c1ffe2ecade477576daf679bca04fc53d1b4a47', task: 'fbe048318b4e53edd70fc79bd7a5ebc2c63e8f74d70bef18d9e731bcaec64076' },
+          completion: 'cd6ae6d1cf1a3ee6546252925157062cd00e259a8da7394d99e2dd7d06015266', task: 'fbe048318b4e53edd70fc79bd7a5ebc2c63e8f74d70bef18d9e731bcaec64076' },
       ],
       'supervised writeback': [
         { label: 'Mnemon supervised-writeback', persona: '052eed66fc4e7743491fdba64bf4e2ed894bf9d3265070769cb8c3e1d44f2ebf',
-          completion: '987bc84a080d1b0e6b5a65511c1ffe2ecade477576daf679bca04fc53d1b4a47', task: '973f143b101ae2ad3926f6a808be6419020fed3644c5cb7e60dc681ca02fdae3' },
+          completion: 'cd6ae6d1cf1a3ee6546252925157062cd00e259a8da7394d99e2dd7d06015266', task: '973f143b101ae2ad3926f6a808be6419020fed3644c5cb7e60dc681ca02fdae3' },
       ],
       link: [
         { label: 'Mnemon link', persona: '382f5a3272f33fc0a8d9899160f7c329d92f98b9132b5cc7ff66deb4e8761dbc',
-          completion: '987bc84a080d1b0e6b5a65511c1ffe2ecade477576daf679bca04fc53d1b4a47', task: 'd5938f682627e3d836a12325e815b17cfe7d3343e782bb490c188fa88b518e9f' },
+          completion: 'cd6ae6d1cf1a3ee6546252925157062cd00e259a8da7394d99e2dd7d06015266', task: 'd5938f682627e3d836a12325e815b17cfe7d3343e782bb490c188fa88b518e9f' },
       ],
       forget: [
         { label: 'Mnemon forget', persona: '382f5a3272f33fc0a8d9899160f7c329d92f98b9132b5cc7ff66deb4e8761dbc',
-          completion: '987bc84a080d1b0e6b5a65511c1ffe2ecade477576daf679bca04fc53d1b4a47', task: '3274d890fed46556e1f6fcdc0eeba4d1b29b0e71a65113e3ee57ec8fd1ae0b57' },
+          completion: 'cd6ae6d1cf1a3ee6546252925157062cd00e259a8da7394d99e2dd7d06015266', task: '3274d890fed46556e1f6fcdc0eeba4d1b29b0e71a65113e3ee57ec8fd1ae0b57' },
       ],
       'create a space': [
         { label: 'Mnemon create-memory-body', persona: '382f5a3272f33fc0a8d9899160f7c329d92f98b9132b5cc7ff66deb4e8761dbc',
-          completion: '987bc84a080d1b0e6b5a65511c1ffe2ecade477576daf679bca04fc53d1b4a47', task: '96a0f34ffb8273c8fceb1c1109db7650db0fe4d217895a2929eeec599e753e8f' },
+          completion: 'cd6ae6d1cf1a3ee6546252925157062cd00e259a8da7394d99e2dd7d06015266', task: '96a0f34ffb8273c8fceb1c1109db7650db0fe4d217895a2929eeec599e753e8f' },
       ],
       'update a space': [
         { label: 'Mnemon update-memory-body', persona: '382f5a3272f33fc0a8d9899160f7c329d92f98b9132b5cc7ff66deb4e8761dbc',
-          completion: '987bc84a080d1b0e6b5a65511c1ffe2ecade477576daf679bca04fc53d1b4a47', task: 'e076721d8b7495ae45dcb1887c804e8b9326cc94470bf4d452dce0ee7b882ee0' },
+          completion: 'cd6ae6d1cf1a3ee6546252925157062cd00e259a8da7394d99e2dd7d06015266', task: 'e076721d8b7495ae45dcb1887c804e8b9326cc94470bf4d452dce0ee7b882ee0' },
       ],
       'merge spaces': [
         { label: 'Mnemon merge-memory-bodies', persona: '382f5a3272f33fc0a8d9899160f7c329d92f98b9132b5cc7ff66deb4e8761dbc',
-          completion: '987bc84a080d1b0e6b5a65511c1ffe2ecade477576daf679bca04fc53d1b4a47', task: '87044cdaa67c1cdda9bd633b5781f8e4eccdd5d933b7f3f2a371e331713fab54' },
+          completion: 'cd6ae6d1cf1a3ee6546252925157062cd00e259a8da7394d99e2dd7d06015266', task: '87044cdaa67c1cdda9bd633b5781f8e4eccdd5d933b7f3f2a371e331713fab54' },
       ],
       answer: [
         { label: 'Memory evidence answer', persona: 'd0cfab8b646850fac2d9dc5d5ce1ca9ecd789b8d43654743910f7cbb715be475',
-          completion: 'cdc93ed34b705bcdc8b921ea02d5a0370845a2cf8f4f4dc9e05e4bff12138e8b', task: 'b0b8b50b6427d5f104ce0b615605dd415bda3fcf04a686ddef8ad7f10592b050' },
+          completion: '16009aa5b2bc8154b9b49f300865c61f81c0a107733937e45b060accf8a9fac6', task: 'b0b8b50b6427d5f104ce0b615605dd415bda3fcf04a686ddef8ad7f10592b050' },
       ],
       placement: [
         { label: 'Choose Memory Space provider', persona: 'd048f9a8b8de95e54b086cf3c3dc02132d35258df99145c0dd05167f967b8b24',
-          completion: '8329754502493296d524de3564d18c8363408b335a3631ddf9feef1e66dcb7f8', task: 'aa2554b0478b6197e39dea08a97815e20f5ba07bcff9a8efeeb93eb38de1ca2c' },
+          completion: '194c48194e5eea0783e9fdb69a23ccc7f17b0dc4375017ff93b3c9254fabde2b', task: 'aa2554b0478b6197e39dea08a97815e20f5ba07bcff9a8efeeb93eb38de1ca2c' },
       ],
       'metadata maintenance': [
         { label: 'Maintain Memory Space metadata', persona: '66baf435b42607d4b31856010c359e1b977fdbe17392f448b97781b49c917116',
-          completion: 'da579cc2e8e037142c48a612bb1f84e57da855a0701f4393fa6cc3c13eaf22ca', task: 'd3bc8fd4ade16995f03ec1256db7ed61b2e5949f037517d883d27bb3218783b8' },
+          completion: '3ec15bcb9341e7b79a5d4521bddba8b6a0033eeb77a2a23f4c4a6030d2b3e656', task: 'd3bc8fd4ade16995f03ec1256db7ed61b2e5949f037517d883d27bb3218783b8' },
       ],
       'review through spawn': [
         { label: 'Mnemon idle checkpoint review', persona: '76d6960825d2bf45821d76933bea411e3a318a391e6e155803c7e8d7e736577d',
-          completion: '987bc84a080d1b0e6b5a65511c1ffe2ecade477576daf679bca04fc53d1b4a47', task: '970af4c615d54aecdb62770ba4e1548982ff945e8c44d1a3eee301e848c99715' },
+          completion: 'cd6ae6d1cf1a3ee6546252925157062cd00e259a8da7394d99e2dd7d06015266', task: '970af4c615d54aecdb62770ba4e1548982ff945e8c44d1a3eee301e848c99715' },
       ],
       'review through spawn without runtime memory': [
         { label: 'Mnemon idle checkpoint review', persona: '39ed4aaacc757ba9650c9fed5344ddc7ddebcfc40748be75cef2e2f048d8b744',
-          completion: '987bc84a080d1b0e6b5a65511c1ffe2ecade477576daf679bca04fc53d1b4a47', task: '970af4c615d54aecdb62770ba4e1548982ff945e8c44d1a3eee301e848c99715' },
+          completion: 'cd6ae6d1cf1a3ee6546252925157062cd00e259a8da7394d99e2dd7d06015266', task: '970af4c615d54aecdb62770ba4e1548982ff945e8c44d1a3eee301e848c99715' },
       ],
       'review through fork': [
         { label: 'Mnemon idle checkpoint review', persona: '4b12a2c7988fe8990a5e4b9139a171f159213626be79961f6da464f4b6e13a2a',
-          completion: '987bc84a080d1b0e6b5a65511c1ffe2ecade477576daf679bca04fc53d1b4a47', task: 'd9ea7e7313d5f106117fa055829b396755f497c0b2636f48eb3008eb0b0178f9' },
+          completion: 'cd6ae6d1cf1a3ee6546252925157062cd00e259a8da7394d99e2dd7d06015266', task: 'd9ea7e7313d5f106117fa055829b396755f497c0b2636f48eb3008eb0b0178f9' },
       ],
       'review through fork without runtime memory': [
         { label: 'Mnemon idle checkpoint review', persona: '88b3f6472f3effce4156cbd94bd50aa38e1d031303eed3624689f5484998f1f2',
-          completion: '987bc84a080d1b0e6b5a65511c1ffe2ecade477576daf679bca04fc53d1b4a47', task: 'd9ea7e7313d5f106117fa055829b396755f497c0b2636f48eb3008eb0b0178f9' },
+          completion: 'cd6ae6d1cf1a3ee6546252925157062cd00e259a8da7394d99e2dd7d06015266', task: 'd9ea7e7313d5f106117fa055829b396755f497c0b2636f48eb3008eb0b0178f9' },
       ],
       'MEMORY.md archive routing': [
         { label: 'Route runtime memory archive batch 1/2', persona: '4d53843ba45153bce9650aa3b15569e55b0d07f822b171c1a122c365be9f65ed',
-          completion: '86ca4f4ebf35c8167d472f2e81d942163773263b9d644b39cd2f0e17520c15e7', task: 'fda9ce8daf3e1fac2f4037dc241f45f04b799ff8b94a43fc524be18de9de77ac' },
+          completion: '1db9583d21ae2861880edfc61a480b78127537f88e1f7ec2a9c74b273545c726', task: 'fda9ce8daf3e1fac2f4037dc241f45f04b799ff8b94a43fc524be18de9de77ac' },
         { label: 'Route runtime memory archive batch 2/2', persona: '4d53843ba45153bce9650aa3b15569e55b0d07f822b171c1a122c365be9f65ed',
-          completion: '86ca4f4ebf35c8167d472f2e81d942163773263b9d644b39cd2f0e17520c15e7', task: '1fdd3fa010d4969e2767ec1bcfe8c68a2c4a5c4692beda0458873dbc51f957a4' },
+          completion: '1db9583d21ae2861880edfc61a480b78127537f88e1f7ec2a9c74b273545c726', task: '1fdd3fa010d4969e2767ec1bcfe8c68a2c4a5c4692beda0458873dbc51f957a4' },
       ],
       'USER.md compaction': [
         { label: 'Consolidate local user profile', persona: '101adc0217657b569b62f9b4593db4b6c05c9b99d5b50f4bce00ff7c88b03f96',
-          completion: '90a2c2f1d10ae1af22296e6b95492fba8c3fba3474597a80196095001732f8b0', task: '0bb7e05d90746ad863088a86330efcc5d63ab90eee2f0d4fe7b75f57e1f4a830' },
+          completion: 'eb9bf2baa895c118215330d883bc31cb2907588e664271524a38d26e69389e11', task: '0bb7e05d90746ad863088a86330efcc5d63ab90eee2f0d4fe7b75f57e1f4a830' },
       ],
       'document archive': [
         { label: 'Plan managed document archive', persona: '079d9b022c83a76432b2e30df74c2ab0645ab9ad0699d9d97ad16200dc9b3193',
-          completion: '13618be70ede47bfde36f157aede093da819b3d3d790a16ecc19bd24546499b2', task: 'a99518a38c81da67924e77e8a3952e62cda37231f50d20753eb93b3c04761561' },
+          completion: '4e8f07433e5b66c383f407bf16a67b4390408ada7956befd2a40faae576fd5e9', task: 'a99518a38c81da67924e77e8a3952e62cda37231f50d20753eb93b3c04761561' },
       ],
       reconcile: [
         { label: 'Reconcile merged local memory', persona: '93c711b3dc920e849710fae0dc4e70106e1721d650bfd220a384b9140ab0631f',
-          completion: '38810bf8296a9665e4f24e234ccf3cb353f926921bf17df88d4104780043ae32', task: 'de45a175f4d54a02d45fb2d80e3de6457e71d631a098d968de5fe962e5d3f826' },
+          completion: 'd7252a045f8b65b87791a5781c2a544c72dc509a4793658b3781edf189cba217', task: 'de45a175f4d54a02d45fb2d80e3de6457e71d631a098d968de5fe962e5d3f826' },
       ],
     })
   })
@@ -2717,6 +2717,262 @@ describe('What delegated children read', () => {
       expect(text).toContain('await tools.mnemon_subagent_result')
       expect(text).not.toContain('exactly two closing braces')
       expect(text).not.toContain('When your only listed tool is `run_code`')
+    }
+  })
+
+  it('accepts a JSON-string result in mnemon_subagent_result while rejecting invalid JSON, non-objects, and schema violations (#860)', async () => {
+    const owner = parent()
+    const schema = {
+      type: 'object',
+      properties: {
+        outcome: { type: 'string', enum: ['suggest', 'nothing'] },
+        summary: { type: 'string' },
+      },
+      required: ['outcome', 'summary'],
+      additionalProperties: false,
+    }
+    const runWithStringResult = async (rawResult: string) => {
+      const resultTools = toolRegistry()
+      let capturedError: unknown
+      const host = subagents(undefined, 'completed', ['spawn'])
+      host.start.mockImplementationOnce(async (_provider, request) => {
+        const requestId = request?.persona?.match(/requestId `([^`]+)`/u)?.[1]
+        const child = { ...parent('subagent'), id: 'child-json-string' } as unknown as HostAgent
+        const resultDef = resultTools.definitions.find(tool => tool.name === 'mnemon_subagent_result')!
+        const exec = { name: 'mnemon_subagent_result', agent: child, signal: request!.signal, concludeTurn: () => {} }
+        try {
+          const value = await resultDef.execute({ requestId, result: rawResult } as never, exec as never)
+          resultTools.emit('tools/result', exec, { isError: false, value })
+        } catch (error) {
+          capturedError = error
+          resultTools.emit('tools/result', exec, { isError: true, error: { message: error instanceof Error ? error.message : String(error) } })
+        }
+        return {
+          id: child.id,
+          localAgent: child,
+          result: Promise.resolve({ output: [], structured: undefined, stopReason: 'completed' }),
+          dispose: host.dispose,
+        }
+      })
+      const coordinator = new MnemonSubagentCoordinator(host.value, runtimeSource(), resultTools.value)
+      try {
+        const completed = await coordinator.skillTask(owner, 'Skill review', 'Review now', schema, 'Review skills.', new AbortController().signal)
+        return { completed, capturedError }
+      } finally {
+        coordinator.dispose()
+      }
+    }
+
+    const rawAccepted = await runWithStringResult(JSON.stringify({ outcome: 'nothing', summary: 'No reusable workflow.' }))
+    expect(rawAccepted.capturedError).toBeUndefined()
+    expect(rawAccepted.completed.structured).toEqual({ outcome: 'nothing', summary: 'No reusable workflow.' })
+
+    const fencedAccepted = await runWithStringResult('```json\n{"outcome":"suggest","summary":"Extract release workflow."}\n```')
+    expect(fencedAccepted.capturedError).toBeUndefined()
+    expect(fencedAccepted.completed.structured).toEqual({ outcome: 'suggest', summary: 'Extract release workflow.' })
+
+    for (const invalid of ['{not json', '[1, 2]', 'null', 'Here is {"outcome":"nothing","summary":"x"}']) {
+      await expect(runWithStringResult(invalid)).rejects.toThrow(/result\.result must be an object/u)
+    }
+    await expect(runWithStringResult('{"outcome":"invalid","summary":"x"}')).rejects.toThrow(/not an allowed value/u)
+  })
+
+  it('recovers schema-valid JSON from final assistant prose on read-only completed runs and preserves rejection, lifecycle, and write rules (#860)', async () => {
+    const owner = parent()
+    const skillSchema = {
+      type: 'object',
+      properties: {
+        outcome: { type: 'string', enum: ['suggest', 'nothing'] },
+        summary: { type: 'string' },
+      },
+      required: ['outcome', 'summary'],
+      additionalProperties: false,
+    }
+
+    const runSkillProse = async (options: {
+      output?: Array<{ type: string; text?: string }>
+      assistantMessages?: Array<string | { text: string; interrupted?: true }>
+      beforeResult?: 'abort' | 'dispose'
+      stopReason?: string
+    }) => {
+      const resultTools = toolRegistry()
+      const events = (options.assistantMessages ?? []).map((entry, index) => {
+        const text = typeof entry === 'string' ? entry : entry.text
+        const interrupted = typeof entry === 'string' ? undefined : entry.interrupted
+        return {
+          type: 'assistant/message',
+          seq: index,
+          data: {
+            turn: 1,
+            step: index + 1,
+            ...(interrupted === true ? { interrupted: true } : {}),
+            message: { id: `a-${index}`, content: [{ type: 'text', text }] },
+          },
+        }
+      })
+      const child = {
+        ...parent('subagent'),
+        id: 'child-prose',
+        session: { header: { origin: 'subagent' as const }, ...sessionLog(events) },
+      } as unknown as HostAgent
+      const host = subagents(undefined, options.stopReason ?? 'completed', ['spawn'], child)
+      const controller = new AbortController()
+      const coordinator = new MnemonSubagentCoordinator(host.value, runtimeSource(), resultTools.value)
+      host.start.mockImplementationOnce(async () => ({
+        id: child.id,
+        localAgent: child,
+        result: Promise.resolve().then(() => {
+          if (options.beforeResult === 'abort') controller.abort()
+          if (options.beforeResult === 'dispose') coordinator.dispose()
+          return { output: (options.output ?? []) as never, structured: undefined, stopReason: options.stopReason ?? 'completed' }
+        }),
+        dispose: host.dispose,
+      }))
+      try {
+        return await coordinator.skillTask(owner, 'Skill review', 'Review now', skillSchema, 'Review skills.', controller.signal)
+      } finally {
+        coordinator.dispose()
+      }
+    }
+
+    const fromFencedAfterMarkdown = await runSkillProse({
+      assistantMessages: [[
+        'First an unrelated snippet:',
+        '```markdown',
+        '# Heading',
+        '```',
+        'Final structured result:',
+        '```json',
+        '{"outcome":"suggest","summary":"Capture audit workflow."}',
+        '```',
+      ].join('\n')],
+    })
+    expect(fromFencedAfterMarkdown.structured).toEqual({ outcome: 'suggest', summary: 'Capture audit workflow.' })
+
+    const fromTopLevelBraces = await runSkillProse({
+      output: [{
+        type: 'text',
+        text: 'Analysis (note: 5" width and {unclosed brace): {"outcome":"nothing","summary":"No durable skill pattern."}',
+      }],
+    })
+    expect(fromTopLevelBraces.structured).toEqual({ outcome: 'nothing', summary: 'No durable skill pattern.' })
+
+    const newestMessageWins = await runSkillProse({
+      assistantMessages: [
+        '{"outcome":"nothing","summary":"Earlier draft."}',
+        'Revised result: {"outcome":"suggest","summary":"Final revision."}',
+      ],
+    })
+    expect(newestMessageWins.structured).toEqual({ outcome: 'suggest', summary: 'Final revision.' })
+
+    const draft = '{"outcome":"suggest","summary":"Earlier draft."}'
+    for (const beforeResult of ['abort', 'dispose'] as const) {
+      await expect(runSkillProse({ beforeResult, output: [{ type: 'text', text: draft }] }))
+        .rejects.toThrow('memory subagent completed without recording its result')
+    }
+    const split = await runSkillProse({ output: [
+      { type: 'text', text: draft.slice(0, 8) },
+      { type: 'text', text: draft.slice(8) },
+    ] })
+    expect(split.structured).toEqual(JSON.parse(draft))
+
+    for (const text of ['[' + draft + ']', '```json\n[' + draft + ']\n```', '```js\nconst example = ' + draft + '\n```']) {
+      await expect(runSkillProse({ output: [{ type: 'text', text }] }))
+        .rejects.toThrow('memory subagent completed without recording its result')
+    }
+    await expect(runSkillProse({
+      assistantMessages: [draft, 'Discard my earlier draft.'],
+    })).rejects.toThrow('memory subagent completed without recording its result')
+    await expect(runSkillProse({
+      assistantMessages: [{ text: draft, interrupted: true }],
+      output: [{ type: 'text', text: draft }],
+    })).rejects.toThrow('memory subagent completed without recording its result')
+
+    await expect(runSkillProse({
+      output: [{ type: 'text', text: 'I finished reviewing and found nothing worth extracting.' }],
+    })).rejects.toThrow('memory subagent completed without recording its result')
+
+    await expect(runSkillProse({
+      output: [{ type: 'text', text: '```json\n{"outcome":"bogus","summary":"Invalid enum"}\n```' }],
+    })).rejects.toThrow('memory subagent completed without recording its result')
+
+    await expect(runSkillProse({
+      output: [{ type: 'text', text: '{"outcome":"nothing","summary":"Interrupted before finish."}' }],
+      stopReason: 'interrupted',
+    })).rejects.toThrow('memory subagent stopped with interrupted')
+
+    await expect(runSkillProse({
+      output: [{ type: 'thinking', text: '{"outcome":"nothing","summary":"Reasoning only."}' }],
+    })).rejects.toThrow('memory subagent completed without recording its result')
+
+    await expect(runSkillProse({
+      assistantMessages: [{ text: '{"outcome":"nothing","summary":"Interrupted message."}', interrupted: true }],
+    })).rejects.toThrow('memory subagent completed without recording its result')
+
+    const reviewTools = toolRegistry()
+    const reviewChild = {
+      ...parent('subagent'),
+      id: 'child-review-prose',
+      session: { header: { origin: 'subagent' as const }, ...sessionLog([]) },
+    } as unknown as HostAgent
+    const reviewHost = subagents(undefined, 'completed', ['spawn', 'fork'], reviewChild)
+    reviewHost.start.mockImplementationOnce(async () => ({
+      id: reviewChild.id,
+      localAgent: reviewChild,
+      result: Promise.resolve({
+        output: [{ type: 'text', text: '{"summary":"Reviewed in prose.","action":"skipped","memoryBodyIds":[],"documentIds":[]}' }] as never,
+        structured: undefined,
+        stopReason: 'completed',
+      }),
+      dispose: reviewHost.dispose,
+    }))
+    const reviewCoordinator = new MnemonSubagentCoordinator(reviewTools.withReviewPublication(reviewHost.value), runtimeSource(), reviewTools.value)
+    try {
+      await expect(reviewCoordinator.review(owner, new AbortController().signal))
+        .rejects.toThrow('memory subagent completed without recording its result')
+    } finally {
+      reviewCoordinator.dispose()
+    }
+
+    const writeTools = toolRegistry()
+    const writeChild = {
+      ...parent('subagent'),
+      id: 'child-write-prose',
+      session: {
+        header: { origin: 'subagent' as const },
+        ...sessionLog([{
+          type: 'assistant/message',
+          seq: 0,
+          data: {
+            turn: 1,
+            step: 1,
+            message: {
+              id: 'w-0',
+              content: [{ type: 'text', text: '{"summary":"Claimed save without calling tool.","action":"stored","memoryBodyIds":["project"]}' }],
+            },
+          },
+        }]),
+      },
+    } as unknown as HostAgent
+    const writeHost = subagents(undefined, 'completed', ['spawn'], writeChild)
+    writeHost.start.mockImplementationOnce(async () => ({
+      id: writeChild.id,
+      localAgent: writeChild,
+      result: Promise.resolve({
+        output: [{ type: 'text', text: '{"summary":"Claimed save without calling tool.","action":"stored","memoryBodyIds":["project"]}' }] as never,
+        structured: undefined,
+        stopReason: 'completed',
+      }),
+      dispose: writeHost.dispose,
+    }))
+    const writeCoordinator = new MnemonSubagentCoordinator(writeHost.value, runtimeSource(), writeTools.value)
+    try {
+      await expect(writeCoordinator.remember(owner, { content: 'Do not recover prose on writes.' }, new AbortController().signal))
+        .rejects.toThrow('memory subagent completed without recording its result')
+      const writePersona = (writeHost.start.mock.calls[0] as unknown as [string, { persona: string }])[1].persona
+      expect(writePersona).toContain('Pass result as a JSON object, never as a stringified JSON string.')
+    } finally {
+      writeCoordinator.dispose()
     }
   })
 })
