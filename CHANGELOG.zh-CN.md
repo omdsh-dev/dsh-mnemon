@@ -6,6 +6,7 @@
 
 ## v0.5
 
+- [v0.5.73 · 加快多空间记忆检索](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.73) · Mnemon Native 现在可以并行检索不同的记忆空间。生成技能草稿时会修复 YAML 元数据中缺失的引号，子智能体以字符串返回的 JSON 对象也能正常校验。
 - [v0.5.72 · Windows 下的 CLI 查找](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.72) · 在 Windows 上，Mnemon Native 和 ByteRover 会优先使用已安装的 CLI，避免误选 NVM v2 的代理程序。自动查找也支持 pnpm 全局目录和 Yarn Classic 的多层启动脚本。
 - [v0.5.71 · 切换推理强度时保留记忆快照](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.71) · 在同一模型上切换推理强度时，内容未变的运行时记忆快照会保留在原位，便于复用提示词前缀。
 - [v0.5.70 · 空闲审查上限、设置加载与备份目录识别](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.70) · 空闲审查会在工具反复被拒时停止，步数和时长上限可调。设置页减少了重复请求。备份工具可识别四个全局数据目录。
