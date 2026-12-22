@@ -94,7 +94,7 @@ describe('external consumer of packed artifacts', () => {
       try { return require.resolve(specifier) }
       catch { return starterRequire.resolve(specifier) }
     }
-    expect(names).toHaveLength(19)
+    expect(names).toHaveLength(20)
     for (const name of names) {
       const manifestPath = resolvePackage(name + '/package.json')
       const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))

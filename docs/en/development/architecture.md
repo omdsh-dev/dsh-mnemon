@@ -58,6 +58,7 @@ Only the Pack's own checks of an incoming file stay in the Host: the entries of 
 | `dsh-mnemon-source-documents` | Managed Markdown, index, search, revision and archive | Bounded narrative cover and search route |
 | `dsh-mnemon-source-memory-spaces` | Space directory, private Providers, capability/quality policy | Bounded durable-evidence cover and recall/related routes |
 | `dsh-mnemon-source-skills` | DSH skill folders under a hash fence; versions, evolution ledger, eval sets, recorded conversations, market sources | None: management-only; skills reach the model through DSH's own `skill` tool |
+| `dsh-mnemon-source-mneko` | Loopback `/mneko-rpc` topic browser and onboarding switch for the local `dsh-mneko` companion bridge | None: management-only; contributes zero fragments, routes, actions, or tools |
 | `dsh-mnemon-strategy-default-three-tier` | No memory storage | The Layered strategy: selects the three roles and allocates projection/routes/actions |
 | `dsh-mnemon-strategy-general` | No memory storage | Offered instead of Layered: admits every available Source in one shared budget and lets the model route |
 

@@ -3,6 +3,7 @@ export const STARTER_COMPONENT_ROWS: ReadonlyArray<{ rowId: string; packageName:
   { rowId: 'mnemon-source-documents', packageName: 'dsh-mnemon-source-documents' },
   { rowId: 'mnemon-source-memory-spaces', packageName: 'dsh-mnemon-source-memory-spaces' },
   { rowId: 'mnemon-source-skills', packageName: 'dsh-mnemon-source-skills' },
+  { rowId: 'mnemon-source-mneko', packageName: 'dsh-mnemon-source-mneko' },
   { rowId: 'mnemon-strategy-default-three-tier', packageName: 'dsh-mnemon-strategy-default-three-tier' },
   { rowId: 'mnemon-strategy-general', packageName: 'dsh-mnemon-strategy-general' },
   { rowId: 'mnemon-strategy-auto-capture', packageName: 'dsh-mnemon-strategy-auto-capture' },

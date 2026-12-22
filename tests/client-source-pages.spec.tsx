@@ -8,7 +8,12 @@ import type { StatusView } from "../src/host/protocol.ts"
 import type { MnemonSourcePageOwnerProps } from "../src/client/dsh-context.ts"
 import { MnemonWorkbench } from '../src/client/MnemonWorkbench.tsx'
 import { MNEMON_COMPONENT_STATUS_SLOT } from '../src/client/component-ui.tsx'
-import { translateEn } from '../src/client/locales.ts'
+import { translateEn, translateZh } from '../src/client/locales.ts'
+import { installDocumentsMemoryUI } from 'dsh-mnemon-source-documents/client'
+import { installMemorySpacesUI } from 'dsh-mnemon-source-memory-spaces/client'
+import { apply as applyMnekoClient } from 'dsh-mnemon-source-mneko/client'
+import { installRuntimeMemoryUI } from 'dsh-mnemon-source-runtime/client'
+import { installSkillsMemoryUI } from 'dsh-mnemon-source-skills/client'
 import { SelectField } from '../src/client/page-controls.tsx'
 import { PageHeader } from '../src/client/page-kit.tsx'
 import { dispatchMnemonAnchor } from '../src/client/anchor.ts'
@@ -556,6 +561,73 @@ describe('Source Client presentation conformance', () => {
     fireEvent.keyDown(documentsTab, { key: 'Home' })
     expect(document.activeElement).toBe(statusTab)
     expect(statusTab.getAttribute('aria-selected')).toBe('true')
+  })
+
+  it.each(['sidebar', 'builtin'] as const)('places Mneko right after Status ahead of Runtime, Documents, Memory Spaces, and Skills in %s view', async surface => {
+    const slots = new TestSlots()
+    const disposeOwner = declareSourcePageSlot(slots)
+    const disposers = [
+      installRuntimeMemoryUI({ slots } as never, translateZh),
+      installDocumentsMemoryUI({ slots } as never, translateZh),
+      installMemorySpacesUI({ slots } as never, translateZh),
+      installSkillsMemoryUI({ slots } as never, 'zh'),
+    ]
+    applyMnekoClient({
+      locale: { bind: () => translateZh },
+      slots: {
+        inject: (name, setup) => slots.inject(name, setup),
+        register: (options, component) => slots.register(options, component),
+      },
+      effect: setup => { disposers.push(setup()) },
+      workspaces: { list: { getSnapshot: () => ({ items: [] }), subscribe: () => () => {} } },
+      connection: { rpc: { call: vi.fn(async () => ({ ok: false })) } },
+    })
+    const directory = createMemorySourcePageDirectory({ slots, locale: staticLocale } as never)
+    try {
+      expect(directory.getSnapshot().filter(entry => entry.navigation?.primary ?? true).map(entry => [entry.id, entry.order])).toEqual([
+        ['mneko/topics', 50],
+        ['runtime/entries', 100],
+        ['documents/library', 200],
+        ['memory-spaces/spaces', 300],
+        ['skills/library', 800],
+      ])
+
+      const sources = [
+        { sourceInstanceKey: 'source:mnemon-source-runtime', sourceTypeId: 'runtime', packageName: 'dsh-mnemon-source-runtime', role: 'working-context', availability: 'ready' as const, revision: 'r1', capabilities: ['read' as const], management: { label: '运行时记忆', description: '' } },
+        { sourceInstanceKey: 'source:mnemon-source-documents', sourceTypeId: 'documents', packageName: 'dsh-mnemon-source-documents', role: 'narrative', availability: 'ready' as const, revision: 'r1', capabilities: ['read' as const], management: { label: '项目档案', description: '' } },
+        { sourceInstanceKey: 'source:mnemon-source-memory-spaces', sourceTypeId: 'memory-spaces', packageName: 'dsh-mnemon-source-memory-spaces', role: 'durable-evidence', availability: 'ready' as const, revision: 'r1', capabilities: ['read' as const], management: { label: '记忆空间', description: '' } },
+        { sourceInstanceKey: 'source:mnemon-source-skills', sourceTypeId: 'skills', packageName: 'dsh-mnemon-source-skills', role: 'skills', availability: 'ready' as const, revision: 'r1', capabilities: ['read' as const], management: { label: '技能管理', description: '' } },
+        { sourceInstanceKey: 'source:mnemon-source-mneko', sourceTypeId: 'mneko', packageName: 'dsh-mnemon-source-mneko', role: 'session-topics', availability: 'ready' as const, revision: 'r1', capabilities: ['status' as const, 'read' as const], management: { label: 'Mneko', description: '' } },
+      ]
+      const connection = {
+        rpc: {
+          call: vi.fn(async (_channel: string, endpoint: string) => ({
+            ok: true,
+            value: endpoint === 'source-management-catalog' ? { generationId: 'g1', sources } : status,
+          })),
+        },
+        isLoopback: true,
+      }
+      const renderSlot = ((_name: string, _owner: MnemonSourcePageOwnerProps, options: { only?: string }) => <div>Page: {options.only}</div>) as never
+
+      render(<MnemonWorkbench
+        connection={connection as never}
+        settingsScope={settings}
+        surface={surface}
+        t={translateZh}
+        locale="zh"
+        sourcePageDirectory={directory}
+        renderSlot={renderSlot}
+      />)
+
+      const navigation = await screen.findByRole('tablist', { name: 'Mnemon 页面' })
+      await waitFor(() => expect(within(navigation).getAllByRole('tab').map(tab => tab.textContent)).toEqual([
+        '状态', 'Mneko', '运行时记忆', '项目档案', '记忆空间', '技能管理',
+      ]))
+    } finally {
+      for (const dispose of disposers.reverse()) dispose()
+      disposeOwner()
+    }
   })
 
   it('skips redundant root style writes in SelectField when --dsh-select-menu-max is unchanged', () => {

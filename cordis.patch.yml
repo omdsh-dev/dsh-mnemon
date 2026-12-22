@@ -86,6 +86,9 @@
         # in the Memory System and nothing joins a model View.
         - id: mnemon-source-skills
           name: dsh-mnemon-source-skills
+        # Local Mneko topics browser in the Memory System; nothing joins a model View.
+        - id: mnemon-source-mneko
+          name: dsh-mnemon-source-mneko
         - id: mnemon-strategy-default-three-tier
           name: dsh-mnemon-strategy-default-three-tier
         # A second main Strategy; memoryView.strategyTypeId selects which one
@@ -104,3 +107,6 @@
         - id: mnemon-strategy-scoped
           name: dsh-mnemon-strategy-scoped
           disabled: true
+        # Companion local Mneko bridge; enabled by default and fails closed when Mneko Desktop is unavailable.
+        - id: mneko
+          name: dsh-mneko

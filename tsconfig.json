@@ -71,6 +71,12 @@
       "dsh-mnemon-source-skills": [
         "./plugins/dsh-mnemon-source-skills/src/index.ts"
       ],
+      "dsh-mnemon-source-mneko/client": [
+        "./plugins/dsh-mnemon-source-mneko/src/client.tsx"
+      ],
+      "dsh-mnemon-source-mneko": [
+        "./plugins/dsh-mnemon-source-mneko/src/index.ts"
+      ],
       "dsh-mnemon-source-memory-spaces": [
         "./plugins/dsh-mnemon-source-memory-spaces/src/index.ts"
       ],

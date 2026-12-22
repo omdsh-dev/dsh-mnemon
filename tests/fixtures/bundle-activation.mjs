@@ -42,8 +42,8 @@ let ctx
 async function verify() {
   await mkdir(profileDir, { recursive: true })
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
-  const names = ['dsh-mnemon', ...Object.keys(manifest.dependencies).filter(name => name.startsWith('dsh-mnemon-'))]
-  assert.equal(names.length, 19)
+  const names = ['dsh-mnemon', ...Object.keys(manifest.dependencies).filter(name => name === 'dsh-mneko' || name.startsWith('dsh-mnemon-'))]
+  assert.equal(names.length, 21)
   for (const name of names) {
     const directory = join(modules, name)
     await mkdir(directory, { recursive: true })
@@ -51,7 +51,7 @@ async function verify() {
       ...(name === 'dsh-mnemon' ? { dependencies: manifest.dependencies, exports: { '.': './index.js', './starter': './starter.js', './bundle': './bundle.js' }, dsh: { bundle: { patch: './cordis.patch.yml' } } } : {}) }))
     await writeFile(join(directory, 'index.js'), `
 export const name = ${JSON.stringify(name)}
-export const inject = ${JSON.stringify(name === 'dsh-mnemon' || name.startsWith('dsh-mnemon-provider-') ? [] : ['mnemonMemory'])}
+export const inject = ${JSON.stringify(name === 'dsh-mnemon' || name === 'dsh-mneko' || name.startsWith('dsh-mnemon-provider-') ? [] : ['mnemonMemory'])}
 export async function apply(ctx, config) {
   const state = (ctx[Symbol.for('cordis.root')] ?? ctx.root).bundleFixture
   ctx.effect(() => {
@@ -216,8 +216,10 @@ export async function apply(ctx, config) {
     // without making that upstream defect an accepted lifecycle contract.
     const groups = new Set([...ctx.loader.entries()].filter(entry => entry.options.group).map(entry => entry.options.id))
     const pluginComponents = components.filter(row => !groups.has(row.rowId))
-    assert.equal(pluginComponents.length, 10)
+    assert.equal(pluginComponents.length, 12)
     assert(pluginComponents.every(row => plugins.some(plugin => plugin.entryId === row.entryId)))
+    const mnekoRow = plugins.find(entry => entry.moduleName === 'dsh-mneko')
+    assert(mnekoRow && mnekoRow.enabled === true, 'dsh-mneko must ship enabled by default in the Starter patch')
     if (process.argv.includes('--check-declared-rows')) {
       assert.deepEqual(components.filter(row => !plugins.some(plugin => plugin.entryId === row.entryId)), [],
         'Every advertised bundle component must be addressable by the published manager')

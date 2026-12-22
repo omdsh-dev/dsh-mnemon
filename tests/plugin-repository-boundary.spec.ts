@@ -9,6 +9,7 @@ import { memoryPlugin as spaces } from 'dsh-mnemon-source-memory-spaces'
 import { NATIVE_PROVIDER_ID } from 'dsh-mnemon-source-memory-spaces/contracts'
 import { memoryPlugin as runtime } from 'dsh-mnemon-source-runtime'
 import { memoryPlugin as skills } from 'dsh-mnemon-source-skills'
+import { memoryPlugin as mneko } from 'dsh-mnemon-source-mneko'
 import { memoryPlugin as capture } from 'dsh-mnemon-strategy-auto-capture'
 import { memoryPlugin as threeTier } from 'dsh-mnemon-strategy-default-three-tier'
 import { memoryPlugin as general } from 'dsh-mnemon-strategy-general'
@@ -55,9 +56,9 @@ function packageName(specifier: string): string {
 }
 
 describe('standalone plugin repository boundary', () => {
-  it('keeps four Sources, two main Strategies, three optional contributions and nine private Providers explicit', () => {
+  it('keeps five Sources, two main Strategies, three optional contributions and nine private Providers explicit', () => {
     expect(pluginNames.filter(name => name.startsWith('dsh-mnemon-source-'))).toEqual([
-      'dsh-mnemon-source-documents', 'dsh-mnemon-source-memory-spaces', 'dsh-mnemon-source-runtime', 'dsh-mnemon-source-skills',
+      'dsh-mnemon-source-documents', 'dsh-mnemon-source-memory-spaces', 'dsh-mnemon-source-mneko', 'dsh-mnemon-source-runtime', 'dsh-mnemon-source-skills',
     ])
     expect(pluginNames.filter(name => name.startsWith('dsh-mnemon-strategy-'))).toEqual([...viewExtensions, ...mainStrategies].sort())
     expect(pluginNames.filter(name => name.startsWith('dsh-mnemon-provider-'))).toHaveLength(9)
@@ -107,7 +108,7 @@ describe('standalone plugin repository boundary', () => {
           violations.push(`${relative(root, file)} crosses its public contract: ${specifier}`)
         }
       }
-      const isClientSource = file.includes(`${sep}src${sep}client${sep}`) || file.endsWith(`${sep}src${sep}client.ts`)
+      const isClientSource = file.includes(`${sep}src${sep}client${sep}`) || file.endsWith(`${sep}src${sep}client.ts`) || file.endsWith(`${sep}src${sep}client.tsx`)
       const forbiddenHostBinding = isClientSource ? /\.mnemonMemorySpace\b/u : /\.(?:binding|mnemonMemorySpace)\b/u
       if (file.includes(`${sep}src${sep}`) && forbiddenHostBinding.test(readFileSync(file, 'utf8'))) {
         violations.push(`${relative(root, file)} reaches into a Host business binding`)
@@ -214,7 +215,7 @@ describe('standalone plugin repository boundary', () => {
 })
 
 describe('component package metadata', () => {
-  const components = [runtime, documents, spaces, skills, threeTier, general, capture, light, scoped]
+  const components = [runtime, documents, spaces, skills, mneko, threeTier, general, capture, light, scoped]
   const read = (path: string): Record<string, unknown> => JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')) as Record<string, unknown>
 
   it.each(components.map(plugin => [plugin.packageName, plugin] as const))('%s shows DSH the name and description it declares', (pkgName, plugin) => {
