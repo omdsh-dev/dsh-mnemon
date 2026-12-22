@@ -313,7 +313,9 @@ describe('Mneko Memory System page', () => {
     })
 
     mount({ manager, call })
-    const installBtn = await screen.findByRole('button', { name: '下载并安装 Mneko 桌面端' })
+    const installBtn = await screen.findByRole('button', { name: '安装并启动' })
+    expect(screen.getByRole('button', { name: '重新检测' })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
     const toggle = await screen.findByRole('switch', { name: '在 DSH 中使用 Mneko' })
     // Even though dsh-mneko ships enabled by default, fail-closed status renders switch as OFF
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
@@ -323,8 +325,8 @@ describe('Mneko Memory System page', () => {
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('安装包校验失败')
 
-    fireEvent.click(screen.getByRole('button', { name: '下载并安装 Mneko 桌面端' }))
-    const installingBtn = await screen.findByRole('button', { name: '正在下载并安装 Mneko 桌面端…' })
+    fireEvent.click(screen.getByRole('button', { name: '安装并启动' }))
+    const installingBtn = await screen.findByRole('button', { name: '正在安装并启动…' })
     expect((installingBtn as HTMLButtonElement).disabled).toBe(true)
 
     installed = true

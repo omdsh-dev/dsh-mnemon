@@ -220,7 +220,7 @@
   "dependencies": {
     "@deepseek-ai/cosmokit": "^1.8.5",
     "@deepseek-ai/schemastery": "^3.18.4",
-    "dsh-mneko": "^1.1.0",
+    "dsh-mneko": "^1.1.1",
     "dsh-mnemon-provider-byterover": "0.5.13",
     "dsh-mnemon-provider-hindsight": "0.5.11",
     "dsh-mnemon-provider-holographic": "0.5.12",

@@ -818,16 +818,16 @@ function TopicsSection({
             <div>
               <strong>{text('本机 Mneko 桌面端未运行', 'Local Mneko Desktop is offline')}</strong>
               <p className="mm-small">
-                {text('已检测到本机 Mneko 桌面端，未能自动启动时已按关闭处理，可一键启动或重试。', 'Mneko Desktop is installed on this device. Start it in one click to connect.')}
+                {text('本机已安装 Mneko 桌面端，启动后即可查看会话主题与进展。', 'Mneko Desktop is installed on this device. Start it to browse topics and progress.')}
               </p>
             </div>
-            {(actionError || status?.error) && <div className="mm-alert" role="alert">{actionError || status?.error}</div>}
+            {actionError && <div className="mm-alert" role="alert">{actionError}</div>}
             <div className="mm-actions">
               <button type="button" className="mm-btn-primary" disabled={starting} onClick={() => void startLocalRuntime()}>
-                {starting ? text('启动中…', 'Starting…') : text('启动 Mneko 桌面端', 'Start Mneko Desktop')}
+                {starting ? text('正在启动…', 'Starting…') : text('启动 Mneko', 'Start Mneko')}
               </button>
               <button type="button" className="mm-btn-secondary" disabled={starting} onClick={triggerRetry}>
-                {text('重试', 'Retry')}
+                {text('重新检测', 'Recheck')}
               </button>
             </div>
           </div>
@@ -835,18 +835,18 @@ function TopicsSection({
           <div className="mm-card-panel" role="status" data-testid="mnemon-mneko-desktop-install">
             <div>
               <div className="mm-title-row">
-                <strong>{text('下载 Mneko 桌面端', 'Download Mneko Desktop')}</strong>
+                <strong>{text('安装 Mneko 桌面端', 'Install Mneko Desktop')}</strong>
                 {latestVersionBadge && <span className="mm-badge">{latestVersionBadge}</span>}
               </div>
               <p className="mm-small">
                 {canAutoInstallDesktop
                   ? text(
-                      '未检测到本机 Mneko 桌面端（当前已按关闭处理）。点击下方按钮将直接下载、安装并启动 Mneko 桌面端。',
-                      'Mneko Desktop was not found on this device (currently kept closed). Download, install, and launch Mneko Desktop in one click.',
+                      '尚未安装本机 Mneko 桌面端，点击下方按钮即可自动下载安装并启动。',
+                      'Mneko Desktop is not installed on this device. Install and launch it in one click.',
                     )
                   : (zh
-                    ? `未检测到本机 Mneko 桌面端（当前已按关闭处理）。当前操作系统（${platformLabel || 'unknown'}）暂未提供自动安装包，请前往桌面端发布页查看。`
-                    : `Mneko Desktop was not found on this device. Automatic installation is not yet available for ${platformLabel || 'this platform'}; open the releases page to download.`)}
+                    ? `尚未安装本机 Mneko 桌面端。当前操作系统（${platformLabel || 'unknown'}）暂未提供自动安装包，请前往发布页下载对应桌面端。`
+                    : `Mneko Desktop is not installed on this device. Automatic installation is not yet available for ${platformLabel || 'this platform'}; open the releases page to download.`)}
               </p>
             </div>
             {actionError && <div className="mm-alert" role="alert">{actionError}</div>}
@@ -854,16 +854,16 @@ function TopicsSection({
               {canAutoInstallDesktop ? (
                 <button type="button" className="mm-btn-primary" disabled={isInstalling} onClick={() => void installOrUpdateDesktop()}>
                   {isInstalling
-                    ? text('正在下载并安装 Mneko 桌面端…', 'Downloading and installing Mneko Desktop…')
-                    : text('下载并安装 Mneko 桌面端', 'Download and install Mneko Desktop')}
+                    ? text('正在安装并启动…', 'Installing and starting…')
+                    : text('安装并启动', 'Install and start')}
                 </button>
               ) : (
                 <a className="mm-ext-link" href={releaseUrl} target="_blank" rel="noopener noreferrer">
-                  {text('下载 Mneko 桌面端', 'Download Mneko Desktop')}
+                  {text('前往下载桌面端', 'Download desktop app')}
                 </a>
               )}
               <button type="button" className="mm-btn-secondary" disabled={isInstalling} onClick={triggerRetry}>
-                {text('重试', 'Retry')}
+                {text('重新检测', 'Recheck')}
               </button>
             </div>
           </div>
