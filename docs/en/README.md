@@ -41,6 +41,7 @@ dsh-mnemon gives DeepSeek Harness three kinds of memory: **runtime memory** in e
 
 ## What is new
 
+- Mnemon Native now searches different memory spaces in parallel. Generated skill drafts handle punctuation in YAML metadata, and delegated tasks can return valid JSON objects encoded as strings. [v0.5.73](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.73)
 - On Windows, Mnemon Native and ByteRover now prefer installed CLI launchers over NVM v2 proxies. Discovery also supports pnpm global directories and Yarn Classic wrappers. [v0.5.72](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.72)
 - Changing reasoning effort on the same model now keeps an unchanged Runtime Memory snapshot in place, preserving the memory portion of the prompt prefix. [v0.5.71](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.71)
 - Idle reviews now stop after repeated tool rejections and have configurable step and time limits. The settings page makes fewer requests. Backup tools can discover four global Mnemon directories. [v0.5.70](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.70)
