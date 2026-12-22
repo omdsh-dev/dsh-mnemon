@@ -42,60 +42,16 @@ export interface MnemonRunner {
 }
 
 const EMBEDDING_ENVIRONMENT_KEYS = new Set(['MNEMON_EMBED_ENDPOINT', 'MNEMON_EMBED_MODEL', 'MNEMON_EMBED_API_KEY', 'MNEMON_EMBED_PROTOCOL'])
-const VALUE_GLOBAL_FLAGS = new Set(['--data-dir', '--embed-model', '--store'])
+const STORE_COMMANDS = new Set(['embed', 'forget', 'import', 'link', 'recall', 'related', 'remember', 'search', 'show', 'status', 'viz'])
 const VERSION_PROBE_TIMEOUT_MS = 3_000
 const UPGRADE_CLI_HINT = 'Upgrade @mnemon-dev/mnemon (npm install -g @mnemon-dev/mnemon@latest) or point MNEMON_CLI_PATH or mnemon.cliPath to a working binary.'
 
-function inspectCommand(args: readonly string[]): { command?: string; readonly: boolean; store?: string; hasDataDir: boolean } {
-  let readonly = false
-  let store: string | undefined
-  let hasDataDir = false
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index]!
-    if (arg === '--') break
-    if (arg === '--readonly' || arg === '--readonly=true') {
-      readonly = true
-      continue
-    }
-    if (arg === '--readonly=false') {
-      readonly = false
-      continue
-    }
-    if (arg === '--store') {
-      store = args[index + 1]
-      index += 1
-      continue
-    }
-    if (arg.startsWith('--store=')) {
-      store = arg.slice('--store='.length)
-      continue
-    }
-    if (arg === '--data-dir') {
-      hasDataDir = true
-      index += 1
-      continue
-    }
-    if (arg.startsWith('--data-dir=')) {
-      hasDataDir = true
-      continue
-    }
-    if (VALUE_GLOBAL_FLAGS.has(arg)) {
-      index += 1
-      continue
-    }
-    if (arg.startsWith('-')) continue
-    return {
-      command: arg,
-      readonly,
-      hasDataDir,
-      ...(store === undefined ? {} : { store }),
-    }
-  }
-  return {
-    readonly,
-    hasDataDir,
-    ...(store === undefined ? {} : { store }),
-  }
+function storeLockMode(args: readonly string[]): 'shared' | 'exclusive' | undefined {
+  const readonly = args[0] === '--readonly' || args[0] === '--readonly=true'
+  const commandIndex = readonly ? 1 : 0
+  if (!STORE_COMMANDS.has(args[commandIndex] ?? '')) return undefined
+  if (args.some((arg, index) => index > commandIndex && /^--(?:store|data-dir|readonly)(?:=|$)/u.test(arg))) return undefined
+  return readonly ? 'shared' : 'exclusive'
 }
 
 const WINDOWS_NTSTATUS_NAMES = new Map<number, string>([
@@ -292,17 +248,10 @@ export function createRunner(config: ResolvedConfig, processRunner: ProcessRunne
     options: MnemonRunOptions = {},
   ): Promise<string> => {
     const dataDir = effectiveDataDir()
-    const info = inspectCommand(args)
-    if (info.command === 'store') {
-      return withMemoryStorageLock(dataDir, () => launch(args, options))
-    }
-    if (options.globalFlags === false) {
-      return withMemoryStorageLock(dataDir, () => launch(args, options), { mode: 'shared' })
-    }
-    const targetStore = info.store ?? options.store ?? config.store
-    if (!info.hasDataDir && targetStore !== undefined && MEMORY_SPACE_ID_PATTERN.test(targetStore)) {
-      const storeDir = join(dataDir, 'data', targetStore)
-      const storeMode = info.readonly ? 'shared' : 'exclusive'
+    const targetStore = options.store ?? config.store
+    const storeMode = options.globalFlags === false ? undefined : storeLockMode(args)
+    if (storeMode !== undefined && targetStore !== undefined && MEMORY_SPACE_ID_PATTERN.test(targetStore)) {
+      const storeDir = join(dataDir, 'data', targetStore.toLowerCase())
       return withMemoryStorageLock(
         dataDir,
         () => withMemoryStorageLock(storeDir, () => launch(args, options), { mode: storeMode }),

@@ -758,6 +758,29 @@ describe('Source-owned CLI configuration and serialization', () => {
     expect(maximumActive).toBe(1)
   })
 
+  it.each([
+    { reason: 'case aliases', args: ['remember', 'value'], options: { store: 'Work' } },
+    { reason: 'trailing store selection', args: ['recall', 'query', '--store=work'], options: { store: 'other' } },
+    { reason: 'overridden readonly', args: ['--readonly', 'recall', 'query', '--readonly=false'], options: { store: 'work' } },
+    { reason: 'raw arguments', args: ['--store', 'work', 'remember', 'value'], options: { globalFlags: false } },
+  ])('keeps writes exclusive against a snapshot of the same store with $reason (#863)', async ({ args, options }) => {
+    const dataDir = temporaryDirectory()
+    let active = 0
+    let maximumActive = 0
+    const runner = createRunner(resolveMemorySpacesConfig({ cliPath: '/fake/mnemon', dataDir }), async () => {
+      active += 1
+      maximumActive = Math.max(maximumActive, active)
+      await new Promise<void>(resolve => setImmediate(resolve))
+      active -= 1
+      return { stdout: '{}', stderr: '', exitCode: 0 }
+    })
+    await Promise.all([
+      runner.runJson(['--readonly', 'recall', 'query'], { store: 'work' }),
+      runner.runJson(options.globalFlags === false ? ['--data-dir', dataDir, ...args] : args, options),
+    ])
+    expect(maximumActive).toBe(1)
+  })
+
   it('runs concurrent --readonly commands on the same store and still serializes against writes on that store (#863)', async () => {
     const dataDir = temporaryDirectory()
     let active = 0
