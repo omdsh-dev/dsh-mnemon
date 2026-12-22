@@ -1410,4 +1410,64 @@ describe('MemorySpacesService', () => {
     const archive = await service.createSpace({ name: '交付历史', description: '稳定的交付决策与回滚经验；规划发布时召回。' })
     await expect(service.search({ query: 'anything', memoryBodyIds: [archive.id] })).rejects.toThrow('not active')
   })
+
+  it.each([false, true])('fans out native search across five active memory spaces concurrently (inspect=%s) (#863)', async inspect => {
+    const dataDir = populatedDataDir()
+    const ids = ['global', 'workstation', 'jianke', 'html-app', 'nobbbb']
+    const at = '2026-12-22T03:48:44.000Z'
+    for (const id of ids) {
+      mkdirSync(join(dataDir, 'data', id), { recursive: true })
+      writeFileSync(join(dataDir, 'data', id, 'mnemon.db'), 'fixture database')
+    }
+    writeFileSync(join(dataDir, 'data', '.dsh-memory-bodies.json'), JSON.stringify({
+      version: 1,
+      bodies: ids.map(id => ({ id, name: id, description: `Space ${id}`, active: true, createdAt: at, updatedAt: at })),
+    }))
+    let active = 0
+    let maximumActive = 0
+    let releaseGate!: () => void
+    const gate = new Promise<void>(resolve => { releaseGate = resolve })
+    let reachedAll!: () => void
+    const allEntered = new Promise<void>(resolve => { reachedAll = resolve })
+    const process = vi.fn<ProcessRunner>(async (_command, args) => {
+      const store = args[args.indexOf('--store') + 1] ?? 'unknown'
+      active += 1
+      maximumActive = Math.max(maximumActive, active)
+      if (active === ids.length) reachedAll()
+      await gate
+      active -= 1
+      return {
+        stdout: JSON.stringify({
+          results: [{
+            insight: { id: `${store}-1`, content: `Fact from ${store}`, category: 'fact' },
+            score: 0.85,
+            signals: { similarity: 0.85 },
+          }],
+        }),
+        stderr: '',
+        exitCode: 0,
+      }
+    })
+    const config = resolveMemorySpacesConfig({ cliPath: FAKE_CLI, dataDir, store: 'global' })
+    const runner = createRunner(config, process)
+    const service = createService(runner, config, createRegistry(runner, true))
+
+    const pending = service.search({ query: 'deployment topology', ...(inspect ? { inspect: true } : {}) })
+    try {
+      const concurrent = await new Promise<boolean>(resolve => {
+        const timer = setTimeout(() => resolve(false), 200)
+        void allEntered.then(() => { clearTimeout(timer); resolve(true) })
+      })
+      expect(concurrent).toBe(true)
+      expect(maximumActive).toBe(ids.length)
+    } finally {
+      releaseGate()
+    }
+    const result = await pending
+    expect(result.results).toHaveLength(ids.length)
+    expect(process).toHaveBeenCalledTimes(ids.length)
+    for (const [, args] of process.mock.calls) {
+      expect(args.includes('--readonly')).toBe(inspect)
+    }
+  })
 })

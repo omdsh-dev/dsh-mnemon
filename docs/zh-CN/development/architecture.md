@@ -139,7 +139,7 @@ Host 交给页面的是限定实例的管理客户端与脱敏元信息，不是
 - 每次调用的 stdout + stderr 合计限制 2 MiB。Mnemon Native 在内容列表、图谱，以及运行时记忆归档前的逐字比对中会读取整个记忆空间，这些读取随 Store 增长，上限为 128 MiB。
 - 调用失败时会写明原因：只有启动失败才提示安装 Mnemon 或设置 `mnemon.cliPath`；超时、取消和输出超出上限会各自说明。
 - 每次调用受 `timeoutMs` 与 AbortSignal 控制；取消先 `SIGTERM`，1.5 秒后 `SIGKILL`。
-- 单个 Runner 内调用串行；跨 DSH 进程仍依赖 Mnemon / SQLite 并发语义。
+- 单个 Runner 使用公平的数据目录读写锁与按 Store 划分的读写锁：数据目录级变更与未指定 Store 的调用独占执行，指向不同记忆空间的调用可并发执行，只读快照命令共享同一 Store 锁，同一 Store 上的非只读调用保持串行；跨 DSH 进程仍依赖 Mnemon / SQLite 并发语义。
 
 ### 文件
 

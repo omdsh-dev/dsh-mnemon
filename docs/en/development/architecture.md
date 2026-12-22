@@ -137,7 +137,7 @@ These are the boundaries the Host keeps around processes, files, the WebUI and t
 - stdout + stderr are capped at 2 MiB per call. Mnemon Native reads a whole Memory Space for its contents list, its graph and the exact-content check before runtime memory archives entries; those reads grow with the Store and are capped at 128 MiB.
 - A call that fails says why: only a failed launch suggests installing Mnemon or setting `mnemon.cliPath`, while a timeout, a cancellation and an output over the cap each name themselves.
 - Calls use `timeoutMs` and AbortSignal; cancellation sends `SIGTERM`, then `SIGKILL` after 1.5 seconds.
-- One Runner serializes calls; separate DSH processes still rely on Mnemon / SQLite concurrency.
+- One Runner uses a fair reader-writer data-dir lock and per-store reader-writer locks: data-dir mutations and unscoped commands run exclusively, scoped commands on different Memory Spaces run concurrently, read-only snapshot commands share a store lock, and non-readonly commands on the same store stay serialized; separate DSH processes still rely on Mnemon / SQLite concurrency.
 
 ### Files
 
