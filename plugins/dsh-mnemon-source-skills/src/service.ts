@@ -19,7 +19,7 @@ import {
 import { activeSkill, catalogFingerprint, findSkill, linkedSkill, readCatalog, readSkillDocument, requireNoDiscoveryLinks, requireWritableRoot, requireWritableSkill, rootPath, sha256, type SkillRootOptions } from './catalog.ts'
 import { snapshotResourcePreview, snapshotBundleFiles, snapshotScope, draftBundleSnapshots, changedBundleSnapshot, restoreBundleFiles, applyBundleFileChanges, extractConcreteBundleReferences, prepareDraftFileChanges, readBundleResourceState } from './bundle-files.ts'
 import { legacySuggestionWorkspace, sameSuggestionSkill, skillOrigin, validOrigin } from './identity.ts'
-import { isSkillName, setFrontmatterKey, skillTemplate, validateSkillContent, withInvocation } from './frontmatter.ts'
+import { isSkillName, repairSkillFrontmatter, setFrontmatterKey, skillTemplate, validateSkillContent, withInvocation } from './frontmatter.ts'
 import { admitReview, expireSuggestions, OPEN_STATUSES, policyFrom, similarCase, trajectorySummary } from './policy.ts'
 import { entryExists, keyDirectory, MAX_CASES_PER_SKILL, MAX_VERSIONS_PER_SKILL, SkillsStore, writeFileAtomic, type SkillBundleSnapshot, type EvalsFile, type LedgerFile, type RegistryRecord } from './store.ts'
 import {
@@ -1512,7 +1512,8 @@ export class SkillsService {
   recordDraft(workspace: string | undefined, input: { suggestionId?: string; draftId?: string; skillName: string; content: string; notes: string; changes: string[]; guidance: string[]; files?: SkillDraftFileChange[]; targetRoot?: SkillRootKind; expectedBaseHash?: string | null; expectedDraft?: DraftExpectation; signal?: AbortSignal }): Promise<SkillDraft> {
     return this.write(() => {
       input.signal?.throwIfAborted()
-      validateSkillContent(input.content, input.skillName)
+      const content = repairSkillFrontmatter(input.content)
+      validateSkillContent(content, input.skillName)
       const ledger = this.store.ledger()
       const catalog = this.catalog(workspace)
       const now = this.clock().toISOString()
@@ -1532,7 +1533,7 @@ export class SkillsService {
       const preparedFiles = prepareDraftFileChanges({
         action: loaded === undefined ? 'create' : 'update',
         isFlatSkill: loaded?.layout === 'flat',
-        skillContent: input.content,
+        skillContent: content,
         ...(baseDoc === undefined ? {} : { baseContent: baseDoc.content }),
         existingResources: baseDoc?.resourceFiles ?? [],
         ...(input.files === undefined ? {} : { files: input.files }),
@@ -1547,7 +1548,7 @@ export class SkillsService {
         skillName: input.skillName,
         action: loaded === undefined ? 'create' : 'update',
         ...(loaded === undefined ? { targetRoot: input.targetRoot ?? prior?.targetRoot ?? suggestion?.targetRoot ?? this.defaultRoot(workspace) } : { baseKey: loaded.key, baseHash: loaded.hash, origin: origin! }),
-        content: input.content,
+        content,
         ...(preparedFiles.files === undefined ? {} : { files: preparedFiles.files }),
         ...(preparedFiles.baseFileHashes === undefined ? {} : { baseFileHashes: preparedFiles.baseFileHashes }),
         notes: clip(input.notes, 2_000),

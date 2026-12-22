@@ -10,7 +10,7 @@ export function isSkillName(value: string): boolean {
   return value.length <= MAX_SKILL_NAME && SKILL_NAME.test(value)
 }
 
-export { splitFrontmatter, type SplitSkill } from './fence.ts'
+export { repairSkillFrontmatter, splitFrontmatter, type SplitSkill } from './fence.ts'
 import { splitFrontmatter, type SplitSkill } from './fence.ts'
 
 export interface ParsedSkill {

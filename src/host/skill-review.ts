@@ -1,4 +1,4 @@
-import { MAX_SKILL_BYTES, parseSkillDraftFiles, type EvalCase, type EvidencePack, type EvolutionSignal, type SkillDocument, type SkillDraftFileChange, type SkillSuggestion, type TrajectoryStep } from 'dsh-mnemon-source-skills/contracts'
+import { MAX_SKILL_BYTES, parseSkillDraftFiles, repairSkillFrontmatter, type EvalCase, type EvidencePack, type EvolutionSignal, type SkillDocument, type SkillDraftFileChange, type SkillSuggestion, type TrajectoryStep } from 'dsh-mnemon-source-skills/contracts'
 
 const SIGNALS: readonly EvolutionSignal[] = ['correction', 'directive', 'tool-failure', 'approach-change', 'procedure', 'skill-gap', 'skill-misleading', 'success']
 
@@ -242,6 +242,7 @@ A DSH SKILL.md is YAML frontmatter between --- fences, then Markdown:
 - description (required): one sentence in third person saying WHAT the skill does and WHEN to use it, with the trigger words a user would say. It decides whether the skill is ever loaded, so be specific.
 - whenToUse (optional): a longer trigger description when the description is not enough.
 - Keep any other frontmatter keys of the current file (for example version, disable-model-invocation, user-invocable, disable-evolution, scope, out-of-scope) unless the suggestion says otherwise; bump a version if one exists.
+- Keep each frontmatter scalar value on one line and wrap any value containing ": ", "#", or a quote character in double quotes.
 Body: a title, then ## Steps (exact commands, tool calls and parameters, numbered), ## Pitfalls (what went wrong in the evidence and how to avoid it), ## Verification (how to confirm success). Add sections only when they carry real content.
 
 When updating, keep what still holds and change what the evidence shows is missing, bloated, stale, or wrong within the skill's declared scope; trimming obsolete content or extracting bulky lookup tables/checklists into references/ to keep SKILL.md concise is encouraged when supported by the suggestion or evidence. Fix every failing case you are shown when the evidence supports it. Stay strictly within the skill's declared scope and out-of-scope boundaries: do not copy incidental conversation product facts, UI positions, pixel sizes, ports, or unrelated app details into SKILL.md or supporting files. Never invent commands, paths or facts the evidence does not support, and never write TODO, TBD, or truncated-transcript placeholders into SKILL.md or supporting files; omit unsupported specifics and mention any verification gap in notes instead.
@@ -355,8 +356,9 @@ export function skillDraftPrompt(pack: EvidencePack, guidance: readonly string[]
 
 export function parseSkillDraft(value: unknown): { content: string; notes: string; changes: string[]; files?: SkillDraftFileChange[] } {
   const input = record(value)
-  const content = typeof input.content === 'string' ? input.content.replace(/^\s*```(?:markdown|md)?\n([\s\S]*?)\n```\s*$/u, '$1') : ''
-  if (content.trim() === '') throw new Error('the skill author returned no SKILL.md')
+  const raw = typeof input.content === 'string' ? input.content.replace(/^\s*```(?:markdown|md)?\n([\s\S]*?)\n```\s*$/u, '$1') : ''
+  if (raw.trim() === '') throw new Error('the skill author returned no SKILL.md')
+  const content = repairSkillFrontmatter(raw)
   const files = parseSkillDraftFiles(input.files)
   return {
     content: content.endsWith('\n') ? content : content + '\n',
