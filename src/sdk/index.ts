@@ -12,7 +12,7 @@ export type {
   MemoryStrategyConfigurationFieldOption,
   MemoryLocalizedText,
 } from './strategy-configuration.ts'
-export { withMemoryStorageLock } from './storage-lock.ts'
+export { withMemoryStorageLock, type MemoryStorageLockMode, type MemoryStorageLockOptions } from './storage-lock.ts'
 export { canonicalWorkspacePath, workspaceStorageId } from './workspace-storage.ts'
 export type {
   ComposableMemoryView,

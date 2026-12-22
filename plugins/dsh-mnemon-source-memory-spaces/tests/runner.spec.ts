@@ -2,6 +2,7 @@ import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writ
 import { tmpdir } from 'node:os'
 import { join, win32 } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { withMemoryStorageLock } from 'dsh-mnemon/extension-sdk'
 import { resolveMemorySpacesConfig, resolveMemorySpacesConfig as resolveConfig } from '../src/config.ts'
 import { createRunner } from '../src/runner.ts'
 import { configuredWindowsBins, isWindowsNvmShimExecutable, ProcessError, type ProcessOptions, type ProcessRunner } from '../src/providers/process.ts'
@@ -709,5 +710,162 @@ describe('Source-owned CLI configuration and serialization', () => {
     const runner = createRunner(resolveMemorySpacesConfig({ cliPath: '/missing/mnemon' }), processRunner)
 
     await expect(runner.runText(['status'])).rejects.toThrow('MNEMON_CLI_PATH or mnemon.cliPath')
+  })
+
+  it('runs scoped recalls concurrently across distinct stores while serializing non-readonly commands on the same store (#863)', async () => {
+    const dataDir = temporaryDirectory()
+    const stores = ['global', 'workstation', 'jianke', 'html-app', 'nobbbb']
+    let active = 0
+    let maximumActive = 0
+    let releaseCrossStore!: () => void
+    const crossStoreGate = new Promise<void>(resolve => { releaseCrossStore = resolve })
+    let reachedAllFive!: () => void
+    const allFiveEntered = new Promise<void>(resolve => { reachedAllFive = resolve })
+
+    const processRunner = vi.fn<ProcessRunner>(async (_command, args) => {
+      active += 1
+      maximumActive = Math.max(maximumActive, active)
+      if (args.includes('cross-store')) {
+        if (active === stores.length) reachedAllFive()
+        await crossStoreGate
+      } else {
+        await Promise.resolve()
+      }
+      active -= 1
+      return { stdout: '{"results":[]}', stderr: '', exitCode: 0 }
+    })
+    const runner = createRunner(resolveMemorySpacesConfig({ cliPath: '/fake/mnemon', dataDir }), processRunner)
+
+    const crossStore = Promise.all(stores.map(store => runner.runJson(['recall', 'cross-store', '--limit', '50', '--verbose'], { store })))
+    try {
+      const concurrent = await new Promise<boolean>(resolve => {
+        const timer = setTimeout(() => resolve(false), 200)
+        void allFiveEntered.then(() => { clearTimeout(timer); resolve(true) })
+      })
+      expect(concurrent).toBe(true)
+      expect(maximumActive).toBe(stores.length)
+    } finally {
+      releaseCrossStore()
+    }
+    await crossStore
+
+    maximumActive = 0
+    await Promise.all([
+      runner.runJson(['recall', 'same-store-a', '--limit', '50', '--verbose'], { store: 'global' }),
+      runner.runJson(['recall', '--readonly', '--limit', '50'], { store: 'global' }),
+      runner.runJson(['remember', 'same-store-write', '--cat', 'fact'], { store: 'global' }),
+    ])
+    expect(maximumActive).toBe(1)
+  })
+
+  it('runs concurrent --readonly commands on the same store and still serializes against writes on that store (#863)', async () => {
+    const dataDir = temporaryDirectory()
+    let active = 0
+    let maximumActive = 0
+    let releaseReads!: () => void
+    const readsGate = new Promise<void>(resolve => { releaseReads = resolve })
+    let readsReady!: () => void
+    const allReadsEntered = new Promise<void>(resolve => { readsReady = resolve })
+    const order: string[] = []
+
+    const processRunner = vi.fn<ProcessRunner>(async (_command, args) => {
+      const label = args.includes('remember') ? 'write' : args.includes('show') ? 'show' : args.includes('search') ? 'search' : 'recall'
+      order.push(`${label}:start`)
+      active += 1
+      maximumActive = Math.max(maximumActive, active)
+      if (label !== 'write') {
+        if (active === 3) readsReady()
+        await readsGate
+      }
+      active -= 1
+      order.push(`${label}:end`)
+      return { stdout: '{}', stderr: '', exitCode: 0 }
+    })
+    const runner = createRunner(resolveMemorySpacesConfig({ cliPath: '/fake/mnemon', dataDir }), processRunner)
+
+    const reads = Promise.all([
+      runner.runJson(['--readonly', 'recall', 'query', '--limit', '50', '--verbose'], { store: 'work' }),
+      runner.runJson(['--readonly', 'search', 'query', '--limit', '10'], { store: 'work' }),
+      runner.runJson(['--readonly', 'show', 'insight-1'], { store: 'work' }),
+    ])
+    let write: Promise<unknown> | undefined
+    try {
+      const concurrent = await new Promise<boolean>(resolve => {
+        const timer = setTimeout(() => resolve(false), 200)
+        void allReadsEntered.then(() => { clearTimeout(timer); resolve(true) })
+      })
+      expect(concurrent).toBe(true)
+      expect(maximumActive).toBe(3)
+
+      write = runner.runJson(['remember', 'new fact', '--cat', 'fact'], { store: 'work' })
+      await Promise.resolve()
+      expect(order).not.toContain('write:start')
+    } finally {
+      releaseReads()
+    }
+    await Promise.all([reads, write])
+    expect(order.indexOf('write:start')).toBeGreaterThan(order.lastIndexOf('recall:end'))
+    expect(order.indexOf('write:start')).toBeGreaterThan(order.lastIndexOf('search:end'))
+    expect(order.indexOf('write:start')).toBeGreaterThan(order.lastIndexOf('show:end'))
+  })
+
+  it('blocks scoped recalls and readonly snapshots while an exclusive data-dir lock or store mutation is held (#863)', async () => {
+    const dataDir = temporaryDirectory()
+    const events: string[] = []
+    let releaseExclusive!: () => void
+    const exclusiveGate = new Promise<void>(resolve => { releaseExclusive = resolve })
+    let exclusiveEntered!: () => void
+    const exclusiveReady = new Promise<void>(resolve => { exclusiveEntered = resolve })
+
+    const processRunner = vi.fn<ProcessRunner>(async (_command, args) => {
+      events.push(args.includes('--readonly') ? 'readonly' : 'recall')
+      return { stdout: '{}', stderr: '', exitCode: 0 }
+    })
+    const runner = createRunner(resolveMemorySpacesConfig({ cliPath: '/fake/mnemon', dataDir }), processRunner)
+
+    const held = withMemoryStorageLock(dataDir, async () => {
+      events.push('exclusive:start')
+      exclusiveEntered()
+      await exclusiveGate
+      events.push('exclusive:end')
+    })
+    await exclusiveReady
+
+    const reads = Promise.all([
+      runner.runJson(['recall', 'blocked', '--limit', '10'], { store: 'global' }),
+      runner.runJson(['--readonly', 'recall', 'blocked', '--limit', '10'], { store: 'work' }),
+    ])
+    await Promise.resolve()
+    expect(events).toEqual(['exclusive:start'])
+
+    releaseExclusive()
+    await Promise.all([held, reads])
+    expect(events.slice(0, 2)).toEqual(['exclusive:start', 'exclusive:end'])
+    expect(events.slice(2).sort()).toEqual(['readonly', 'recall'])
+
+    events.length = 0
+    let releaseStoreOp!: () => void
+    const storeOpGate = new Promise<void>(resolve => { releaseStoreOp = resolve })
+    let storeOpStarted!: () => void
+    const storeOpEntered = new Promise<void>(resolve => { storeOpStarted = resolve })
+    const storeRunner = createRunner(resolveMemorySpacesConfig({ cliPath: '/fake/mnemon', dataDir }), vi.fn<ProcessRunner>(async (_command, args) => {
+      if (args.includes('create')) {
+        events.push('store-create:start')
+        storeOpStarted()
+        await storeOpGate
+        events.push('store-create:end')
+      } else {
+        events.push('after-store-create')
+      }
+      return { stdout: '{}', stderr: '', exitCode: 0 }
+    }))
+    const creating = storeRunner.runText(['store', 'create', 'fresh'], { store: 'fresh' })
+    await storeOpEntered
+    const waitingRecall = storeRunner.runJson(['--readonly', 'recall', 'blocked', '--limit', '5'], { store: 'global' })
+    await Promise.resolve()
+    expect(events).toEqual(['store-create:start'])
+    releaseStoreOp()
+    await Promise.all([creating, waitingRecall])
+    expect(events).toEqual(['store-create:start', 'store-create:end', 'after-store-create'])
   })
 })
