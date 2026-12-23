@@ -28,6 +28,8 @@ export default defineConfig({
       'dsh-mnemon-source-skills/client': fileURLToPath(new URL('./plugins/dsh-mnemon-source-skills/src/client.ts', import.meta.url)),
       'dsh-mnemon-source-skills/contracts': fileURLToPath(new URL('./plugins/dsh-mnemon-source-skills/src/contracts.ts', import.meta.url)),
       'dsh-mnemon-source-skills': fileURLToPath(new URL('./plugins/dsh-mnemon-source-skills/src/index.ts', import.meta.url)),
+      'dsh-mnemon-source-mneko/client': fileURLToPath(new URL('./plugins/dsh-mnemon-source-mneko/src/client.tsx', import.meta.url)),
+      'dsh-mnemon-source-mneko': fileURLToPath(new URL('./plugins/dsh-mnemon-source-mneko/src/index.ts', import.meta.url)),
       'dsh-mnemon-source-memory-spaces': fileURLToPath(new URL('./plugins/dsh-mnemon-source-memory-spaces/src/index.ts', import.meta.url)),
       'dsh-mnemon-strategy-default-three-tier/extension-sdk': fileURLToPath(new URL('./plugins/dsh-mnemon-strategy-default-three-tier/src/extension-sdk.ts', import.meta.url)),
       'dsh-mnemon-strategy-scoped': fileURLToPath(new URL('./plugins/dsh-mnemon-strategy-scoped/src/index.ts', import.meta.url)),

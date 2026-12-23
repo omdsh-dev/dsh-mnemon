@@ -14,6 +14,7 @@ const CLIENT_BUNDLES = [
   { id: 'dsh-mnemon', path: join(root, 'lib/client.js'), requiredExports: ['apply', 'inject', 'installMemorySourceUI', 'installMemoryComponentUI'] },
   { id: 'dsh-mnemon-source-memory-spaces', path: join(root, 'plugins/dsh-mnemon-source-memory-spaces/lib/client.js'), requiredExports: ['apply', 'inject', 'MemorySpacesSourcePage', 'MemorySpacesSettings', 'OverviewPage', 'ProviderIcon', 'NATIVE_PROVIDER_ID'] },
   { id: 'dsh-mnemon-source-skills', path: join(root, 'plugins/dsh-mnemon-source-skills/lib/client.js'), requiredExports: ['apply', 'inject'] },
+  { id: 'dsh-mnemon-source-mneko', path: join(root, 'plugins/dsh-mnemon-source-mneko/lib/client.js'), requiredExports: ['apply', 'inject'] },
   { id: 'dsh-mnemon-source-documents', path: join(root, 'plugins/dsh-mnemon-source-documents/lib/client.js'), requiredExports: ['apply', 'inject'] },
   { id: 'dsh-mnemon-source-runtime', path: join(root, 'plugins/dsh-mnemon-source-runtime/lib/client.js'), requiredExports: ['apply', 'inject'] },
 ] as const

@@ -7,6 +7,7 @@ import type { MnemonAgentRuntimeSource, MnemonRuntimeGraph } from './runtime.ts'
 import { runtimeCaptureGuidance } from './runtime-capture.ts'
 import { offersRuntimeWrite } from './view-presentation.ts'
 import { REVIEW_PERSONA_PREFIX } from './subagent-prompts.ts'
+import { isActiveMnekoMemoryInjector } from './mneko-context.ts'
 
 export const GUIDANCE_SECTION_NAME = 'mnemon:routing'
 export const RUNTIME_MEMORY_CONTEXT_NAME = 'mnemon:runtime-memory'
@@ -59,7 +60,7 @@ export function registerGuidance(ctx: HostContextShape, config?: Pick<ResolvedCo
     prompt.section({
       name: GUIDANCE_SECTION_NAME,
       order: ROUTING_SECTION_ORDER,
-      text: context => config?.routingGuidance === false || context?.agent !== undefined && runtime?.memoryParticipation?.(context.agent).excluded ? '' : readOnlyPtcMemory(context?.agent) ? READ_ONLY_ROUTING : ROUTING_GUIDANCE,
+      text: context => config?.routingGuidance === false || isActiveMnekoMemoryInjector(ctx) || context?.agent !== undefined && runtime?.memoryParticipation?.(context.agent).excluded ? '' : readOnlyPtcMemory(context?.agent) ? READ_ONLY_ROUTING : ROUTING_GUIDANCE,
     })
   })
 }

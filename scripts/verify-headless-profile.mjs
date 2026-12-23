@@ -108,6 +108,7 @@ try {
     DEEPSEEK_API_KEY: 'headless-verification-key',
     DEEPSEEK_BASE_URL: `http://127.0.0.1:${address.port}`,
     MNEMON_DATA_DIR: storageRoot,
+    MNEKO_RUNTIME_FILE: join(temporaryRoot, 'mneko', 'runtime.json'),
     ...(options.has('--registry') ? { npm_config_registry: options.get('--registry'), NPM_CONFIG_REGISTRY: options.get('--registry') } : {}),
   }
 

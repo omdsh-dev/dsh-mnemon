@@ -9,7 +9,7 @@ export function prepareStarterResolution(ctx: Pick<Context, 'get'>): Promise<voi
   const profile = ctx.get('profileContext') as ProfileContext | undefined
   if (profile === undefined || typeof packages?.replace !== 'function') return
   const parent = pathToFileURL(join(profile.dir, 'package.json')).href
-  const components = Object.keys(manifest.dependencies).filter(name => name.startsWith('dsh-mnemon-'))
+  const components = Object.keys(manifest.dependencies).filter(name => name === 'dsh-mneko' || name.startsWith('dsh-mnemon-'))
   if (components.every(name => packages.packageOf(name, parent) !== undefined)) return
   return import('@deepseek-ai/dsh-app-boot').then(async ({ createRuntimeResolution, loadProfileDirectory, resolveBundleDir }) => {
     const selected = loadProfileDirectory('dsh-mnemon', profile.dir, profile.installAnchor)

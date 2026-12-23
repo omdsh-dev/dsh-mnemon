@@ -25,7 +25,8 @@ import { archiveOrphanedIdleReviews, archiveTaskSession, isIdleReviewOwner, with
 import { scoreReviewActivity } from './review-activity.ts'
 import { confineReadOnlyPolicy, idleReviewBlockReason } from './review-tools.ts'
 import { TurnActivityProjection, type TurnMemoryActivity, type TurnMemoryActivitySnapshot } from './activity.ts'
-import { applyMemoryViewGuidance, READ_ONLY_ROUTING, scopedInstruction } from './guidance.ts'
+import { applyMemoryViewGuidance, GUIDANCE_SECTION_NAME, READ_ONLY_ROUTING, scopedInstruction, STRATEGY_SECTION_NAME } from './guidance.ts'
+import { hasMnekoWakeMessage, isActiveMnekoMemoryInjector, MNEKO_CONTEXT_OWNED_MESSAGE } from './mneko-context.ts'
 import { isPtcRootRegistry, ptcBindingVisible, ptcGuidance, readOnlyPtcMemory } from './tool-execution.ts'
 import { documentSearchSource, modelMemoryWake } from './view-presentation.ts'
 import { strategyDrives, viewStrategy } from './strategy-workflows.ts'
@@ -289,8 +290,13 @@ class MnemonAgentLifecycle {
     private readonly memoryTurn?: AgentMemoryTurn,
     private readonly runtimeDirectory?: () => string | undefined,
     private readonly globalBudget?: IdleReviewBudget,
+    private readonly yieldsToMnekoHost?: () => boolean,
   ) {
     this.startSource = source
+  }
+
+  private yieldsToMneko(messages?: readonly HostUserMessage[]): boolean {
+    return this.yieldsToMnekoHost?.() === true || (messages !== undefined && hasMnekoWakeMessage(messages))
   }
 
   isDeferredByGlobalBudget(): boolean {
@@ -399,6 +405,10 @@ class MnemonAgentLifecycle {
       this.releaseView(payload.turn)
       return decision
     }
+    if (this.yieldsToMneko(decision.messages)) {
+      this.releaseView(payload.turn)
+      return decision
+    }
     if (!this.disposed && openAgentTurn(this.agent) === payload.turn) await this.memoryTurn?.begin(payload.turn, payload.signal)
     const view = this.memoryTurn?.current?.context.view
     const experiment = this.config.lifecycleEnabled && (this.config.runtimeMemory.bm25Recall || this.config.runtimeMemory.indexPush) && !this.memoryTurn?.excluded
@@ -477,6 +487,16 @@ class MnemonAgentLifecycle {
     if (turn === undefined) return next()
     this.cancelIdleReview(true)
     if (context.signal?.aborted === true || openAgentTurn(this.agent) !== turn) return next()
+    if (this.yieldsToMneko()) {
+      this.releaseView(turn)
+      const assembled = await next()
+      this.ptcOnly = assembled.sections.some(section => section.name === 'tools:ptc-only' && section.text.trim() !== '')
+      const stripped = applyMemoryViewGuidance(assembled, undefined, false, this.agent)
+      return {
+        ...stripped,
+        sections: stripped.sections.filter(section => section.name !== GUIDANCE_SECTION_NAME && section.name !== STRATEGY_SECTION_NAME),
+      }
+    }
     await this.memoryTurn?.begin(turn, context.signal)
     const assembled = await next()
     this.ptcOnly = assembled.sections.some(section => section.name === 'tools:ptc-only' && section.text.trim() !== '')
@@ -796,7 +816,7 @@ class MnemonAgentLifecycle {
 
   private idleReviewAllowed(reserved = false): boolean {
     return !this.disposed && contextIsActive(this.agent.ctx) && (!this.config.idleReview.persistWatermark || this.watermarkError === undefined)
-      && !this.memoryTurn?.excluded && this.config.lifecycleEnabled && this.config.writeEnabled && !this.config.confirmWrites && this.config.writebackMode === 'guided'
+      && !this.memoryTurn?.excluded && !this.yieldsToMneko() && this.config.lifecycleEnabled && this.config.writeEnabled && !this.config.confirmWrites && this.config.writebackMode === 'guided'
       && this.config.idleReview.enabled && (reserved || this.idleReviewAttempts < this.config.idleReview.maxPerSession)
       && idleReviewBlockReason(this.agent, this.config.idleReview.agentTeams) === undefined
       && this.strategyDrivesIdleReview()
@@ -1088,7 +1108,17 @@ export class MnemonLifecycle {
       for (const memory of this.memoryTurns.values()) if (memory.excluded) memory.end()
       for (const { lifecycle } of this.owners.values()) lifecycle.configurationChanged()
     })
+    const syncLoaderPolicies = () => {
+      this.refreshWorkspacePolicies()
+      if (isActiveMnekoMemoryInjector(this.ctx)) {
+        for (const memory of this.memoryTurns.values()) memory.end()
+        for (const { lifecycle } of this.owners.values()) lifecycle.configurationChanged()
+      }
+    }
     const stopToolsChanged = this.ctx.on('tools/change', (() => { this.refreshWorkspacePolicies() }) as never)
+    const stopEntryInit = this.ctx.on('loader/entry-init', syncLoaderPolicies as never)
+    const stopEntryDispose = this.ctx.on('loader/partial-dispose', syncLoaderPolicies as never)
+    const stopConfigReload = this.ctx.on('app-boot/config-reload', syncLoaderPolicies as never)
     const stopCreated = this.ctx.on('agent/created', (({ agent, source }: SessionStartPayload) => { this.install(agent, source) }) as never, { prepend: true })
     for (const agent of this.ctx.agents.list?.() ?? []) if (contextIsActive(agent.ctx)) this.watchWorkspacePolicy(agent)
     for (const agent of rootAgents(this.ctx.agents, this.ctx.subagents)) this.install(agent, 'adopted')
@@ -1097,6 +1127,9 @@ export class MnemonLifecycle {
       repairScope?.dispose?.()
       this.coordinator.setIsolatedReviewRunner?.(undefined)
       stopChanged?.()
+      stopConfigReload()
+      stopEntryDispose()
+      stopEntryInit()
       stopToolsChanged?.()
       stopCreated()
       for (const dispose of [...this.children.values()].reverse()) dispose()
@@ -1563,7 +1596,8 @@ export class MnemonLifecycle {
     const memoryTurn = this.runtimeSource === undefined ? undefined : new AgentMemoryTurn(agent, this.runtimeSource)
     const lifecycle = new MnemonAgentLifecycle(agent, this.coordinator, this.config, this.counters, source, memoryTurn,
       () => memoryTurn?.excluded ? undefined : this.runtimeSource?.forAgent(agent).directory,
-      this.globalReviewBudget)
+      this.globalReviewBudget,
+      () => isActiveMnekoMemoryInjector(this.ctx))
     let dispose: () => unknown
     dispose = agent.ctx.effect(() => {
       const stop = lifecycle.start()
@@ -1607,22 +1641,29 @@ export class MnemonLifecycle {
   }
 
   private watchWorkspacePolicy(agent: HostAgent): void {
-    if (this.workspacePolicies.has(agent) || this.runtimeSource?.memoryParticipation === undefined) return
+    if (this.workspacePolicies.has(agent)) return
     let update!: () => void
     const dispose = agent.ctx.effect(() => {
       let stopRestriction: (() => unknown) | undefined
       let restrictedKey: string | undefined
       let updating = false
       let disposed = false
+      const isInternalTask = () => this.taskAgentIds.has(agent.id) || isIdleReviewOwner(agent.id)
+      const mnekoOwned = () => !isInternalTask() && isActiveMnekoMemoryInjector(this.ctx)
       const excluded = () => this.runtimeSource?.memoryParticipation?.(agent).excluded === true
-      const stopGuard = agent.ctx.tools?.guard?.(execution => execution.name?.startsWith('mnemon_')
-        && this.runtimeSource?.memoryParticipation?.(execution.agent ?? agent).excluded ? WORKSPACE_MEMORY_EXCLUDED : undefined)
+      const stopGuard = agent.ctx.tools?.guard?.(execution => {
+        if (!execution.name?.startsWith('mnemon_')) return undefined
+        const target = execution.agent ?? agent
+        if (this.runtimeSource?.memoryParticipation?.(target).excluded) return WORKSPACE_MEMORY_EXCLUDED
+        if (!this.taskAgentIds.has(target.id) && !isIdleReviewOwner(target.id) && isActiveMnekoMemoryInjector(this.ctx)) return MNEKO_CONTEXT_OWNED_MESSAGE
+        return undefined
+      })
       update = () => {
         if (disposed || updating || !contextIsActive(agent.ctx)) return
         updating = true
         try {
           const tools = agent.ctx.tools
-          const deny = excluded() && typeof tools?.restrict === 'function'
+          const deny = (excluded() || mnekoOwned()) && typeof tools?.restrict === 'function'
             ? EXCLUDED_MEMORY_TOOLS.filter(name => restrictableGlobalTool(tools, name))
             : []
           const nextKey = deny.length === 0 ? undefined : deny.join('\0')
