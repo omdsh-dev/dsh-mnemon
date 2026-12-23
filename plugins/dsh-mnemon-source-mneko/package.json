@@ -1,7 +1,7 @@
 {
   "name": "dsh-mnemon-source-mneko",
   "version": "0.1.1",
-  "description": "Browse local Mneko conversation topics and tasks from the Memory System in DeepSeek Harness.",
+  "description": "Mneko for DeepSeek Harness. Manage sessions across 80+ agents. Use authorized sessions as memory and pick up where you left off in any connected window.",
   "license": "MIT",
   "type": "module",
   "engines": {

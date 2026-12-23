@@ -89,6 +89,7 @@
         # Local Mneko topics browser in the Memory System; nothing joins a model View.
         - id: mnemon-source-mneko
           name: dsh-mnemon-source-mneko
+          disabled: true
         - id: mnemon-strategy-default-three-tier
           name: dsh-mnemon-strategy-default-three-tier
         # A second main Strategy; memoryView.strategyTypeId selects which one
@@ -109,3 +110,4 @@
           disabled: true
         - id: mneko
           name: dsh-mneko
+          disabled: true

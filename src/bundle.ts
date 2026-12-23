@@ -9,15 +9,7 @@ interface NativeGroup {
   stop(): void
 }
 type NativeGroupClass = new (ctx: Context, config: unknown) => NativeGroup
-type EntryOptions = { id?: string; name?: string; disabled?: unknown }
-
-function platformDefaults(config: unknown): unknown {
-  if (process.platform === 'darwin' || !Array.isArray(config)) return config
-  return config.map((entry: EntryOptions) =>
-    entry.disabled === undefined && (entry.name === 'dsh-mnemon-source-mneko' || entry.name === 'dsh-mneko')
-      ? { ...entry, disabled: true }
-      : entry)
-}
+type EntryOptions = { id?: string; name?: string }
 
 async function starterEntries(ctx: Context, config: unknown): Promise<unknown> {
   if (!Array.isArray(config)) return config
@@ -78,12 +70,7 @@ export default class MnemonBundle {
     const Group = (this.ctx as unknown as { loader?: { builtins?: { group?: NativeGroupClass } } }).loader?.builtins?.group
     if (typeof Group !== 'function') throw new Error('dsh-mnemon/bundle needs the Loader\'s cordis:group builtin')
     const entries = await starterEntries(this.ctx, this.config)
-    class StarterGroup extends Group {
-      override update(config: unknown) {
-        return super.update(platformDefaults(config))
-      }
-    }
-    const group = new StarterGroup(this.ctx, entries)
+    const group = new Group(this.ctx, entries)
     yield () => group.stop()
     await group.update(entries)
   }

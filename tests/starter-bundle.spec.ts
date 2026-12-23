@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const preparation = vi.hoisted(() => ({ release: () => {} }))
 vi.mock('../src/starter-resolution.ts', () => ({
@@ -17,7 +17,6 @@ type Bundle = { [init]: () => AsyncGenerator<() => void, void, unknown> }
 const children = [{ id: 'mnemon', name: 'dsh-mnemon' }]
 
 beforeEach(() => { events.length = 0 })
-afterEach(() => vi.unstubAllGlobals())
 
 describe('the Starter component group', () => {
   it('is a Loader tree carrier that needs the Loader', () => {
@@ -38,24 +37,6 @@ describe('the Starter component group', () => {
     expect(events).toEqual(['construct', `update:${JSON.stringify(children)}`])
     ;(stop as () => void)()
     expect(events.at(-1)).toBe('stop')
-  })
-
-  it.each(['darwin', 'win32', 'linux'])('only defaults both Mneko entries on for a macOS Host (%s)', async platform => {
-    vi.stubGlobal('process', Object.create(process, { platform: { value: platform } }))
-    const ctx = { fiber: {}, loader: { builtins: { group: NativeGroup } } }
-    const mneko = [
-      { id: 'mnemon-source-mneko', name: 'dsh-mnemon-source-mneko' },
-      { id: 'mneko', name: 'dsh-mneko' },
-    ]
-    const config = [...children, ...mneko].map(entry => Object.freeze(entry))
-    const lifecycle = (new MnemonBundle(ctx as never, config) as unknown as Bundle)[init]()
-    const first = lifecycle.next()
-    preparation.release()
-    await first
-    await lifecycle.next()
-    const expected = platform === 'darwin' ? mneko : mneko.map(entry => ({ ...entry, disabled: true }))
-    expect(events.at(-1)).toBe(`update:${JSON.stringify([...children, ...expected])}`)
-    expect(config).toEqual([...children, ...mneko])
   })
 
   it('fails with a clear error when the Loader has no native group', async () => {

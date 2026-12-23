@@ -402,9 +402,7 @@ export class MemoryPluginManagement {
     const pending = this.queue
     const items = await this.managed()
     if (pending !== this.queue || this.restorePending) return this.catalog()
-    const values = items
-      .filter(({ value }) => value.enabled || value.packageName !== 'dsh-mnemon-source-mneko' || process.platform === 'darwin')
-      .map(item => clone(item.value))
+    const values = items.map(item => clone(item.value))
     const snapshot = this.engine.contributionSnapshot()
     const managedIds = new Set(items.map(item => item.entry.id))
     const entryIds = new Set([...snapshot.sources, ...snapshot.strategies, ...(snapshot.strategyExtensions ?? [])].map(value => value.provenance.entryId))

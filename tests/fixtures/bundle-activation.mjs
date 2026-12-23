@@ -144,8 +144,7 @@ export async function apply(ctx, config) {
   const stop = async () => { await ctx?.fiber.dispose(); ctx = undefined; assert.equal(state.active.size, 0) }
   // The general main Strategy ships off until it is selected.
   const mnekoPackages = ['dsh-mnemon-source-mneko', 'dsh-mneko']
-  const mnekoDefault = process.platform === 'darwin'
-  const enabledNames = names.filter(name => ![...(mnekoDefault ? [] : mnekoPackages), 'dsh-mnemon-source-documents', 'dsh-mnemon-strategy-general', ...(!standaloneLight || customLight ? ['dsh-mnemon-strategy-light-context'] : []), 'dsh-mnemon-strategy-scoped'].includes(name))
+  const enabledNames = names.filter(name => ![...mnekoPackages, 'dsh-mnemon-source-documents', 'dsh-mnemon-strategy-general', ...(!standaloneLight || customLight ? ['dsh-mnemon-strategy-light-context'] : []), 'dsh-mnemon-strategy-scoped'].includes(name))
   const assertActive = expected => {
     assert.deepEqual([...state.active].sort(), expected.map(name => [name, 1]).sort())
     assert.equal([...ctx.loader.entries()].filter(entry => entry.options.id === 'mnemon-bundle').length, 1)
@@ -221,7 +220,7 @@ export async function apply(ctx, config) {
     assert.equal(pluginComponents.length, 12)
     assert(pluginComponents.every(row => plugins.some(plugin => plugin.entryId === row.entryId)))
     for (const name of mnekoPackages) {
-      assert.equal(plugins.find(entry => entry.moduleName === name)?.enabled, mnekoDefault, name)
+      assert.equal(plugins.find(entry => entry.moduleName === name)?.enabled, false, name)
     }
     if (process.argv.includes('--check-declared-rows')) {
       assert.deepEqual(components.filter(row => !plugins.some(plugin => plugin.entryId === row.entryId)), [],
@@ -267,13 +266,12 @@ export async function apply(ctx, config) {
     assertEnabled()
     await stop(); await start(); assertEnabled()
   }
-  for (const disabled of [true, false]) {
-    await writeFile(patchPath, retained + `- id: mnemon-source-mneko\n  disabled: ${disabled}\n- id: mneko\n  disabled: ${!disabled}\n`)
-    const expected = [...enabledNames.filter(name => !mnekoPackages.includes(name)), disabled ? 'dsh-mneko' : 'dsh-mnemon-source-mneko']
+  for (const [id, name] of [['mnemon-source-mneko', 'dsh-mnemon-source-mneko'], ['mneko', 'dsh-mneko']]) {
+    await writeFile(patchPath, retained + `- id: ${id}\n  disabled: false\n`)
     await reload()
-    assertActive(expected)
+    assertActive([...enabledNames, name])
     await stop(); await start()
-    assertActive(expected)
+    assertActive([...enabledNames, name])
   }
   for (const disabled of ['true', '!!js "true"', '!!js "false"', 'false']) {
     await writeFile(patchPath, retained.replace('- id: mnemon\n', `- id: mnemon\n  disabled: ${disabled}\n`))

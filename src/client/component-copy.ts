@@ -5,7 +5,7 @@ import { pickLocalizedText, type LocalePreference } from './localized-text.ts'
 
 const SHIPPED_PACKAGES: ReadonlySet<string> = new Set(STARTER_COMPONENT_ROWS.map(row => row.packageName))
 
-const EXPERIMENTAL_PACKAGES: ReadonlySet<string> = new Set(['dsh-mnemon-source-skills'])
+const EXPERIMENTAL_PACKAGES: ReadonlySet<string> = new Set(['dsh-mnemon-source-skills', 'dsh-mnemon-source-mneko'])
 
 export function isExperimental(entry: Pick<MemoryPluginEntryView, 'packageName'>): boolean {
   return EXPERIMENTAL_PACKAGES.has(entry.packageName)

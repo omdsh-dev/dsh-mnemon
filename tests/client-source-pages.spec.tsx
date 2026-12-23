@@ -302,6 +302,7 @@ describe('Source Client presentation conformance', () => {
         component('mnemon-source-runtime', 'dsh-mnemon-source-runtime', ['source'], 'runtime', { en: 'Runtime memory', 'zh-CN': '运行时记忆' }),
         component('notes', 'acme-memory-notes', ['source'], 'notes', { en: 'Notes', 'zh-CN': '笔记' }),
         // A Source switched off has registered nothing, yet still has its card.
+        component('mnemon-source-mneko', 'dsh-mnemon-source-mneko', ['source'], 'mneko', { en: 'Mneko', 'zh-CN': 'Mneko' }, false),
         component('drafts', 'acme-memory-drafts', ['source'], 'drafts', { en: 'Drafts', 'zh-CN': '草稿' }, false),
       ],
     }
@@ -332,6 +333,8 @@ describe('Source Client presentation conformance', () => {
     const card = (name: string) => within(strip).getByText(name).closest('article') as HTMLElement
     expect(within(card('Notes')).getByText('Synced a minute ago')).toBeTruthy()
     expect(within(card('Runtime memory')).getByText('Running')).toBeTruthy()
+    expect(screen.queryByRole('tab', { name: 'Mneko' })).toBeNull()
+    expect(document.querySelector('[data-component="dsh-mnemon-source-mneko"]')).toBeNull()
     expect(within(card('Drafts')).getByText('Off')).toBeTruthy()
     expect(card('Drafts').getAttribute('data-component')).toBe('acme-memory-drafts')
     // The header names the composing main Strategy as it declares itself.
