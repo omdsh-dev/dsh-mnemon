@@ -191,7 +191,7 @@ async function assisted(runtime: ScopedRuntime, lifecycle: MnemonLifecycle, type
       const body = { name: request.name, description: request.description }
       const placementDecision = runtime.liveSession
         ? await lifecycle.placeProvider(sessionId, body, prepared, signal)
-        : await lifecycle.placeProviderTask(sessionId, body, prepared, workspaceRoot, signal)
+        : await lifecycle.placeProviderTask(sessionId, body, prepared, workspaceRoot, signal, source)
       return source.mutate('body-create', { request, placementDecision }, signal)
     }
     case 'body-metadata-maintain': {

@@ -35,6 +35,7 @@ import { MEMORY_TOOLS } from './protocol.ts'
 import { WORKSPACE_MEMORY_EXCLUDED } from './workspace-exclusion.ts'
 import { AgentMemoryTurn, openAgentStep, openAgentTurn, type DelegatedMemoryView } from './agent-memory-turn.ts'
 import type { AssistantMessageText, IdleReviewGlobalDeferReason, LifecycleAgentSnapshot, LifecycleCounters, LifecyclePhase, LifecycleSnapshot, ReviewActivityScore, SkillActivitySnapshot, SupervisedWritebackResult, TaskAgentModelCatalog } from "./protocol.ts"
+import type { SourceSession } from './source-session.ts'
 import type { PreparedMemoryPlacement } from 'dsh-mnemon-source-memory-spaces/contracts'
 import { agentScope, type MnemonAgentRuntimeSource } from './runtime.ts'
 import { createPluginMessage, isMnemonMessageSource, MNEMON_PLUGIN_SOURCE } from './plugin-message.ts'
@@ -1342,7 +1343,11 @@ export class MnemonLifecycle {
     return this.coordinator.placeProvider(this.liveAgent(sessionId), body, prepared, signal)
   }
 
-  placeProviderTask(sessionId: string, body: { name: string; description: string }, prepared: PreparedMemoryPlacement, workspaceRoot?: string, signal = new AbortController().signal) {
+  async placeProviderTask(sessionId: string, body: { name: string; description: string }, prepared: PreparedMemoryPlacement, workspaceRoot?: string, signal = new AbortController().signal, source?: SourceSession) {
+    if (source !== undefined && prepared.candidates.length === 1) {
+      const decision = await this.coordinator.rulePlacement(source, prepared, signal)
+      if (decision !== null) return decision
+    }
     const root = nonBlankPath(workspaceRoot) ?? this.workspaceRoot(sessionId)
     return this.runTaskAgent(sessionId, root, signal, agent => this.coordinator.placeProvider(agent, body, prepared, signal), undefined, 'Mnemon · Choose memory provider', { readOnly: true })
   }

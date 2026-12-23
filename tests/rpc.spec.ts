@@ -343,7 +343,7 @@ describe('Mnemon Host RPC channels', () => {
       const write = createWriteHandler(f.runtime, lifecycle({ placeProvider, placeProviderTask }))
       const request = { sessionId: 's1', name: 'Product', description: 'Decisions', placement: { mode: 'automatic', prompt: 'local first' } }
       expect(await write('body-create', request)).toMatchObject({ ok: true })
-      expect(placeProviderTask).toHaveBeenCalledWith('s1', { name: 'Product', description: 'Decisions' }, expect.objectContaining({ selectorBrief: 'eligible providers' }), '/fixture/workspace', undefined)
+      expect(placeProviderTask).toHaveBeenCalledWith('s1', { name: 'Product', description: 'Decisions' }, expect.objectContaining({ selectorBrief: 'eligible providers' }), '/fixture/workspace', undefined, f.sources['memory-spaces'])
       expect(placeProvider).not.toHaveBeenCalled()
       expect(f.sources['memory-spaces']!.mutate).toHaveBeenCalledWith('body-create', { request, placementDecision: decision }, undefined)
     })
