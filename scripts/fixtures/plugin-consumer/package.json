@@ -20,7 +20,7 @@
     "@types/node": "^22.0.0",
     "@types/react": "^18.3.0",
     "@types/react-dom": "^18.3.0",
-    "dsh-mnemon": "1.1.0",
+    "dsh-mnemon": "1.0.2",
     "dsh-mnemon-source-documents": "0.6.14",
     "dsh-mnemon-source-memory-spaces": "0.5.44",
     "dsh-mnemon-source-runtime": "0.5.31",
