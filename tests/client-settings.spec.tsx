@@ -675,7 +675,7 @@ describe('MnemonSettingsCard', () => {
     expect(within(documents).getByText('已关闭')).toBeTruthy()
   })
 
-  it('marks 技能管理 experimental on its row and its page, and no other component', async () => {
+  it.each(['技能管理', 'Mneko'])('marks %s experimental on its row and details while leaving Runtime unmarked', async label => {
     const scope = settingsScope<Config>(readySnapshot({ storageScope: 'global' }))
     const participation = { recall: 'automatic', write: 'automatic', projection: 'automatic', maintenance: 'automatic' } as const
     const descriptor: MemoryCompositionStatus = {
@@ -694,6 +694,7 @@ describe('MnemonSettingsCard', () => {
       entries: [
         { ...component('mnemon-strategy-default-three-tier', 'dsh-mnemon-strategy-default-three-tier', '分层策略', ['strategy'], 'default-three-tier'), provides: [{ id: 'strategy', exclusive: false }] },
         component('mnemon-source-runtime', 'dsh-mnemon-source-runtime', '运行时记忆', ['source'], 'runtime'),
+        { ...component('mnemon-source-mneko', 'dsh-mnemon-source-mneko', 'Mneko', ['source'], 'mneko'), enabled: false, active: false },
         component('mnemon-source-skills', 'dsh-mnemon-source-skills', '技能管理', ['source'], 'skills'),
       ],
     }
@@ -705,12 +706,14 @@ describe('MnemonSettingsCard', () => {
       throw new Error(`unexpected ${channel} ${endpoint}`)
     })
     render(<MnemonSettingsCard scope={scope} connection={{ rpc: { call }, isLoopback: true } as ClientConnectionHandle} />)
-    const skills = (await screen.findByRole('switch', { name: '技能管理' })).closest('[data-mnemon-target]') as HTMLElement
-    expect(within(skills).getByText('实验性')).toBeTruthy()
+    const toggle = await screen.findByRole('switch', { name: label })
+    if (label === 'Mneko') expect(toggle.getAttribute('aria-checked')).toBe('false')
+    const row = toggle.closest('[data-mnemon-target]') as HTMLElement
+    expect(within(row).getByText('实验性')).toBeTruthy()
     const runtime = screen.getByRole('switch', { name: '运行时记忆' }).closest('[data-mnemon-target]') as HTMLElement
     expect(within(runtime).queryByText('实验性')).toBeNull()
-    fireEvent.click(within(skills).getByRole('button', { name: '技能管理' }))
-    expect(within(await screen.findByRole('dialog', { name: '技能管理' })).getByText('实验性')).toBeTruthy()
+    fireEvent.click(within(row).getByRole('button', { name: label }))
+    expect(within(await screen.findByRole('dialog', { name: label })).getByText('实验性')).toBeTruthy()
   })
 
   it('ignores a Provider catalog response from the previously selected workspace', async () => {

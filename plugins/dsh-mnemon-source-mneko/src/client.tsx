@@ -360,8 +360,8 @@ function MnekoPage(props: PageProps): JSX.Element {
         <PageHeader
           title="Mneko"
           description={text(
-            '浏览本机对话主题、在右侧栏打开视图，或将主题编号与标题引用到当前对话草稿。',
-            'Browse local conversation topics, open Views in the right sidebar, or cite a topic in your conversation draft.',
+            '跨会话管理工具。将 80+ 种 Agent 的已授权会话作为记忆来源，在任意已接入的窗口都能从上次停下的地方继续。',
+            'Manage sessions across 80+ agents. Use authorized sessions as memory and pick up where you left off in any connected window.',
           )}
           {...(sidebarAvailable ? {
             action: (

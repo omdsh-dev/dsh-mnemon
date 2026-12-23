@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Mneko",
-    "description": "在本机 Mneko 面板查看对话主题和相关任务。"
+    "description": "跨会话管理工具。将 80+ 种 Agent 的已授权会话作为记忆来源，在任意已接入的窗口都能从上次停下的地方继续。"
   }
 }

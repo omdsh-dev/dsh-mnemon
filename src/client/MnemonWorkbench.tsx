@@ -523,7 +523,8 @@ function MnemonWorkspace({ connection, settingsScope, sessionId, workspaceId, wo
       navPageBySourceType.set(entry.sourceTypeId, entry.page)
     }
   }
-  const sourceComponents = (dashboard?.entries ?? []).filter(entry => entry.roles.includes('source'))
+  const sourceComponents = (dashboard?.entries ?? []).filter(entry =>
+    entry.roles.includes('source') && (entry.enabled || entry.packageName !== 'dsh-mnemon-source-mneko'))
   const layerOrder = new Map(layerIds.map((id, index) => [id, index]))
   const rank = (entry: MemoryPluginEntryView): number => layerOrder.get(layerOf(entry) ?? '') ?? layerIds.length
   const componentCards: ComponentCard[] = dashboard === null
