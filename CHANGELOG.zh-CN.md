@@ -6,6 +6,7 @@
 
 ## v1.0
 
+- [v1.0.1 · 恢复 DSH 升级后的记忆页](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.1) · 修复 DSH 0.3.0-rc.4 混用旧版协议包时记忆页无法加载的问题。运行时记忆可按需启用记忆空间内容检索，默认关闭。自动选择服务时，规则只剩一个候选就直接采用，不再为此创建空会话。
 - [v1.0.0 · 记忆系统接入 Mneko](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.0) · Mneko 作为内置 Source 加入记忆系统。桌面端桥接默认开启，启动失败时自动按关闭处理，并支持在 macOS、Windows 与 Linux 上一键安装和更新 Mneko 桌面端。官方 Source 与 Strategy 均已兼容 dsh-mnemon 1.x。
 
 ## v0.5
