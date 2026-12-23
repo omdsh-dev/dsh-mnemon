@@ -1,6 +1,6 @@
 {
   "name": "dsh-mnemon-source-mneko",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Mneko for DeepSeek Harness. Manage sessions across 80+ agents. Use authorized sessions as memory and pick up where you left off in any connected window.",
   "license": "MIT",
   "type": "module",
@@ -57,7 +57,7 @@
     "anser": "^2.3.5",
     "clsx": "^2.1.1",
     "diff": "^9.0.0",
-    "dsh-mnemon": "^1.0.0",
+    "dsh-mnemon": "^1.0.2",
     "immer": "^10.1.1",
     "jsdom": "^26.1.0",
     "katex": "^0.16.47",
