@@ -4,6 +4,10 @@
 
 This file summarizes each release. Full release notes and published artifacts are available on [GitHub Releases](https://github.com/omdsh-dev/dsh-mnemon/releases).
 
+## v1.0
+
+- [v1.0.0 · Mneko in the Memory System](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.0) · Mneko joins the Memory System as a built-in Source. The desktop bridge starts by default, falls back to off if it cannot start, and installs or updates the Mneko desktop app on macOS, Windows and Linux. Official Sources and Strategies accept dsh-mnemon 1.x.
+
 ## v0.5
 
 - [v0.5.73 · Faster recall across memory spaces](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v0.5.73) · Mnemon Native now searches different memory spaces in parallel. Generated skill drafts handle punctuation in YAML metadata, and delegated tasks can return valid JSON objects encoded as strings.
