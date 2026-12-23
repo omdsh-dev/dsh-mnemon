@@ -150,6 +150,8 @@ function resolveDocuments(value: DocumentsConfig | undefined): SharedResolvedCon
 function resolveRuntimeMemory(value: RuntimeMemoryConfig | undefined): SharedResolvedConfig['runtimeMemory'] {
   const bm25Recall = value?.bm25Recall ?? false
   if (typeof bm25Recall !== 'boolean') throw new Error('dsh-mnemon: Runtime bm25Recall must be a boolean')
+  const contentPrefetch = value?.contentPrefetch ?? false
+  if (typeof contentPrefetch !== 'boolean') throw new Error('dsh-mnemon: Runtime contentPrefetch must be a boolean')
   const indexPush = value?.indexPush ?? false
   if (typeof indexPush !== 'boolean') throw new Error('dsh-mnemon: Runtime indexPush must be a boolean')
   const deferLowPriority = value?.deferLowPriority ?? false
@@ -164,6 +166,7 @@ function resolveRuntimeMemory(value: RuntimeMemoryConfig | undefined): SharedRes
     capture: RuntimeCaptureSchema(value?.capture ?? { mode: DEFAULT_RUNTIME_CAPTURE_MODE }),
     bm25Recall,
     indexPush,
+    contentPrefetch,
     deferLowPriority,
     inheritToSubagents,
     snapshotRefresh,

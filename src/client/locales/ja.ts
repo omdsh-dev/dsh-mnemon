@@ -403,6 +403,8 @@ export const coreJa: Record<CoreMnemonKey, string> = {
   'config.runtimeBm25RecallHint': 'ターンごとに作業メモリとドキュメントのタイトルを照合します。ユーザープロファイルとピン留め項目は常に表示されます。',
   'config.runtimeIndexPush': 'メモリスペースとドキュメントの索引をプッシュ（実験的）',
   'config.runtimeIndexPushLabel': 'メモリスペースとドキュメントの索引をプッシュ',
+  'config.runtimeContentPrefetch': 'メモリスペースの内容を自動検索',
+  'config.runtimeContentPrefetchHint': '各ターンでメッセージのテキストを許可されたプロバイダーに送信し、関連する記憶を最大2件引用します。リモートサービスは有料の場合があります。待ち時間は最大1秒です。',
   'config.runtimeIndexPushHint': 'ステップ 1 でメモリスペースの説明とドキュメント要約を照合し、本文ではなく軽量な索引のみを渡します。',
   'config.runtimeUserScopeTitle': 'ユーザープロファイルの範囲',
   'config.runtimeInheritance': 'ランタイムメモリをサブエージェントに自動共有',

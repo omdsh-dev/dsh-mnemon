@@ -156,6 +156,9 @@ export function RuntimeSettings(props: ShippedSettingsServices & { page: MemoryC
   const bm25 = useLive(configured?.bm25Recall === true, async value => {
     await scope.mutate([{ op: 'set', path: ['runtimeMemory', 'bm25Recall'], value }])
   })
+  const prefetch = useLive(configured?.contentPrefetch === true, async value => {
+    await scope.mutate([{ op: 'set', path: ['runtimeMemory', 'contentPrefetch'], value }])
+  })
   const indexPush = useLive(configured?.indexPush === true, async value => {
     await scope.mutate([{ op: 'set', path: ['runtimeMemory', 'indexPush'], value }])
   })
@@ -217,9 +220,12 @@ export function RuntimeSettings(props: ShippedSettingsServices & { page: MemoryC
           <ToggleRow id="mnemon-runtime-index-push" label={t('config.runtimeIndexPushLabel')} ariaLabel={t('config.runtimeIndexPush')}
             badge={<Tag tone="info">{t('board.experimental')}</Tag>}
             hint={t('config.runtimeIndexPushHint')} checked={indexPush.value} disabled={disabled} onChange={indexPush.set} />
+          <ToggleRow id="mnemon-runtime-content-prefetch" label={t('config.runtimeContentPrefetch')}
+            badge={<Tag tone="info">{t('board.experimental')}</Tag>}
+            hint={t('config.runtimeContentPrefetchHint')} checked={prefetch.value} disabled={disabled} onChange={prefetch.set} />
         </div>
       </div>
-      <WriteFailure error={profile.failed ?? snapshotRefresh.failed ?? inheritance.failed ?? deferred.failed ?? bm25.failed ?? indexPush.failed} t={t} />
+      <WriteFailure error={profile.failed ?? snapshotRefresh.failed ?? inheritance.failed ?? deferred.failed ?? bm25.failed ?? indexPush.failed ?? prefetch.failed} t={t} />
     </section>
     <RuntimeCaptureSettings scope={scope} saved={configured?.capture} disabled={disabled} t={t} />
     <section className={css.panelSection} data-settings-section="limits" aria-labelledby="mnemon-runtime-limits">

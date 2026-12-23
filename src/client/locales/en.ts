@@ -403,6 +403,8 @@ export const coreEn: Record<CoreMnemonKey, string> = {
   'config.runtimeBm25RecallHint': 'Match working memories and Document titles to each turn; user profile and pinned items stay visible.',
   'config.runtimeIndexPush': 'Push Memory Space and Document indexes (experimental)',
   'config.runtimeIndexPushLabel': 'Push Memory Space and Document indexes',
+  'config.runtimeContentPrefetch': 'Search Memory Space contents automatically',
+  'config.runtimeContentPrefetchHint': 'Send your message text to eligible space providers each turn and include up to two relevant memories. Remote providers may charge fees. Waits up to one second.',
   'config.runtimeIndexPushHint': 'Match Memory Space descriptions and Document summaries on step 1; pushes compact indexes only, never full bodies.',
   'config.runtimeUserScopeTitle': 'User profile scope',
   'config.runtimeInheritance': 'Automatically share Runtime memory with subagents',

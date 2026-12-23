@@ -148,7 +148,7 @@ export class MemoryExecutions {
   }
 }
 
-async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+export async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted()
   const aborted = deferred<never>()
   const abort = () => aborted.reject(signal.reason)

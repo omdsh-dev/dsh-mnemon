@@ -157,11 +157,12 @@ describe('Mnemon settings bridge', () => {
     } as unknown as HostSettingsService
     const handler = createSettingsHandler(settings)
     const recall = { op: 'set', path: ['runtimeMemory', 'bm25Recall'], value: true }
+    const prefetch = { op: 'set', path: ['runtimeMemory', 'contentPrefetch'], value: true }
     const indexPush = { op: 'set', path: ['runtimeMemory', 'indexPush'], value: true }
     const snapshotRefresh = { op: 'set', path: ['runtimeMemory', 'snapshotRefresh'], value: 'session-start' }
     const capacity = { op: 'set', path: ['runtimeMemory', 'userLimitBytes'], value: 8192 }
     const capture = { op: 'set', path: ['runtimeMemory', 'capture'], value: { mode: 'custom', instructions: 'Only explicit conventions.' } }
-    const ops = [recall, indexPush, snapshotRefresh, capacity, capture]
+    const ops = [recall, indexPush, prefetch, snapshotRefresh, capacity, capture]
 
     await expect(handler('mutate', { ops, expectedRevision: 3 })).resolves.toMatchObject({ ok: true })
     expect(mutate).toHaveBeenCalledWith('mnemon', ops, 3)
@@ -170,6 +171,7 @@ describe('Mnemon settings bridge', () => {
       { ...recall, value: null },
       { ...indexPush, value: 'true' },
       { ...indexPush, value: null },
+      { ...prefetch, value: 'true' },
       { ...snapshotRefresh, value: 'never' },
       { ...snapshotRefresh, value: null },
       { ...capacity, value: 0 },

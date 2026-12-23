@@ -403,6 +403,8 @@ export const coreEs: Record<CoreMnemonKey, string> = {
   'config.runtimeBm25RecallHint': 'Ajusta las memorias de trabajo y los títulos de Documentos a cada turno; el perfil de usuario y los elementos fijados siguen visibles.',
   'config.runtimeIndexPush': 'Enviar índices de Espacios de memoria y Documentos (experimental)',
   'config.runtimeIndexPushLabel': 'Enviar índices de Espacios de memoria y Documentos',
+  'config.runtimeContentPrefetch': 'Buscar automáticamente en los espacios de memoria',
+  'config.runtimeContentPrefetchHint': 'En cada turno envía tu texto a los proveedores autorizados e incluye hasta dos recuerdos relevantes. Los servicios remotos pueden tener coste. Espera hasta un segundo.',
   'config.runtimeIndexPushHint': 'Coincide descripciones de Espacios de memoria y resúmenes de Documentos en el paso 1; solo envía índices compactos, nunca textos completos.',
   'config.runtimeUserScopeTitle': 'Ámbito del perfil de usuario',
   'config.runtimeInheritance': 'Compartir automáticamente Memoria de ejecución con subagentes',

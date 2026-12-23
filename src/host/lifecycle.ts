@@ -38,7 +38,7 @@ import type { AssistantMessageText, IdleReviewGlobalDeferReason, LifecycleAgentS
 import type { PreparedMemoryPlacement } from 'dsh-mnemon-source-memory-spaces/contracts'
 import { agentScope, type MnemonAgentRuntimeSource } from './runtime.ts'
 import { createPluginMessage, isMnemonMessageSource, MNEMON_PLUGIN_SOURCE } from './plugin-message.ts'
-import { bm25View, readBm25RecallState } from './bm25-recall.ts'
+import { prefetchSpaceContent, recallView, readBm25RecallState } from './bm25-recall.ts'
 import { hasVisibleMnemonMessage, prepareMemorySnapshot, runtimeSnapshotRanges, type MemorySnapshotOptions } from './memory-snapshot.ts'
 import type { MemoryWake } from '../core/contracts/index.ts'
 import { memorySnapshotState, retainsSnapshotEntries } from './memory-snapshot-state.ts'
@@ -410,9 +410,9 @@ class MnemonAgentLifecycle {
       return decision
     }
     if (!this.disposed && openAgentTurn(this.agent) === payload.turn) await this.memoryTurn?.begin(payload.turn, payload.signal)
-    const view = this.memoryTurn?.current?.context.view
-    const experiment = this.config.lifecycleEnabled && (this.config.runtimeMemory.bm25Recall || this.config.runtimeMemory.indexPush) && !this.memoryTurn?.excluded
-      ? bm25View(view) : undefined
+    const pinned = this.memoryTurn?.current
+    const experiment = this.config.lifecycleEnabled && !this.memoryTurn?.excluded
+      ? recallView(pinned?.context.view, this.config) : undefined
     if (experiment !== undefined && this.recallCheckpoint === undefined) {
       const latest = findSessionEvent(this.agent.session, event => event.type === 'step/start'
         || event.type === 'compaction/end' && event.data.error === undefined)
@@ -424,6 +424,10 @@ class MnemonAgentLifecycle {
       ? decision.messages.filter(message => message.source.kind === 'user')
         .flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : [])).join('\n')
       : undefined
+    if (pinned && experiment?.prefetch && query) {
+      await prefetchSpaceContent(pinned, experiment.prefetch, query, payload.signal)
+      if (payload.signal.aborted || this.disposed || this.memoryTurn?.current !== pinned || this.memoryTurn.excluded) return decision
+    }
     const checkpointSnapshots = deferRetirement || this.config.runtimeMemory.snapshotRefresh === 'session-start'
     if (checkpointSnapshots && this.snapshotCheckpoint === undefined) {
       const latest = findSessionEvent(this.agent.session, event => {
@@ -602,7 +606,7 @@ class MnemonAgentLifecycle {
       if (this.activeSnapshot !== active || active.signal.aborted || step?.turn !== active.turn || step.step !== active.step) return
       try {
         const pinnedView = this.memoryTurn?.current?.context.view
-        const pinnedRecall = (this.config.runtimeMemory.bm25Recall || this.config.runtimeMemory.indexPush) ? bm25View(pinnedView) : undefined
+        const pinnedRecall = recallView(pinnedView, this.config)
         const pinned = memorySnapshotState(pinnedRecall?.view ?? pinnedView, this.config.runtimeMemory.snapshotRefresh, this.agent)
         const currentState = authority?.state
         const authorized = pinned !== undefined && currentState?.boundary === pinned.boundary
