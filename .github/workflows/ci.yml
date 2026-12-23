@@ -223,6 +223,6 @@ jobs:
       - name: Verify packed and independently installed plugins
         env:
           MNEMON_PLUGIN_VERIFY_CONCURRENCY: '2'
-          MNEMON_PLUGIN_UPGRADE_BASE: ${{ matrix.dsh == '0.3.0-rc.4' && '1.0.0' || matrix.dsh == '0.3.0-alpha.1' && 'none' || ((matrix.dsh == '0.2.2-rc.2' || matrix.dsh == '0.2.2-rc.5') && '0.5.43' || '0.5.29') }}
+          MNEMON_PLUGIN_UPGRADE_BASE: ${{ matrix.dsh == '0.3.0-rc.4' && '0.5.72' || matrix.dsh == '0.3.0-alpha.1' && 'none' || ((matrix.dsh == '0.2.2-rc.2' || matrix.dsh == '0.2.2-rc.5') && '0.5.43' || '0.5.29') }}
           MNEMON_E2E_DSH: ${{ steps.installed_dsh.outputs.binary }}
         run: pnpm run verify:plugins
