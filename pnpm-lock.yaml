@@ -51,7 +51,7 @@ importers:
         specifier: 0.5.44
         version: link:plugins/dsh-mnemon-source-memory-spaces
       dsh-mnemon-source-mneko:
-        specifier: 0.1.1
+        specifier: 0.1.2
         version: link:plugins/dsh-mnemon-source-mneko
       dsh-mnemon-source-runtime:
         specifier: 0.5.31
@@ -771,7 +771,7 @@ importers:
         specifier: ^9.0.0
         version: 9.0.0
       dsh-mnemon:
-        specifier: ^1.0.0
+        specifier: ^1.0.2
         version: link:../..
       immer:
         specifier: ^10.1.1
