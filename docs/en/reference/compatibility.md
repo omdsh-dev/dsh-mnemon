@@ -6,7 +6,7 @@ The Starter pins a tested combination of official plugins. The table records ver
 
 | Component | Baseline | What is verified |
 |---|---|---|
-| DSH 0.3.0 preview CI host | `0.3.0-alpha.1` | Installed-Host suite, packed Starter activation, Headless, Web (standard and PTC), and live WebUI verified on Node 24. DSH 0.3.0 requires Node `^24.22.3 \|\| >=26.13.1`. |
+| DSH 0.3.0 preview CI hosts | `0.3.0-alpha.1`, `0.3.0-rc.4` | Installed-Host suite, packed Starter activation, Headless, Web (standard and PTC), and live WebUI verified on Node 24. DSH 0.3.0 requires Node `^24.22.3 \|\| >=26.13.1`. |
 | DSH 0.2.2 CI hosts | `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.5` | Installed-Host suites run on Node 24.22.2. DSH 0.2.2 requires Node >=24.9.0. |
 | DSH 0.2.2 release checks | `0.2.2-rc.3`, `0.2.2-rc.4` | v0.5.48 verified Web installation, upgrade and data retention on both versions and ran the installed-Host suite on rc.4. |
 | Inspected DSH source snapshot | `fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159` | Separate Node 24 verification against the unmodified source build, including live-model WebUI tasks. This identifies one master commit, not every source build or alpha. |
@@ -17,7 +17,7 @@ The Starter pins a tested combination of official plugins. The table records ver
 | Mnemon Native CLI | `0.2.9` (`0.2.15+` recommended on Windows; embedding model checks require `0.2.13+`) | Opt-in tests against a real CLI and disposable data; install the CLI separately. Older versions retain their other commands, but Test status asks for an upgrade because their availability fields only establish provider reachability; older Windows `0.2.9` native binaries can crash on startup with `0xC0000005` (`3221225477`), so upgrade with `npm install -g @mnemon-dev/mnemon@latest` or `pnpm add -g @mnemon-dev/mnemon@latest` |
 | Third-party Providers | Adapter contracts and fixtures | Does not establish live cloud-account conformance or upstream availability |
 
-For the 0.2.2 line, use an officially published release candidate listed above. For the upcoming 0.3.0 line, `0.3.0-alpha.1` is verified in CI alongside the 0.2.2 RCs; older 0.2.x alpha builds remain unsupported. The broad manifest range is an installation gate, not a promise that every intermediate prerelease works without verification.
+For the 0.2.2 line, use an officially published release candidate listed above. CI also checks `0.3.0-alpha.1` and `0.3.0-rc.4`. Older 0.2.x alpha builds remain unsupported. The broad manifest range is an installation gate, not a promise that every intermediate prerelease works without verification.
 
 DSH 0.2.1-rc.3 and later targets fetch the official API-key model directory over the network. The task Agent model selector allows that Provider up to six seconds, covering DSH's default five-second request budget; other Providers retain their three-second bound. This changes directory loading only, not model selection, inference timeouts or saved configuration.
 
@@ -44,6 +44,10 @@ Installing for the first time? How DSH chooses the registry, and why its result 
 | `0.1.5-rc.1` to `0.1.7-alpha.1` | `0.5.16` |
 
 What those hosts needed is kept under [Older DSH hosts](#older-dsh-hosts). How each release was verified, and the earlier Headless and WebUI records that remain historical evidence, are under [Verification and evidence](#verification-and-evidence).
+
+### DSH 0.3.0-rc.4
+
+If the Memory page stays at “Mnemon is not ready” after a Host upgrade while the Agent can still use memory tools, update the Starter and restart the Host. An existing profile may still load an older Typert protocol package. Mnemon supplies both Cordis root access conventions when registering its remote service, keeping the page endpoints, remote reads and existing write permissions intact. You can keep your installed dependencies and memory store.
 
 ### Published DSH 0.3.0-alpha.1
 
