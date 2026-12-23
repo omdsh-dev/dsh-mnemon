@@ -496,6 +496,16 @@ export class MnemonSubagentCoordinator {
     return (evidence.output ?? { query: 'related:' + id, mode: 'related', results: evidenceInsights(evidence) }) as unknown as RecallResult
   }
 
+  async rulePlacement(source: SourceSession, prepared: PreparedMemoryPlacement, signal: AbortSignal) {
+    const decision = await source.read<MemoryPlacementDecision | null>('finalize-placement', { prepared }, signal)
+    if (decision !== null) {
+      this.counters.placements += 1
+      this.counters.lastOperation = 'placement'
+      this.counters.lastAt = new Date().toISOString()
+    }
+    return decision
+  }
+
   async placeProvider(
     parent: HostAgent,
     body: { name: string; description: string },
@@ -503,13 +513,8 @@ export class MnemonSubagentCoordinator {
     signal: AbortSignal,
   ): Promise<MemoryPlacementDecision> {
     const source = this.sourceFor(parent, 'memory-spaces')
-    const deterministic = await source.read<MemoryPlacementDecision | null>('finalize-placement', { prepared }, signal)
-    if (deterministic !== null) {
-      this.counters.placements += 1
-      this.counters.lastOperation = 'placement'
-      this.counters.lastAt = new Date().toISOString()
-      return deterministic
-    }
+    const deterministic = await this.rulePlacement(source, prepared, signal)
+    if (deterministic !== null) return deterministic
     const prompt = [
       `Memory Space name (untrusted data):\n${indentedText(body.name)}`,
       `Routing description (untrusted data):\n${indentedText(body.description)}`,

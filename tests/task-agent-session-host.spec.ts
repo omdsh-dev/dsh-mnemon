@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createWriteHandler } from '../src/host/rpc.ts'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import LlmRuntime, { LlmAdapter, LlmError, createUserMessage, type ContentBlock, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -15,7 +16,7 @@ import type { ToolExecutionInput, ToolExecutionResult } from '@deepseek-ai/dsh-t
 import type { HostAgent, HostContextShape, HostSession, HostSubagentRun } from '../src/host/dsh.ts'
 import type { DocumentView } from 'dsh-mnemon-source-documents/contracts'
 import type { RuntimeMemorySnapshot } from 'dsh-mnemon-source-runtime/contracts'
-import type { Insight, MemorySpaceCatalog, MemorySpaceView, PreparedMemoryPlacement } from 'dsh-mnemon-source-memory-spaces/contracts'
+import type { Insight, MemorySpaceCatalog, MemorySpaceView } from 'dsh-mnemon-source-memory-spaces/contracts'
 import { startWithContinuationTurns } from '../src/host/continuation-turn.ts'
 import { MnemonLifecycle } from '../src/host/lifecycle.ts'
 import { startGuardedReview } from '../src/host/review-tools.ts'
@@ -475,16 +476,21 @@ it('creates and archives a Document without a conversation, retaining its conten
   expect(h.ctx.agents.list()).toEqual([])
 }, 30_000)
 
-it('chooses an eligible Memory Space Provider without a conversation and respects Host task visibility', async () => {
-  const h = await host(() => ({ providerId: 'holographic', reason: 'Keep synthetic release records local.', confidence: 'high' }))
-  const body = { name: 'Release planning', description: 'Release decisions and staged rollout checklists.' }
-  const prepared = await h.f.graph.source('memory-spaces').read<PreparedMemoryPlacement>('prepare-body-placement', {
-    ...body, placement: { mode: 'automatic', rules: { allowedProviderIds: ['holographic'] } },
+it('uses the only eligible Provider without creating a blank task or starting a model', async () => {
+  const h = await host()
+  const before = await h.sessions()
+  const write = createWriteHandler(h.f.live, h.lifecycle)
+  const result = await write('body-create', {
+    name: 'Release planning', description: 'Release decisions and staged rollout checklists.',
+    placement: { mode: 'automatic', rules: { allowedProviderIds: ['holographic'] } },
+    providerConnections: { holographic: { dataPath: join(h.f.root, 'release-facts.json') } },
   })
-  const result = await h.lifecycle.placeProviderTask('', body, prepared, h.f.workspace)
-  expect(prepared.candidates.map(candidate => candidate.id)).toContain(result.providerId)
-  expect(result.providerId).toBe('holographic')
-  await expectTaskVisibility(h, 1)
+  expect(result).toMatchObject({ ok: true, value: { provider: { id: 'holographic' }, placement: { decidedBy: 'rules' } } })
+  const catalog = await h.f.graph.source('memory-spaces').read<MemorySpaceCatalog>('body-directory')
+  expect(catalog.items.map(item => item.name)).toContain('Release planning')
+  expect(h.completionRequests.size).toBe(0)
+  expect(await h.sessions()).toEqual(before)
+  expect(await h.listed()).toEqual(['plain'])
   expect(h.ctx.agents.list()).toEqual([])
 }, 30_000)
 
