@@ -403,6 +403,8 @@ export const coreDe: Record<CoreMnemonKey, string> = {
   'config.runtimeBm25RecallHint': 'Gleicht Arbeitsgedächtnis und Dokumenttitel mit jeder Runde ab; Benutzerprofil und angeheftete Einträge bleiben sichtbar.',
   'config.runtimeIndexPush': 'Indizes für Speicherbereiche und Dokumente senden (experimentell)',
   'config.runtimeIndexPushLabel': 'Indizes für Speicherbereiche und Dokumente senden',
+  'config.runtimeContentPrefetch': 'Speicherbereiche automatisch durchsuchen',
+  'config.runtimeContentPrefetchHint': 'Sendet den Nachrichtentext bei jeder Runde an zugelassene Anbieter und fügt bis zu zwei passende Erinnerungen ein. Externe Anbieter können Gebühren erheben. Wartezeit bis zu einer Sekunde.',
   'config.runtimeIndexPushHint': 'Gleicht Beschreibungen von Speicherbereichen und Dokumentzusammenfassungen in Schritt 1 ab; sendet nur kompakte Indizes, niemals Volltexte.',
   'config.runtimeUserScopeTitle': 'Geltungsbereich des Benutzerprofils',
   'config.runtimeInheritance': 'Laufzeitspeicher automatisch mit Subagents teilen',

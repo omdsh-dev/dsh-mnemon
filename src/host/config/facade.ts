@@ -450,7 +450,7 @@ const INTERACTION_PATHS: string[][] = [
 
 const UI_FIELDS = ['turnBar', 'saveAction']
 const SKILLS_FIELDS = [...Object.keys(DEFAULT_SKILLS_CONFIG), 'dshHome', 'agentsHome', 'skillRoots']
-const RUNTIME_MEMORY_FIELDS = ['capture', 'bm25Recall', 'indexPush', 'deferLowPriority', 'inheritToSubagents', 'snapshotRefresh', 'memoryLimitBytes', 'userLimitBytes', 'maintenanceMaxTokens']
+const RUNTIME_MEMORY_FIELDS = ['capture', 'bm25Recall', 'indexPush', 'contentPrefetch', 'deferLowPriority', 'inheritToSubagents', 'snapshotRefresh', 'memoryLimitBytes', 'userLimitBytes', 'maintenanceMaxTokens']
 const MEMORY_LAYER_ID = /^[a-z][a-z0-9-]{0,127}$/u
 
 function assertSupportedNamespace(namespace: string): string {

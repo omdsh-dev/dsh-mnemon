@@ -121,6 +121,7 @@ mnemon:
 | `runtimeMemory.userLimitBytes` | `4096` | 1–1048576 bytes | UTF-8 byte limit for the complete `USER.md` projection |
 | `runtimeMemory.bm25Recall` | `false` | boolean | Experimental automatic matching of working memories and project Document titles in Layered conversations |
 | `runtimeMemory.indexPush` | `false` | boolean | Experimental first-step index push for Memory Space names/descriptions and Project Document summaries in Layered conversations |
+| `runtimeMemory.contentPrefetch` | `false` | boolean | Opt in to searching active Memory Space contents on the first step of each turn |
 | `runtimeMemory.snapshotRefresh` | `on-change` | `on-change` / `session-start` | Re-project Runtime snapshots on storage changes (`on-change`), or freeze an open conversation's initial snapshot (`session-start`) while new sessions and recall tools read live memory |
 | `runtimeMemory.maintenanceMaxTokens` | `8192` | 128–131072 tokens | Completion-token budget for Runtime migration and compaction workers; does not change Document archive or metadata-maintenance budgets |
 | `documents.limitBytes` | `10485760` | 1–104857600 bytes | Total UTF-8 byte limit for active Project Documents copies (default 10 MiB) |
@@ -237,6 +238,10 @@ This changes prompt delivery only: files, capacity accounting, management lists,
 An already delivered item is kept in the conversation without adding another copy. A correction or deletion marks an earlier reference as expired. After a successful DSH compaction, the next accepted step retires remaining raw blocks that contain obsolete matches. Scope or participation changes retire earlier results before the next model request. Disabling the option returns to eager Runtime projection. This setting affects model delivery in the main conversation. Files and explicit Source tools retain their normal formats and authority.
 
 **Push Memory Space and Document indexes (experimental)** controls `runtimeMemory.indexPush` (default `false`). When enabled in a Layered conversation, step 1 runs the same local BM25 matcher over active authorized Memory Space names and descriptions (`memoryBodyId`) as well as active Project Document titles and descriptions or short excerpts (`documentId`), appending a bounded index block (at most 5 entries and 1,600 characters combined, or omitted when nothing matches) without fetching remote space content or full document bodies. It reuses the same per-session deduplication, edit/delete invalidation, append-only prefix preservation, compaction exclusion, and post-compaction View revalidation as `runtimeMemory.bm25Recall`, and can be enabled independently or together with it.
+
+**Search Memory Space contents automatically (experimental)** maps to `runtimeMemory.contentPrefetch`. It defaults to off and works independently of index push and local BM25. When enabled, the Layered strategy uses up to the first 512 characters of the current user text on the first step of each main conversation turn. Only active Memory Spaces authorized for automatic recall in the current View participate. **Remote providers receive the query text and may charge for searches.** Manual-only spaces are excluded.
+
+One lookup per turn waits up to one second. At most two relevant excerpts of up to 400 characters each share the existing five-item, 1,600-character limit. A miss, timeout or provider failure leaves the conversation running. Repeated excerpts are suppressed and withdrawing access removes earlier excerpts on the next request. Manual recall keeps its full budget.
 
 <a id="snapshot-compaction"></a>
 

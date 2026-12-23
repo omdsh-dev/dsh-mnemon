@@ -121,6 +121,7 @@ mnemon:
 | `runtimeMemory.userLimitBytes` | `4096` | 1–1048576 字节 | 完整 `USER.md` 投影的 UTF-8 字节上限 |
 | `runtimeMemory.bm25Recall` | `false` | 布尔 | 在 Layered 主对话实验性地匹配工作记忆和项目文档标题 |
 | `runtimeMemory.indexPush` | `false` | 布尔 | 在 Layered 主对话首步实验性地推送记忆空间名称/说明与项目档案摘要的轻量索引 |
+| `runtimeMemory.contentPrefetch` | `false` | 布尔 | 每轮首步可选检索当前授权的记忆空间内容 |
 | `runtimeMemory.snapshotRefresh` | `on-change` | `on-change` / `session-start` | 记忆变化时在已打开会话的下一轮重新投影（`on-change`），或会话开始后冻结初始快照以保持缓存稳定（`session-start`），新会话与召回工具仍实时读取最新记忆 |
 | `runtimeMemory.maintenanceMaxTokens` | `8192` | 128–131072 tokens | Runtime 迁移与压缩 worker 的完成 token 预算；不改变项目档案归档与元信息维护预算 |
 | `documents.limitBytes` | `10485760` | 1–104857600 字节 | 项目档案活跃副本的总 UTF-8 字节上限（默认 10 MiB） |
@@ -237,6 +238,10 @@ mnemon:
 当前会话中已交付的条目会去重。更正或删除时标记旧引用失效。DSH 成功压缩后，下一次被接受的模型步骤会清理仍保留且含过期命中的原始检索块。作用域和参与权限变化时，在下次模型请求前清理旧结果。关闭该选项后恢复直接 Runtime 投影。选项作用于主对话的上下文投递，文件及显式工具沿用现有格式和权限。
 
 **推送记忆空间与档案索引（实验）**开关对应 `runtimeMemory.indexPush`（默认关闭）。开启后，Layered 主对话在每轮首步复用同一套本地 BM25 匹配流程，对当前 View 授权的活跃记忆空间名称/说明（携带 `memoryBodyId`）与活跃项目档案标题/描述或短摘要（携带 `documentId`）追加有界轻量索引（合计最多 5 条、1,600 字符，无命中不追加），不自动拉取远端空间记忆或档案正文。该能力沿用与 `runtimeMemory.bm25Recall` 相同的会话内去重、更正/删除失效标记、append-only 前缀缓存保持、压缩摘要剔除及压缩后按 View 重校验语义，可独立开启，也可与 `runtimeMemory.bm25Recall` 组合使用。
+
+**自动检索记忆空间内容（实验）**对应 `runtimeMemory.contentPrefetch`，默认关闭，与索引推送和本地 BM25 开关独立。开启后，分层策略在主对话每轮首步将本轮用户文本的前 512 个字符作为查询，交给当前 View 允许自动检索的活跃记忆空间。**远程 Provider 会收到查询文本，可能产生费用。** 只允许手动检索的空间不会参与。
+
+每轮最多发起一次检索，等待最多 1 秒。最多引用 2 条相关内容，每条最多 400 个字符，与其他检索结果共用 5 条、1,600 字符的上限。无有效命中、超时或服务不可用时照常对话。重复内容不再追加，收回空间权限后，下轮请求会移除此前的引用。手动检索次数不受影响。
 
 <a id="snapshot-compaction"></a>
 

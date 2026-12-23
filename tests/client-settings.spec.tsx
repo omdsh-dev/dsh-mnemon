@@ -1176,6 +1176,17 @@ describe('MnemonSettingsCard', () => {
     expect(checked(toggle)).toBe(true)
   })
 
+  it('opts in to automatic provider queries independently of catalog indexes', async () => {
+    const mutate = vi.fn(async () => {})
+    const scope = liveSettingsScope<Config>(readySnapshot({ runtimeMemory: { indexPush: true } }), mutate)
+    render(runtime(scope))
+    const toggle = screen.getByRole('switch', { name: '自动检索记忆空间内容' })
+    expect(checked(toggle)).toBe(false)
+    expect(screen.getByText(/远程服务可能收费/)).toBeTruthy()
+    fireEvent.click(toggle)
+    await waitFor(() => expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['runtimeMemory', 'contentPrefetch'], value: true }]))
+  })
+
   it('defaults experimental index push off and saves only its setting (issue 701)', async () => {
     const mutate = vi.fn(async () => {})
     const scope = liveSettingsScope<Config>(readySnapshot({ runtimeMemory: { bm25Recall: true } }), mutate)

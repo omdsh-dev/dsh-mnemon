@@ -401,6 +401,8 @@ export const zh = {
   'config.runtimeBm25RecallHint': '按本轮内容匹配工作记忆与档案标题；用户画像与置顶记忆始终可见。',
   'config.runtimeIndexPush': '推送记忆空间与档案索引（实验）',
   'config.runtimeIndexPushLabel': '推送记忆空间与档案索引',
+  'config.runtimeContentPrefetch': '自动检索记忆空间内容',
+  'config.runtimeContentPrefetchHint': '每轮将你的消息文本发给当前允许检索的空间服务，最多引用 2 条相关记忆。远程服务可能收费，最多等待 1 秒。',
   'config.runtimeIndexPushHint': '每轮首步按内容匹配记忆空间说明与档案摘要，仅推轻量索引，不自动拉取正文。',
   'config.runtimeUserScopeTitle': '用户画像范围',
   'config.runtimeInheritance': '子 Agent 自动继承 Runtime 记忆',

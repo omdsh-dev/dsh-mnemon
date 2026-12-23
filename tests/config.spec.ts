@@ -275,6 +275,7 @@ describe('Mnemon config and resolution', () => {
       capture: { mode: 'concise' },
       bm25Recall: false,
       indexPush: false,
+      contentPrefetch: false,
       deferLowPriority: false,
       inheritToSubagents: false,
       snapshotRefresh: 'on-change',
@@ -296,6 +297,9 @@ describe('Mnemon config and resolution', () => {
   })
 
   it('requires an explicit boolean to enable experimental index push (issue 701)', () => {
+    expect(resolveConfig({}).runtimeMemory.contentPrefetch).toBe(false)
+    expect(resolveConfig({ runtimeMemory: { contentPrefetch: true } }).runtimeMemory.contentPrefetch).toBe(true)
+    expect(() => resolveConfig({ runtimeMemory: { contentPrefetch: 'on' } } as never)).toThrow('contentPrefetch')
     expect(resolveConfig({}).runtimeMemory.indexPush).toBe(false)
     expect(resolveConfig({ runtimeMemory: { indexPush: false } }).runtimeMemory.indexPush).toBe(false)
     expect(Config({ runtimeMemory: { indexPush: true } }).runtimeMemory?.indexPush).toBe(true)

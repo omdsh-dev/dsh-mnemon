@@ -13,7 +13,8 @@ import * as runtime from 'dsh-mnemon-source-runtime'
 import * as scoped from 'dsh-mnemon-strategy-scoped'
 import * as lightContext from 'dsh-mnemon-strategy-light-context'
 import { expect, it, vi } from 'vitest'
-import type { ComposableMemoryView } from '../src/core/contracts/index.ts'
+import type { ComposableMemoryView, MemorySourceRuntime } from '../src/core/contracts/index.ts'
+import { prefetchSpaceContent, recallView } from '../src/host/bm25-recall.ts'
 import { memorySnapshotState } from '../src/host/memory-snapshot-state.ts'
 import type { HostContextShape } from '../src/host/dsh.ts'
 import { MnemonLifecycle } from '../src/host/lifecycle.ts'
@@ -457,6 +458,105 @@ it.each([
     expect(f.requests[18]!.text).toContain(pinned)
   } finally { await handle.dispose(); await f.close() }
 }, 20_000)
+
+function observeSpaceQueries(f: Awaited<ReturnType<typeof fixture>>) {
+  const source = f.graph.memoryComposition.current()!.sourceRuntime<Required<MemorySourceRuntime>>('source:mnemon-source-memory-spaces')!
+  return vi.spyOn(source, 'query')
+}
+
+it.each(['native', 'ptc'] as const)('prefetches only relevant granted space contents once per %s user turn (#736)', async mode => {
+  const f = await fixture(mode, true, { contentPrefetch: true }, supportsSnapshotCompaction)
+  const handle = await f.create()
+  try {
+    const spaces = f.graph.source('memory-spaces')
+    const space = await f.memorySpace()
+    const marker = 'Quartz deployments use the violet gateway.'
+    await spaces.mutate('remember', { memoryBodyId: space.id, content: marker, category: 'fact', source: 'external' })
+    const read = observeSpaceQueries(f)
+    const recalls = () => read.mock.calls.filter(([input]) => input.route.sourceRouteId === 'recall')
+    await f.turn(handle.agent, false, '继续')
+    expect(recalls()).toHaveLength(0)
+    await f.turn(handle.agent, false, 'Quartz')
+    expect(recalls()).toHaveLength(1)
+    expect(recalls()[0]![0].input).toMatchObject({ query: 'Quartz', limit: 2 })
+    const first = f.requests[3]!
+    expect(first.text).toContain(marker)
+    expect(first.text).toContain('Synthetic turn-view retained fact.')
+    expect(bm25Messages(first.messages)).toHaveLength(1)
+    await f.turn(handle.agent, false, 'Quartz')
+    expect(recalls()).toHaveLength(2)
+    expect(bm25Messages(f.requests[6]!.messages)).toHaveLength(1)
+    expect(f.requests[6]!.messages.slice(0, first.messages.length)).toEqual(first.messages)
+    await spaces.mutate('body-update', { memoryBodyId: space.id, active: false })
+    await f.turn(handle.agent, false, 'Quartz')
+    expect(f.requests[9]!.text).not.toContain(marker)
+    expect(recalls()).toHaveLength(2)
+  } finally { await handle.dispose(); await f.close() }
+}, 30_000)
+
+it('does not run the provider on behalf of a catalog-only or Mnemon-internal request', async () => {
+  for (const own of [false, true]) {
+    const f = await fixture('native', true, { indexPush: true, contentPrefetch: own })
+    const handle = await f.create()
+    try {
+      await f.memorySpace()
+      const read = observeSpaceQueries(f)
+      await f.turn(handle.agent, own, 'Quartz')
+      expect(read.mock.calls.some(([input]) => input.route.sourceRouteId === 'recall')).toBe(false)
+    } finally { await handle.dispose(); await f.close() }
+  }
+}, 30_000)
+
+it('keeps content prefetch optional on failure, timeout and withdrawn automatic recall', async () => {
+  const f = await fixture('native', true, { contentPrefetch: true, indexPush: true })
+  const handle = await f.create()
+  try {
+    const space = await f.memorySpace()
+    const marker = 'Quartz deployments require a canary release.'
+    await f.graph.source('memory-spaces').mutate('remember', { memoryBodyId: space.id, content: marker })
+    const read = observeSpaceQueries(f)
+    read.mockRejectedValueOnce(new Error('offline'))
+    await f.turn(handle.agent, false, 'Quartz')
+    expect(f.requests[0]!.text).not.toContain(marker)
+    let deadline: AbortSignal | undefined
+    read.mockImplementationOnce(({ signal }) => new Promise((_, reject) => {
+      deadline = signal
+      signal!.addEventListener('abort', () => reject(signal!.reason), { once: true })
+    }))
+    await f.turn(handle.agent, false, 'Quartz')
+    expect(deadline?.aborted).toBe(true)
+    expect(f.requests[3]!.text).not.toContain(marker)
+    await f.turn(handle.agent, false, 'Quartz')
+    expect(f.requests[6]!.text).toContain(marker)
+    const layers = f.config.memoryTopology.layers
+    const layer = layers['memory-spaces']!
+    const next = resolveConfig({ ...f.config, memoryTopology: { ...f.config.memoryTopology, layers: {
+      ...layers, 'memory-spaces': { ...layer, participation: { ...layer.participation, recall: 'manual' } },
+    } } })
+    f.live.swap(createRuntimeGraph(next, f.workspace, f.extensions))
+    await f.turn(handle.agent, false, 'Quartz')
+    for (const request of f.requests.slice(9)) expect(request.text).not.toContain(marker)
+  } finally { await handle.dispose(); await f.close() }
+}, 30_000)
+
+it('keeps both explicit recall attempts available after a bounded content prefetch', async () => {
+  const f = await fixture('native', true, { contentPrefetch: true })
+  try {
+    const space = await f.memorySpace()
+    const source = f.graph.source('memory-spaces')
+    await source.mutate('remember', { memoryBodyId: space.id, content: 'Quartz ' + 'canary '.repeat(80) })
+    const turns = f.graph.composableTurns
+    const context = await turns.beginTurn('manual-budget', { storage: f.config.storageScope, workspaceId: f.workspace })
+    const target = recallView(context.view, f.config)!.prefetch!
+    await prefetchSpaceContent({ context, graph: f.graph, turn: 1, release() {} }, target, 'Quartz', new AbortController().signal)
+    expect(target.hits).toHaveLength(1)
+    expect(target.hits[0]!.text).toHaveLength(400)
+    const search = async (query: string) => (await turns.executeRoute(context.turnId, target.routeId, { query })).output
+    for (const query of ['canary', 'rollout']) expect(await search(query)).not.toMatchObject({ notRun: true })
+    expect(await search('third query')).toMatchObject({ budgetExhausted: true })
+    turns.endTurn(context.turnId)
+  } finally { await f.close() }
+}, 30_000)
 
 it('pushes bounded Memory Space and Document summary indexes on step 1 without breaking prompt cache (issue 701)', async () => {
   const f = await fixture('native', true, { indexPush: true }, supportsSnapshotCompaction)
