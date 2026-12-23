@@ -695,7 +695,7 @@ describe('DSH Connection contract', () => {
     expect(routes.map(route => route.path)).toEqual([MNEMON_SETTINGS_CHANNEL])
   })
 
-  it('dispatches a namespaced Mnemon read through the released shared API contract', async () => {
+  it.each(['native', 'symbol-only'])('dispatches a namespaced Mnemon read with a %s Cordis root', async (mode) => {
     const context = new Context()
     context.provide('webServer', { register: () => () => {}, registerUpgrade: () => () => {} } as never)
     new TypertRegistry(context)
@@ -708,7 +708,11 @@ describe('DSH Connection contract', () => {
     new TypertGatewayService(context, { websocketHeartbeatIntervalMs: 2_000 })
     const read = vi.fn(async endpoint => ({ ok: true as const, value: { endpoint, healthy: true } }))
     const unavailable: HostRpcHandler = vi.fn(async () => ({ ok: false as const, error: { code: 'internal' as const, message: 'unused', details: {} } }))
-    new MnemonRemoteService(context, {
+    const owner = mode === 'native' ? context : context.extend({
+      [Symbol.for('cordis.root')]: context,
+      get root(): never { throw new Error('cannot get property "root" without inject') },
+    })
+    new MnemonRemoteService(owner, {
       read,
       activation: unavailable,
       write: unavailable,

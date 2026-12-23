@@ -42,7 +42,9 @@ function unknownSettingsEndpoint(endpoint: string): RpcResult<unknown> {
 
 export class MnemonRemoteService extends TypertRemoteService {
   constructor(ctx: Context, private readonly handlers: MnemonRemoteHandlers) {
-    super(ctx, 'mnemonRemote', { namespace: MNEMON_REMOTE_NAMESPACE })
+    const rootKey = Symbol.for('cordis.root')
+    const root = Reflect.get(ctx, rootKey) ?? ctx.root
+    super(ctx.extend({ root, [rootKey]: root }), 'mnemonRemote', { namespace: MNEMON_REMOTE_NAMESPACE })
   }
 
   @Remote('read')
