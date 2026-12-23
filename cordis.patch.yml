@@ -107,6 +107,5 @@
         - id: mnemon-strategy-scoped
           name: dsh-mnemon-strategy-scoped
           disabled: true
-        # Companion local Mneko bridge; enabled by default and fails closed when Mneko Desktop is unavailable.
         - id: mneko
           name: dsh-mneko

@@ -4,7 +4,7 @@ Official management-only Source plugin that adds **Memory System → Mneko** (`�
 
 ## Capabilities
 
-- **Opt-in bridge switch (`在 DSH 中使用 Mneko`).** `dsh-mneko` ships disabled by default in the Starter bundle so existing installations see zero runtime or prompt changes until enabled here.
+- **Desktop bridge (`在 DSH 中使用 Mneko`).** Starting with dsh-mnemon 1.0.2, the Starter enables the Mneko page and the `dsh-mneko` bridge by default only when the DSH host runs on macOS. Both default to off on Windows and Linux. Explicit profile settings take precedence.
 - **One-click local runtime onboarding.** When `dsh-mneko` is enabled and no local daemon is running, the page offers one-click startup (`启动本机 Mneko`) when a local binary is present, or one-click verified download and launch (`一键下载并启动本机运行时`) plus a link to standalone desktop releases (`https://github.com/mnemon-dev/mneko-release/releases`).
 - **Zero-friction model setup.** When local Mneko needs an LLM key and DeepSeek Harness already has `DEEPSEEK_API_KEY` configured, users can authorize copying that key over loopback in one click.
 - **Workspace & device topics.** Browse topics scoped to the active DSH workspace (`Workspace` / `当前工作区`) or across the device (`All` / `全部`), open a View directly in DSH's native Right Sidebar (`dsh-mneko:open`), or append a concise topic reference (`Cite` / `引用`) to the current conversation draft without auto-submitting.

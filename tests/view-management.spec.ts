@@ -54,6 +54,21 @@ describe('View configuration with the real pinned DSH Cordis Loader', () => {
     expect(f.treeWrite).not.toHaveBeenCalled()
   })
 
+  it('omits a disabled Mneko card on non-macOS hosts while keeping other Source cards', async () => {
+    const f = await fixture()
+    const mneko = await import('dsh-mnemon-source-mneko')
+    f.modules[mneko.name] = mneko
+    const rows = [...f.loader.entries()].map(entry => entry.options)
+    const toggle = async (disabled: boolean) => {
+      await f.loader.root.update([...rows, { id: 'mnemon-source-mneko', name: mneko.name, disabled }])
+      return (await f.management.catalog()).entries.map(entry => entry.packageName)
+    }
+    const disabled = await toggle(true)
+    expect(disabled).toContain('dsh-mnemon-source-runtime')
+    expect(disabled.includes(mneko.name)).toBe(process.platform === 'darwin')
+    expect(await toggle(false)).toContain(mneko.name)
+  })
+
   it('applies Source and Strategy activation through one graph transaction', async () => {
     const f = await fixture()
     await f.management.apply(f.config, scope(f), await request(f, {

@@ -60,7 +60,7 @@ Host 复制或统计 Source 的文件时（Mnemon Pack、Git 同步和状态页�
 | `dsh-mnemon-source-documents` | 受管 Markdown、索引、搜索、修订与归档 | 有界叙事封面与搜索 route |
 | `dsh-mnemon-source-memory-spaces` | 记忆空间目录、内部 Provider、能力与召回质量策略 | 有界持久证据封面与 recall/related route |
 | `dsh-mnemon-source-skills` | 以文件哈希为界的 DSH 技能文件夹；版本、进化账本、评测集、记录的对话与市场来源 | 无：只用于管理；技能经由 DSH 自带的 `skill` 工具进入模型 |
-| `dsh-mnemon-source-mneko` | 通过本机回环 `/mneko-rpc` 浏览主题并管理伴生桥接 `dsh-mneko` 的开关与接入 | 无：只用于管理；不向 View 贡献任何片段、route、action 或工具 |
+| `dsh-mnemon-source-mneko` | 通过本机回环 `/mneko-rpc` 浏览主题并管理 `dsh-mneko` 桥接。两者仅在 macOS 主机上默认开启，已有的显式配置优先。 | 无：只用于管理；不向 View 贡献任何片段、route、action 或工具 |
 | `dsh-mnemon-strategy-default-three-tier` | 不存储记忆 | 分层策略：选择三种角色，分配投影、route 与 action |
 | `dsh-mnemon-strategy-general` | 不存储记忆 | 可替代分层策略：在同一份预算内接入全部可用 Source，由模型决定路由 |
 

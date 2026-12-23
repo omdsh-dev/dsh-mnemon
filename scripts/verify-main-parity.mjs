@@ -52,7 +52,7 @@ function runDsh(args, { cwd = root, env = process.env, timeoutMs = 45_000 } = {}
 // Verify static cordis.patch.yml invariants first
 const bundledPatch = await readFile(join(root, 'cordis.patch.yml'), 'utf8')
 assert.match(bundledPatch, /- id: mnemon-source-mneko\n\s+name: dsh-mnemon-source-mneko\b/u, 'cordis.patch.yml must include mnemon-source-mneko')
-assert.match(bundledPatch, /- id: mneko\n\s+name: dsh-mneko\n\s+disabled: true\b/u, 'cordis.patch.yml must keep dsh-mneko disabled: true by default')
+assert.match(bundledPatch, /- id: mneko\n\s+name: dsh-mneko\b/u, 'cordis.patch.yml must include dsh-mneko')
 
 const llmRequests = []
 const llmServer = createServer(async (req, res) => {
@@ -76,7 +76,9 @@ const llmServer = createServer(async (req, res) => {
   res.end()
 })
 
+let mnekoRequests = 0
 const mockMnekod = createServer(async (req, res) => {
+  mnekoRequests++
   const url = new URL(req.url ?? '/', 'http://127.0.0.1')
   res.setHeader('content-type', 'application/json')
   if (url.pathname === '/api/v1/health') {
@@ -138,8 +140,8 @@ try {
   ].map(id => `- id: ${id}\n  disabled: true\n`).join('')
   const profilePatchPath = join(dshHome, 'profiles', 'headless', 'cordis.patch.yml')
 
-  // 1. Default mode parity (dsh-mneko stays disabled: true by default)
-  await writeFile(profilePatchPath, baseOverrides)
+  const bridgeOff = '- id: mneko\n  disabled: true\n'
+  await writeFile(profilePatchPath, baseOverrides + (process.platform === 'darwin' ? bridgeOff : ''))
   const defaultOut = await runDsh(['--profile', 'headless', 'Verify default-mode parity with main.'], { cwd: workspaceRoot, env })
   assert(defaultOut.stdout.includes(marker), 'Default-mode Headless turn did not complete')
   const defaultReq = llmRequests.find(req => Array.isArray(req.tools) && req.tools.length > 0)
@@ -151,11 +153,12 @@ try {
   assert.deepEqual(defaultMnekoTools, [], 'Default mode must expose zero mneko_* tools while dsh-mneko is disabled')
   const defaultSerialized = JSON.stringify([defaultReq.system, defaultReq.messages])
   assert(!defaultSerialized.includes('## Mneko'), 'Default mode must not include Mneko routing section')
-  assert(!defaultSerialized.includes(mnekoWakeText), 'Default mode must not contact or inject Mneko wake')
+  assert(!defaultSerialized.includes(mnekoWakeText), 'Mnemon-only mode must not inject Mneko wake')
+  assert.equal(mnekoRequests, 0, 'Disabled bridge must not contact Mneko')
 
   // 2. Companion mode (user enables dsh-mneko): single-context coordination prevents double catalog injection
   llmRequests.length = 0
-  await writeFile(profilePatchPath, baseOverrides + `- id: mneko\n  disabled: false\n  config:\n    runtimeFile: ${JSON.stringify(runtimeFile)}\n`)
+  await writeFile(profilePatchPath, baseOverrides + (process.platform === 'darwin' ? '' : '- id: mneko\n  disabled: false\n'))
   const mnekoOut = await runDsh(['--profile', 'headless', 'Verify Mneko single-context turn ownership.'], { cwd: workspaceRoot, env })
   assert(mnekoOut.stdout.includes(marker), 'Mneko-enabled Headless turn did not complete')
   const mnekoReq = llmRequests.find(req => Array.isArray(req.tools) && req.tools.length > 0)
@@ -169,9 +172,10 @@ try {
   assert(!mnekoSerialized.includes('[MNEMON]'), 'Single-context guard must withhold competing [MNEMON] guided reminder')
   assert(!mnekoSerialized.includes('MNEMON VIEW ROUTES'), 'Single-context guard must withhold competing Mnemon View snapshot')
 
-  // 3. Reversible disconnect (user disables dsh-mneko again): full main parity immediately restored
+  assert(mnekoRequests > 0)
+  mnekoRequests = 0
   llmRequests.length = 0
-  await writeFile(profilePatchPath, baseOverrides + '- id: mneko\n  disabled: true\n')
+  await writeFile(profilePatchPath, baseOverrides + bridgeOff)
   const restoredOut = await runDsh(['--profile', 'headless', 'Verify restoring default Mnemon mode.'], { cwd: workspaceRoot, env })
   assert(restoredOut.stdout.includes(marker), 'Restored Headless turn did not complete')
   const restoredReq = llmRequests.find(req => Array.isArray(req.tools) && req.tools.length > 0)
@@ -180,7 +184,8 @@ try {
   assert.deepEqual(restoredTools.filter(name => name.startsWith('mnemon_')), expectedMnemonWireOrder, 'Disabling dsh-mneko must restore exact Mnemon wire tool order')
   assert.deepEqual(restoredTools.filter(name => name.startsWith('mneko_')), [], 'Disabling dsh-mneko must remove mneko_* tools')
 
-  console.log('Default mode matches main parity 100%, and Mneko companion single-context coordination & reversibility passed.')
+  assert.equal(mnekoRequests, 0, 'Disabled bridge must not reconnect to Mneko')
+  console.log('Mnemon tool parity and Mneko bridge activation and disconnection passed.')
 } finally {
   await Promise.all([
     new Promise(done => llmServer.close(done)),
