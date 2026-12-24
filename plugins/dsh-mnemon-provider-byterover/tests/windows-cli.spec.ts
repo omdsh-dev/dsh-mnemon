@@ -21,7 +21,7 @@ function fixture(local = false, prefix = '') {
   mkdirSync(join(packageRoot, 'bin'), { recursive: true })
   writeFileSync(join(packageRoot, 'package.json'), JSON.stringify({ name: 'byterover-cli', bin: { brv: 'bin/run.js' } }))
   const launcher = join(packageRoot, 'bin', 'run.js')
-  writeFileSync(launcher, `const fs = require('node:fs'); const result = { args: process.argv.slice(2), electron: process.env.ELECTRON_RUN_AS_NODE, apiKey: process.env.BRV_API_KEY, cwd: process.cwd() }; fs.appendFileSync(${JSON.stringify(join(root, 'calls.jsonl'))}, JSON.stringify(result) + '\\n'); console.log(JSON.stringify(result))`)
+  writeFileSync(launcher, `const fs = require('node:fs'); const result = { args: process.argv.slice(2), electron: process.env.ELECTRON_RUN_AS_NODE, apiKey: process.env.BRV_API_KEY, cwd: process.cwd() }; fs.appendFileSync(${JSON.stringify(join(root, 'calls.jsonl'))}, JSON.stringify(result) + '\\n'); const output = result.args[0] === 'status' && result.args[1] === '--format' && result.args[2] === 'json' ? { command: 'status', data: result, success: true, timestamp: new Date().toISOString() } : result; console.log(JSON.stringify(output))`)
   const shimDirectory = local ? join(root, 'node_modules', '.bin') : root
   mkdirSync(shimDirectory, { recursive: true })
   const shim = join(shimDirectory, 'brv.cmd')
@@ -254,8 +254,13 @@ describe('Windows npm ByteRover launcher', () => {
     Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
     const { authority, body } = createMemorySpaceProviderFixture(descriptor, {}, { dataDir: f.root })
     const calls: Array<{ command: string; args: readonly string[] }> = []
-    const adapter = new ByteRoverProvider(authority, { process: async (command, args) => { calls.push({ command, args }); return { stdout: '', stderr: '', exitCode: 0 } } })
-    await adapter.status(body)
-    expect(calls[0]).toEqual({ command: 'brv', args: ['status'] })
+    const adapter = new ByteRoverProvider(authority, {
+      process: async (command, args) => {
+        calls.push({ command, args })
+        return { stdout: JSON.stringify({ command: 'status', data: { authStatus: 'not_logged_in' }, success: true }), stderr: '', exitCode: 0 }
+      },
+    })
+    await expect(adapter.status(body)).resolves.toEqual({ healthy: true })
+    expect(calls[0]).toEqual({ command: 'brv', args: ['status', '--format', 'json'] })
   })
 })

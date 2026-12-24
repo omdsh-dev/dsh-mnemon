@@ -1,13 +1,17 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemorySpaceProviderFixture, mountMemorySpaceProvider } from 'dsh-mnemon-source-memory-spaces/testing'
-import type { MemorySpaceAuthority, ProcessRunner } from 'dsh-mnemon-source-memory-spaces/provider-sdk'
+import { ProcessError, type MemorySpaceAuthority, type ProcessRunner } from 'dsh-mnemon-source-memory-spaces/provider-sdk'
 import module, { ByteRoverProvider, definition, descriptor } from '../src/index.ts'
 
 const temporaryDirectories: string[] = []
 afterEach(() => { for (const directory of temporaryDirectories.splice(0)) rmSync(directory, { recursive: true, force: true }) })
+
+function statusJson(payload: unknown): string {
+  return JSON.stringify(payload)
+}
 
 describe('standalone byterover data plane', () => {
   it('runs ByteRover through a shell-free scoped CLI boundary', async () => {
@@ -16,7 +20,18 @@ describe('standalone byterover data plane', () => {
     const calls: Array<{ command: string; args: readonly string[]; options: Parameters<ProcessRunner>[2] }> = []
     const process = vi.fn<ProcessRunner>(async (command, args, options) => {
       calls.push({ command, args, options })
-      if (args[0] === 'status') return { stdout: 'ByteRover ready', stderr: '', exitCode: 0 }
+      if (args[0] === 'status' && args[1] === '--format' && args[2] === 'json') {
+        return {
+          stdout: statusJson({
+            command: 'status',
+            data: { authStatus: 'logged_in', contextTreeStatus: 'no_changes', cliVersion: '3.16.1' },
+            success: true,
+            timestamp: '2026-12-24T22:00:00.000Z',
+          }),
+          stderr: '',
+          exitCode: 0,
+        }
+      }
       if (args[0] === 'query') return { stdout: 'Past context: use a staged rollout before production deployment.', stderr: '', exitCode: 0 }
       if (args[0] === 'curate') return { stdout: 'Curated', stderr: '', exitCode: 0 }
       return { stdout: '', stderr: 'unknown', exitCode: 1 }
@@ -31,12 +46,12 @@ describe('standalone byterover data plane', () => {
     await expect(provider.status(body)).resolves.toEqual({ healthy: true })
     await expect(provider.status(body)).resolves.toEqual({ healthy: true })
     expect(calls.filter(call => call.args[0] === 'status')).toHaveLength(1)
+    expect(calls[0]?.args).toEqual(['status', '--format', 'json'])
     const recalled = await provider.search(body, { query: 'How should we deploy?' })
     expect(recalled.results).toEqual([expect.objectContaining({ id: expect.stringMatching(/^byterover:/), category: 'context' })])
     expect(recalled.results[0]?.score).toBeUndefined()
     expect(JSON.stringify(recalled)).not.toContain('brv-secret')
     await expect(provider.remember(body, { content: 'Always use staged rollout.' })).resolves.toMatchObject({ action: 'stored' })
-    // `remember` invalidates the cached status automatically so subsequent health probes reflect writes.
     await expect(provider.status(body)).resolves.toEqual({ healthy: true })
     expect(calls.filter(call => call.args[0] === 'status')).toHaveLength(2)
     await expect(provider.graph(body)).resolves.toMatchObject({ nodes: [], edges: [] })
@@ -48,6 +63,144 @@ describe('standalone byterover data plane', () => {
     provider.invalidateStatus(body.id)
     await expect(provider.status(body)).resolves.toEqual({ healthy: true })
     expect(calls.filter(call => call.args[0] === 'status')).toHaveLength(3)
+  })
+
+  it('reports unhealthy when brv status exits 0 with a JSON failure response (#901)', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'dsh-mnemon-byterover-status-fail-'))
+    temporaryDirectories.push(dataDir)
+    const process = vi.fn<ProcessRunner>(async (_command, args) => {
+      if (args[0] === 'status' && args[1] === '--format' && args[2] === 'json') {
+        return {
+          stdout: statusJson({
+            command: 'status',
+            data: { error: 'Unexpected error: synthetic connection refused' },
+            success: false,
+            timestamp: '2026-12-24T22:00:00.000Z',
+          }),
+          stderr: '',
+          exitCode: 0,
+        }
+      }
+      return { stdout: 'Unexpected error: synthetic connection refused', stderr: '', exitCode: 0 }
+    })
+    const { authority: registry, body } = createMemorySpaceProviderFixture(descriptor, { cliPath: '/opt/byterover/bin/brv' }, { dataDir })
+    const provider = new ByteRoverProvider(registry, { process })
+
+    await expect(provider.status(body)).resolves.toEqual({
+      healthy: false,
+      error: 'Unexpected error: synthetic connection refused',
+    })
+  })
+
+  it('accepts valid local-only and NDJSON status JSON envelopes', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'dsh-mnemon-byterover-status-ok-'))
+    temporaryDirectories.push(dataDir)
+    const outputs = [
+      statusJson({
+        command: 'status',
+        data: { authStatus: 'not_logged_in', currentDirectory: dataDir, contextTreeStatus: 'not_initialized', cliVersion: '3.16.1' },
+        success: true,
+        timestamp: '2026-12-24T22:00:00.000Z',
+      }),
+      [
+        statusJson({ id: 'evt-1', message: 'Warning: token file not found', timestamp: '2026-12-24T22:00:00.000Z', type: 'warning' }),
+        statusJson({
+          command: 'status',
+          data: { authStatus: 'not_logged_in', cliVersion: '1.8.0', contextTreeStatus: 'not_initialized', mcpStatus: 'no_instance' },
+          success: true,
+          timestamp: '2026-12-24T22:00:00.000Z',
+        }),
+      ].join('\n'),
+    ]
+    const process = vi.fn<ProcessRunner>(async () => ({ stdout: outputs.shift() ?? '', stderr: '', exitCode: 0 }))
+    const { authority: registry, body } = createMemorySpaceProviderFixture(descriptor, { cliPath: '/opt/byterover/bin/brv' }, { dataDir })
+    const provider = new ByteRoverProvider(registry, { process })
+
+    await expect(provider.status(body)).resolves.toEqual({ healthy: true })
+    provider.invalidateStatus(body.id)
+    await expect(provider.status(body)).resolves.toEqual({ healthy: true })
+  })
+
+  it.each([
+    { label: 'empty stdout', stdout: '', expected: 'ByteRover status returned empty output.' },
+    { label: 'exit-zero plain text error', stdout: 'Unexpected error: synthetic connection refused\n\nTip: Version control is now available.', expected: 'ByteRover status returned invalid JSON.' },
+    { label: 'malformed JSON', stdout: '{"command":"status"', expected: 'ByteRover status returned invalid JSON.' },
+    { label: 'mixed non-JSON and JSON lines', stdout: 'notice\n{"command":"status","data":{},"success":true}', expected: 'ByteRover status returned invalid JSON.' },
+    { label: 'JSON array', stdout: '[]', expected: 'ByteRover status returned an unrecognized response.' },
+    { label: 'wrong command', stdout: '{"command":"query","data":{},"success":true}', expected: 'ByteRover status returned an unrecognized response.' },
+    { label: 'non-boolean success', stdout: '{"command":"status","data":{},"success":"true"}', expected: 'ByteRover status returned an unrecognized response.' },
+    { label: 'missing data on success', stdout: '{"command":"status","success":true}', expected: 'ByteRover status returned an unrecognized response.' },
+    { label: 'null data on success', stdout: '{"command":"status","data":null,"success":true}', expected: 'ByteRover status returned an unrecognized response.' },
+    { label: 'blank failure diagnostic', stdout: '{"command":"status","data":{"error":"   "},"success":false}', expected: 'ByteRover status reported a failure.' },
+  ])('fails closed on exit-zero $label', async ({ stdout, expected }) => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'dsh-mnemon-byterover-status-bad-'))
+    temporaryDirectories.push(dataDir)
+    const process = vi.fn<ProcessRunner>(async () => ({ stdout, stderr: '', exitCode: 0 }))
+    const { authority: registry, body } = createMemorySpaceProviderFixture(descriptor, { cliPath: '/opt/byterover/bin/brv' }, { dataDir })
+    const provider = new ByteRoverProvider(registry, { process })
+
+    await expect(provider.status(body)).resolves.toEqual({ healthy: false, error: expected })
+  })
+
+  it('preserves nonzero-exit and timeout error reporting for status', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'dsh-mnemon-byterover-status-err-'))
+    temporaryDirectories.push(dataDir)
+    const process = vi.fn<ProcessRunner>()
+      .mockResolvedValueOnce({ stdout: '', stderr: 'daemon crashed', exitCode: 1 })
+      .mockRejectedValueOnce(new ProcessError('ByteRover did not respond within 15000ms', 'timeout'))
+    const { authority: registry, body } = createMemorySpaceProviderFixture(descriptor, { cliPath: '/opt/byterover/bin/brv' }, { dataDir })
+    const provider = new ByteRoverProvider(registry, { process })
+
+    await expect(provider.status(body)).resolves.toEqual({ healthy: false, error: 'daemon crashed' })
+    provider.invalidateStatus(body.id)
+    await expect(provider.status(body)).resolves.toEqual({ healthy: false, error: 'ByteRover did not respond within 15000ms' })
+  })
+
+  it('validates real subprocess status output for both failed and healthy responses (#901)', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'dsh-mnemon-byterover-subprocess-'))
+    temporaryDirectories.push(dataDir)
+    const entrySource = [
+      'const args = process.argv.slice(2)',
+      'const mode = process.env.BRV_TEST_MODE',
+      'const isJson = args.includes("--format") && args.includes("json")',
+      'if (mode === "fail") {',
+      '  if (isJson) process.stdout.write(JSON.stringify({ command: "status", data: { error: "Failed to connect to the daemon: ECONNREFUSED" }, success: false, timestamp: new Date().toISOString() }) + "\\n")',
+      '  else process.stdout.write("Failed to connect to the daemon: ECONNREFUSED\\n")',
+      '} else {',
+      '  if (isJson) process.stdout.write(JSON.stringify({ command: "status", data: { authStatus: "not_logged_in", contextTreeStatus: "not_initialized", cliVersion: "3.16.1" }, success: true, timestamp: new Date().toISOString() }) + "\\n")',
+      '  else process.stdout.write("CLI Version: 3.16.1\\nAccount: Not connected\\n")',
+      '}',
+    ].join('\n')
+    let cliPath: string
+    if (process.platform === 'win32') {
+      const packageRoot = join(dataDir, 'node_modules', 'byterover-cli')
+      mkdirSync(join(packageRoot, 'bin'), { recursive: true })
+      writeFileSync(join(packageRoot, 'package.json'), JSON.stringify({ name: 'byterover-cli', bin: { brv: 'bin/run.js' } }))
+      writeFileSync(join(packageRoot, 'bin', 'run.js'), entrySource)
+      cliPath = join(dataDir, 'brv.cmd')
+      writeFileSync(cliPath, '@"%dp0%\\node_modules\\byterover-cli\\bin\\run.js" %*')
+    } else {
+      const script = join(dataDir, 'fake-brv.cjs')
+      writeFileSync(script, entrySource)
+      cliPath = join(dataDir, 'fake-brv.sh')
+      writeFileSync(cliPath, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`)
+      chmodSync(cliPath, 0o755)
+    }
+    const { authority: registry, body } = createMemorySpaceProviderFixture(descriptor, { cliPath }, { dataDir })
+    const provider = new ByteRoverProvider(registry)
+
+    vi.stubEnv('BRV_TEST_MODE', 'fail')
+    try {
+      await expect(provider.status(body)).resolves.toEqual({
+        healthy: false,
+        error: 'Failed to connect to the daemon: ECONNREFUSED',
+      })
+      provider.invalidateStatus(body.id)
+      vi.stubEnv('BRV_TEST_MODE', 'ok')
+      await expect(provider.status(body)).resolves.toEqual({ healthy: true })
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('treats ByteRover no-relevant-context CLI messages as empty recall instead of a high-confidence hit', async () => {

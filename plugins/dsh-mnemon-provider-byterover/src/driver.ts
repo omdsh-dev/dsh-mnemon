@@ -14,6 +14,53 @@ interface ByteRoverProviderOptions {
   curateTimeoutMs?: number
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed === '' ? undefined : trimmed
+}
+
+function parseJsonStatusOutput(stdout: string): { ok: true; value: unknown } | { ok: false } {
+  try {
+    return { ok: true, value: JSON.parse(stdout) }
+  } catch {
+    const lines = stdout.split(/\r?\n/u).map(line => line.trim()).filter(line => line !== '')
+    if (lines.length <= 1) return { ok: false }
+    let last: unknown
+    for (const line of lines) {
+      let parsed: unknown
+      try { parsed = JSON.parse(line) } catch { return { ok: false } }
+      if (!isRecord(parsed)) return { ok: false }
+      last = parsed
+    }
+    return { ok: true, value: last }
+  }
+}
+
+function parseByteRoverStatus(stdout: string): ProviderSpaceStatus {
+  if (stdout === '') return { healthy: false, error: 'ByteRover status returned empty output.' }
+  const parsed = parseJsonStatusOutput(stdout)
+  if (!parsed.ok) return { healthy: false, error: 'ByteRover status returned invalid JSON.' }
+  const payload = parsed.value
+  if (!isRecord(payload) || payload.command !== 'status' || typeof payload.success !== 'boolean') {
+    return { healthy: false, error: 'ByteRover status returned an unrecognized response.' }
+  }
+  const data = isRecord(payload.data) ? payload.data : undefined
+  if (!payload.success) {
+    const error = nonEmptyString(data?.error)
+      ?? nonEmptyString(payload.error)
+      ?? nonEmptyString(payload.message)
+      ?? 'ByteRover status reported a failure.'
+    return { healthy: false, error }
+  }
+  if (data === undefined) return { healthy: false, error: 'ByteRover status returned an unrecognized response.' }
+  return { healthy: true }
+}
+
 export class ByteRoverProvider implements MemoryProviderAdapter {
   readonly id = 'byterover' as const
   readonly scoreSemantics = Object.freeze({ kind: 'provider-native' as const })
@@ -70,8 +117,8 @@ export class ByteRoverProvider implements MemoryProviderAdapter {
 
   private async checkStatus(body: MemorySpace, signal?: AbortSignal): Promise<ProviderSpaceStatus> {
     try {
-      await this.run(body, ['status'], 15_000, signal)
-      return { healthy: true }
+      const output = await this.run(body, ['status', '--format', 'json'], 15_000, signal)
+      return parseByteRoverStatus(output)
     } catch (error) {
       return { healthy: false, error: error instanceof Error ? error.message : String(error) }
     }
