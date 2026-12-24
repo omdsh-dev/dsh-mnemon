@@ -105,19 +105,27 @@ function extractTopLevelBracedSpans(text: string): Array<[number, number]> {
   return maximal
 }
 
-function recoverJsonObjectFromText(text: string, outputSchema: Record<string, unknown>): Record<string, unknown> | undefined {
+function recoverJsonObjectFromText(text: string, outputSchema: Record<string, unknown>, requestId: string): Record<string, unknown> | undefined {
+  // A child may print the result tool's arguments as its final text. Accept that envelope only for this run's requestId.
+  const accept = (candidate: Record<string, unknown> | undefined): Record<string, unknown> | undefined => {
+    if (candidate === undefined) return undefined
+    if (matchesOutputSchema(outputSchema, candidate)) return candidate
+    if (candidate.requestId !== requestId || Object.keys(candidate).length !== 2) return undefined
+    const inner = optionalObject(candidate.result)
+    return inner !== undefined && matchesOutputSchema(outputSchema, inner) ? inner : undefined
+  }
   const { json, plain, prose } = extractFencedBlocks(text)
   for (const group of [json, plain]) {
     for (let index = group.length - 1; index >= 0; index -= 1) {
-      const candidate = tryParseJsonObject(group[index]!.trim())
-      if (candidate !== undefined && matchesOutputSchema(outputSchema, candidate)) return candidate
+      const accepted = accept(tryParseJsonObject(group[index]!.trim()))
+      if (accepted !== undefined) return accepted
     }
   }
   const spans = extractTopLevelBracedSpans(prose)
   for (let index = spans.length - 1; index >= 0; index -= 1) {
     const [start, end] = spans[index]!
-    const candidate = tryParseJsonObject(prose.slice(start, end + 1))
-    if (candidate !== undefined && matchesOutputSchema(outputSchema, candidate)) return candidate
+    const accepted = accept(tryParseJsonObject(prose.slice(start, end + 1)))
+    if (accepted !== undefined) return accepted
   }
   return undefined
 }
@@ -138,10 +146,11 @@ export function recoverProseJson(
   activeRun: HostSubagentRun | undefined,
   result: HostSubagentResult,
   outputSchema: Record<string, unknown>,
+  requestId: string,
 ): Record<string, unknown> | undefined {
   const session = activeRun?.localAgent?.session
   const last = session && findSessionEvent(session, event => event.type === 'assistant/message', session.inheritedEventCount ?? 0)?.event
   if (last?.data.interrupted === true) return undefined
   const text = joinTextBlocks(result.output) || joinTextBlocks(optionalObject(last?.data.message)?.content)
-  return text === '' ? undefined : recoverJsonObjectFromText(text, outputSchema)
+  return text === '' ? undefined : recoverJsonObjectFromText(text, outputSchema, requestId)
 }
