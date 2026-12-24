@@ -4,9 +4,9 @@ import { evaluatePluginCompatibility } from '@deepseek-ai/dsh-app-boot'
 import { describe, expect, it } from 'vitest'
 
 const SUPPORTED_DSH_02X_RUNTIMES = ['0.2.0-rc.2', '0.2.0', '0.2.1-rc.1', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.1', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.5', '0.2.2']
-const SUPPORTED_DSH_03X_RUNTIMES = ['0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.4', '0.3.0']
-const SUPPORTED_DSH_RUNTIMES = [...SUPPORTED_DSH_02X_RUNTIMES, ...SUPPORTED_DSH_03X_RUNTIMES]
-const UNSUPPORTED_DSH_RUNTIMES = ['0.1.7-rc.2', '0.2.0-rc.1', '0.2.1-alpha.3', '0.2.1-alpha.5', '0.4.0-alpha.1', '0.4.0-rc.1']
+const SUPPORTED_DSH_03X_RUNTIMES = ['0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.4', '0.3.0-rc.5', '0.3.0']
+const SUPPORTED_DSH_RUNTIMES = [...SUPPORTED_DSH_02X_RUNTIMES, ...SUPPORTED_DSH_03X_RUNTIMES, '0.4.0-alpha.1']
+const UNSUPPORTED_DSH_RUNTIMES = ['0.1.7-rc.2', '0.2.0-rc.1', '0.2.1-alpha.3', '0.2.1-alpha.5', '0.4.0-alpha.2', '0.4.0-rc.1', '0.4.0']
 const evaluatesEnginesDsh = evaluatePluginCompatibility(
   { name: 'probe', version: '0.0.0', engines: { dsh: '0.3.0-alpha.1' }, peerDependencies: { '@deepseek-ai/dsh-app-boot': '0.2.0-rc.2' } } as never,
   {},

@@ -59,6 +59,16 @@ jobs:
           pnpm --filter dsh-mnemon-source-memory-spaces build
           pnpm run verify:windows-pnpm
 
+      - name: Check DSH 0.4.0-alpha.1 installation on Windows
+        if: matrix.node == '24'
+        env:
+          DSH_HOME: ${{ runner.temp }}/mnemon-dsh-home
+          DSH_HOST_ROOT: ${{ runner.temp }}/dsh/node_modules/@deepseek-ai/dsh
+        run: |
+          npm install --global --prefix "$env:RUNNER_TEMP/dsh" "@deepseek-ai/dsh@0.4.0-alpha.1" --no-fund --no-audit &&
+            pnpm run test:installed-dsh tests/dsh-host-compatibility.spec.ts &&
+            node "$env:DSH_HOST_ROOT/lib/bin.js" plugin --profile headless add "link:$env:GITHUB_WORKSPACE"
+
       - name: Test read-only Git mirror recovery and junction boundaries
         run: pnpm exec vitest run tests/disposable-directory.spec.ts tests/git-sync.spec.ts tests/sync-config.spec.ts -t "read-only"
 
@@ -146,6 +156,8 @@ jobs:
           # DSH 0.3.0 requires ^24.22.3 || >=26.13.1.
           - { dsh: '0.3.0-alpha.1', node: '24' }
           - { dsh: '0.3.0-rc.4', node: '24' }
+          - { dsh: '0.3.0-rc.5', node: '24' }
+          - { dsh: '0.4.0-alpha.1', node: '24' }
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
@@ -194,7 +206,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dsh: ['baseline', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.5', '0.3.0-alpha.1', '0.3.0-rc.4']
+        dsh: ['baseline', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.5', '0.3.0-alpha.1', '0.3.0-rc.4', '0.4.0-alpha.1']
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
@@ -211,7 +223,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install published RC for packed Starter acceptance
+      - name: Install published DSH for packed Starter acceptance
         id: installed_dsh
         if: matrix.dsh != 'baseline'
         env:
@@ -223,6 +235,6 @@ jobs:
       - name: Verify packed and independently installed plugins
         env:
           MNEMON_PLUGIN_VERIFY_CONCURRENCY: '2'
-          MNEMON_PLUGIN_UPGRADE_BASE: ${{ matrix.dsh == '0.3.0-rc.4' && '0.5.72' || matrix.dsh == '0.3.0-alpha.1' && 'none' || ((matrix.dsh == '0.2.2-rc.2' || matrix.dsh == '0.2.2-rc.5') && '0.5.43' || '0.5.29') }}
+          MNEMON_PLUGIN_UPGRADE_BASE: ${{ matrix.dsh == '0.3.0-rc.4' && '0.5.72' || (matrix.dsh == '0.3.0-alpha.1' || matrix.dsh == '0.4.0-alpha.1') && 'none' || ((matrix.dsh == '0.2.2-rc.2' || matrix.dsh == '0.2.2-rc.5') && '0.5.43' || '0.5.29') }}
           MNEMON_E2E_DSH: ${{ steps.installed_dsh.outputs.binary }}
         run: pnpm run verify:plugins

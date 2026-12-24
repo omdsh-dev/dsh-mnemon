@@ -6,6 +6,8 @@ The Starter pins a tested combination of official plugins. The table records ver
 
 | Component | Baseline | What is verified |
 |---|---|---|
+| DSH 0.4.0 preview CI host | `0.4.0-alpha.1` | Installed-host tests, packed installation, Headless and Web sessions (standard and PTC) on Node 24. |
+| DSH 0.3.0 RC5 | `0.3.0-rc.5` | Installed-host tests on Node 24. |
 | DSH 0.3.0 preview CI hosts | `0.3.0-alpha.1`, `0.3.0-rc.4` | Installed-Host suite, packed Starter activation, Headless, Web (standard and PTC), and live WebUI verified on Node 24. DSH 0.3.0 requires Node `^24.22.3 \|\| >=26.13.1`. |
 | DSH 0.2.2 CI hosts | `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.5` | Installed-Host suites run on Node 24.22.2. DSH 0.2.2 requires Node >=24.9.0. |
 | DSH 0.2.2 release checks | `0.2.2-rc.3`, `0.2.2-rc.4` | v0.5.48 verified Web installation, upgrade and data retention on both versions and ran the installed-Host suite on rc.4. |
@@ -17,11 +19,11 @@ The Starter pins a tested combination of official plugins. The table records ver
 | Mnemon Native CLI | `0.2.9` (`0.2.15+` recommended on Windows; embedding model checks require `0.2.13+`) | Opt-in tests against a real CLI and disposable data; install the CLI separately. Older versions retain their other commands, but Test status asks for an upgrade because their availability fields only establish provider reachability; older Windows `0.2.9` native binaries can crash on startup with `0xC0000005` (`3221225477`), so upgrade with `npm install -g @mnemon-dev/mnemon@latest` or `pnpm add -g @mnemon-dev/mnemon@latest` |
 | Third-party Providers | Adapter contracts and fixtures | Does not establish live cloud-account conformance or upstream availability |
 
-For the 0.2.2 line, use an officially published release candidate listed above. CI also checks `0.3.0-alpha.1` and `0.3.0-rc.4`. Older 0.2.x alpha builds remain unsupported. The broad manifest range is an installation gate, not a promise that every intermediate prerelease works without verification.
+For the 0.2.2 line, use an officially published release candidate listed above. Older 0.2.x alpha builds remain unsupported. Check the table for the scope of testing before installing a preview build.
 
 DSH 0.2.1-rc.3 and later targets fetch the official API-key model directory over the network. The task Agent model selector allows that Provider up to six seconds, covering DSH's default five-second request budget; other Providers retain their three-second bound. This changes directory loading only, not model selection, inference timeouts or saved configuration.
 
-The manifest admits `>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0`: DSH 0.2.0 from 0.2.0-rc.2, DSH 0.2.1 and 0.2.2 releases from 0.2.1-rc.1, and DSH 0.3.0 from 0.3.0-alpha.1, final releases included. DSH 0.2.1 and later read that range from the Starter's `engines.dsh` alone; DSH 0.2.0 reads the `0.2.x` range (`>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0`) from the Starter's optional DSH peers (`dsh-app-boot` and `dsh-typert-protocol`), keeping standalone `0.2.x` plugin builds free of `0.3.0` Cordis 4.2 peers under npm 10. Before DSH installs a plugin, and each time a profile starts, it checks the range against its own version, prereleases included, and refuses a release that excludes it or turns it off. `tests/dsh-host-compatibility.spec.ts` runs DSH's own check over all 19 package manifests, for the supported releases and for those no longer supported, and verifies React 18/19 peer ranges on every client plugin package. The five Strategy packages require `dsh-mnemon ^0.5.17`, whose extension SDK they use; the Documents Source requires `^0.5.40` for execution-local creation tracking, Memory Spaces and Runtime require `^0.5.19`, and Skills requires `^0.5.37`. The Providers depend on the Memory Spaces Source instead. From dsh-mnemon 1.0.0 every one of these ranges also admits `^1.0.0`, as does the Mneko Source (`^0.5.70 || ^1.0.0`).
+The manifest admits `>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0 || 0.4.0-alpha.1`. The only supported 0.4 build is `0.4.0-alpha.1`. DSH 0.2.1 and later read that range from the Starter's `engines.dsh` alone; DSH 0.2.0 reads the `0.2.x` range (`>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0`) from the Starter's optional DSH peers (`dsh-app-boot` and `dsh-typert-protocol`), keeping standalone `0.2.x` plugin builds free of `0.3.0` Cordis 4.2 peers under npm 10. Before DSH installs a plugin, and each time a profile starts, it checks the range against its own version, prereleases included, and refuses a release that excludes it or turns it off. `tests/dsh-host-compatibility.spec.ts` runs DSH's own check over all 19 package manifests, for the supported releases and for those no longer supported, and verifies React 18/19 peer ranges on every client plugin package. The five Strategy packages require `dsh-mnemon ^0.5.17`, whose extension SDK they use; the Documents Source requires `^0.5.40` for execution-local creation tracking, Memory Spaces and Runtime require `^0.5.19`, and Skills requires `^0.5.37`. The Providers depend on the Memory Spaces Source instead. From dsh-mnemon 1.0.0 every one of these ranges also admits `^1.0.0`, as does the Mneko Source (`^0.5.70 || ^1.0.0`).
 
 Published DSH 0.2.2-rc.1 places tool execution into separate native/PTC executor plugins and changes `tools.execute()` to a batch API. Mnemon detects the published `setExecutor()` capability, submits one correlated call, and accepts only its matching final outcome. The Host still owns guards, pre/post policy and PTC dispatch. Automatic admission also needs the in-turn audit fix from [#541](https://github.com/omdsh-dev/dsh-mnemon/issues/541); the missing-View case in [#542](https://github.com/omdsh-dev/dsh-mnemon/issues/542) is a separate fix. This compatibility change uses published npm packages and isolated synthetic profiles; it does not change DSH source, storage formats, or the supported version range.
 
@@ -44,6 +46,12 @@ Installing for the first time? How DSH chooses the registry, and why its result 
 | `0.1.5-rc.1` to `0.1.7-alpha.1` | `0.5.16` |
 
 What those hosts needed is kept under [Older DSH hosts](#older-dsh-hosts). How each release was verified, and the earlier Headless and WebUI records that remain historical evidence, are under [Verification and evidence](#verification-and-evidence).
+
+### DSH 0.4.0-alpha.1
+
+Update Mnemon before upgrading DSH. If the marketplace still selects `dsh-mnemon@0.5.73`, search for `dsh-mnemon` on the DSH Plugins page and select a version that supports this host. Keep the version check enabled and retain your memory store.
+
+PTC memory access, delegation and automatic reviews follow the current session’s tool permissions. Mnemon validates results submitted through `mnemon_subagent_result`. The new host reports request failures through `agent/request-finish` and earlier hosts use `agent/request-error`. Completed and cancelled requests do not trigger retries.
 
 ### DSH 0.3.0-rc.4
 

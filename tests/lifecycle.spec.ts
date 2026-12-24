@@ -2452,7 +2452,7 @@ describe('Mnemon DSH lifecycle integration', () => {
     expect(disposed).toBe(true)
   })
 
-  it('restricts only registered global memory tools for excluded workspaces and refreshes on tools/change (#830)', () => {
+  it.each(['registered', 'getRegistration'] as const)('restricts only global memory tools visible via %s in excluded workspaces and refreshes on tools/change (#830)', lookup => {
     const listeners = new Map<string, Set<(...args: never[]) => unknown>>()
     const emit = (name: string, payload?: unknown) => {
       for (const listener of [...(listeners.get(name) ?? [])]) (listener as (arg?: unknown) => void)(payload)
@@ -2473,7 +2473,7 @@ describe('Mnemon DSH lifecycle integration', () => {
         tools: {
           setRoot: () => () => undefined,
           get: (name: string) => name === 'run_code' ? { name } : undefined,
-          registered: (name: string) => globalTools.has(name) ? { name } : undefined,
+          [lookup]: (name: string) => globalTools.has(name) ? { name } : undefined,
           guard: vi.fn(() => () => undefined),
           restrict: vi.fn((filter: { allow?: string[]; deny?: string[] }) => {
             const unknown = [...(filter.allow ?? []), ...(filter.deny ?? [])].filter(name => !globalTools.has(name))

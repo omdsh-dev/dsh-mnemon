@@ -377,7 +377,8 @@ it('retains eager Runtime and the original tool surface with BM25 omitted or off
   expect(projected[0]).toEqual(projected[1])
 })
 
-const supportsSnapshotCompaction = dshVersion === '0.2.1-rc.5' || /^0\.2\.2(?:-rc\.(?:[2-9]|[1-9]\d+))?$/u.test(dshVersion)
+const supportsSnapshotCompaction = ['0.2.1-rc.5', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-alpha.1'].includes(dshVersion)
+  || /^0\.2\.2(?:-rc\.(?:[2-9]|[1-9]\d+))?$/u.test(dshVersion)
 
 it.each([
   ['native', false], ['ptc', false],

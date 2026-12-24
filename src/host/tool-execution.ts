@@ -49,7 +49,7 @@ export function ptcGuidance(tools: HostTools | undefined, agent: HostAgent, allo
 }
 
 export function ptcBindingVisible(tools: HostTools, agent: HostAgent | undefined, name: string): boolean | undefined {
-  const lookup = tools.executable ?? tools.registered
+  const lookup = tools.executable ?? tools.registered ?? tools.getRegistration
   return typeof lookup === 'function' ? lookup.call(tools, name, agent) !== undefined : undefined
 }
 
