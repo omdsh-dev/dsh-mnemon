@@ -171,6 +171,7 @@ export interface HostAgentContext {
     checkGuards?(execution: ToolExecution): unknown
     executable?(name: string, scope?: HostAgent): unknown
     registered?(name: string, scope?: HostAgent): unknown
+    getRegistration?(name: string, scope?: HostAgent): unknown
     get?(name: string, scope?: HostAgent): unknown
     restrict?(filter: { allow?: string[]; deny?: string[] }): unknown
   }

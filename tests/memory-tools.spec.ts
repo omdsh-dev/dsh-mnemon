@@ -79,7 +79,7 @@ describe('memory tool table', () => {
       })()
     const sdkEntry = modelVisible(tool)
     const tsSdk = codeMode.renderToolsSdk([sdkEntry])
-    expect(tsSdk).toContain('mnemon_runtime_memory: {')
+    expect(tsSdk).toMatch(/mnemon_runtime_memory: (?:\(args: )?\{/u)
     expect(tsSdk).toContain('content?: string;')
     expect(tsSdk).toContain('old_text?: string;')
     expect(tsSdk).not.toContain('mnemon_runtime_memory: unknown;')

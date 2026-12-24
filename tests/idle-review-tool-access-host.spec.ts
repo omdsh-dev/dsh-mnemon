@@ -479,10 +479,12 @@ it.each(guardedCases)('does no model work under a session guard, then recovers (
     const tools = f.parent.ctx.tools as unknown as {
       get(name: string, scope?: unknown): unknown
       registered?(name: string, scope?: unknown): unknown
+      getRegistration?(name: string, scope?: unknown): unknown
       setRoot?: unknown
     }
-    const visibleResultTool = codeMode && typeof tools.setRoot === 'function' && typeof tools.registered === 'function'
-      ? tools.registered('mnemon_subagent_result', f.parent)
+    const binding = tools.registered ?? tools.getRegistration
+    const visibleResultTool = codeMode && typeof tools.setRoot === 'function' && binding
+      ? binding.call(tools, 'mnemon_subagent_result', f.parent)
       : tools.get('mnemon_subagent_result', f.parent)
     expect(visibleResultTool).toBeDefined()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })

@@ -48,6 +48,10 @@ interface RequestErrorPayload {
   signal: AbortSignal
 }
 
+interface RequestFinishPayload extends Omit<RequestErrorPayload, 'failure'> {
+  reason: { kind: string; failure?: RequestErrorPayload['failure'] }
+}
+
 const startingChild = new AsyncLocalStorage<symbol>()
 
 function hasUserText(message: HostUserMessage): boolean {
@@ -90,25 +94,30 @@ function continueAfterRefusal(agent: HostAgent, options?: ContinuationTurnOption
   const resultToolName = options?.resultToolName ?? 'mnemon_subagent_result'
   const pendingPtcTools = new Set<string>()
   const turn = () => createPluginMessage(CONTINUATION_TEXT, 'instructions')
-  const stops: Array<() => unknown> = [
-    agent.ctx.on('agent/request-error', (async (payload: RequestErrorPayload, next: () => Promise<unknown>) => {
-      const step = `${payload.turn}:${payload.step}`
-      const session = agent.session
-      if (payload.signal.aborted || typeof session.append !== 'function') return next()
-      const failureMessage = payload.failure?.message ?? ''
-      if ((payload.failure?.code === 'MALFORMED_RESPONSE' || payload.failure?.code === 'INVALID_TOOL_ARGUMENTS') && MALFORMED_RESULT.test(failureMessage)) {
-        if (retriedResult) return next()
-        retriedResult = true
-        const ptc = allowedPtc.has(resultToolName) ? ` Call await tools.${resultToolName}({ requestId, result }) inside run_code.` : ''
-        session.append('user/message', createPluginMessage(resultRetryText(failureMessage) + ptc, 'instructions'), { surfaceOp: 'append' })
-        return { kind: 'retry' }
-      }
-      if (payload.step < 2 || retried.has(step)
-        || !NO_USER_QUERY.test(failureMessage)) return next()
-      retried.add(step)
-      refused = true
-      session.append('user/message', turn(), { surfaceOp: 'append' })
+  const retryRequest = async (payload: RequestErrorPayload, next: () => Promise<unknown>) => {
+    const step = `${payload.turn}:${payload.step}`
+    const session = agent.session
+    if (payload.signal.aborted || typeof session.append !== 'function') return next()
+    const failureMessage = payload.failure?.message ?? ''
+    if ((payload.failure?.code === 'MALFORMED_RESPONSE' || payload.failure?.code === 'INVALID_TOOL_ARGUMENTS') && MALFORMED_RESULT.test(failureMessage)) {
+      if (retriedResult) return next()
+      retriedResult = true
+      const ptc = allowedPtc.has(resultToolName) ? ` Call await tools.${resultToolName}({ requestId, result }) inside run_code.` : ''
+      session.append('user/message', createPluginMessage(resultRetryText(failureMessage) + ptc, 'instructions'), { surfaceOp: 'append' })
       return { kind: 'retry' }
+    }
+    if (payload.step < 2 || retried.has(step)
+      || !NO_USER_QUERY.test(failureMessage)) return next()
+    retried.add(step)
+    refused = true
+    session.append('user/message', turn(), { surfaceOp: 'append' })
+    return { kind: 'retry' }
+  }
+  const stops: Array<() => unknown> = [
+    agent.ctx.on('agent/request-error', retryRequest as never, { prepend: true }),
+    agent.ctx.on('agent/request-finish', (({ turn, step, signal, reason }: RequestFinishPayload, next: () => Promise<unknown>) => {
+      if (reason.kind !== 'error' || !reason.failure) return next()
+      return retryRequest({ turn, step, signal, failure: reason.failure }, next)
     }) as never, { prepend: true }),
     agent.ctx.on('agent/pre-step', (async (payload: PreStepPayload, next: () => Promise<HostPreStepDecision>) => {
       const decision = await next()

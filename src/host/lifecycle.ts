@@ -1030,6 +1030,7 @@ const EXCLUDED_MEMORY_TOOLS: readonly string[] = [...Object.keys(MEMORY_TOOLS), 
 function restrictableGlobalTool(tools: NonNullable<HostAgentContext['tools']>, name: string): boolean {
   if (typeof tools.registered === 'function') return tools.registered(name) !== undefined
   if (typeof tools.executable === 'function') return tools.executable(name) !== undefined
+  if (typeof tools.getRegistration === 'function') return tools.getRegistration(name) !== undefined
   if (typeof tools.get === 'function') return tools.get(name) !== undefined
   return true
 }

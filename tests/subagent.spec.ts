@@ -1383,7 +1383,7 @@ describe('Mnemon memory subagent coordinator', () => {
     } }
     const coordinator = new MnemonSubagentCoordinator(publishing, runtimeSource(), registry.value)
     await coordinator.remember(parent(), { content: 'Durable choice' }, new AbortController().signal)
-    expect([...handlers.keys()].sort()).toEqual(['agent/pre-step', 'agent/request-error'])
+    expect([...handlers.keys()].sort()).toEqual(['agent/pre-step', 'agent/request-error', 'agent/request-finish'])
     const live = new AbortController().signal
     const step = handlers.get('agent/pre-step')!
     // Nothing changes before a refusal.
@@ -2350,10 +2350,10 @@ describe('What delegated children read', () => {
     expect(persona).not.toContain('a result ending in an array still needs the enclosing closing braces')
   })
 
-  it('grants registered memory tools to delegated write and review children under a DSH 0.2.3 PTC root (#777)', async () => {
+  it.each(['registered', 'getRegistration'] as const)('respects PTC write and review permissions with %s (#777, #877)', async lookup => {
     let readOnly = false
     const ptcTools = {
-      registered: (name: string, scope: HostAgent) => scope === owner && (!readOnly || name === 'mnemon_document_search') ? { name } : undefined,
+      [lookup]: (name: string, scope: HostAgent) => scope === owner && (!readOnly || name === 'mnemon_document_search') ? { name } : undefined,
       setRoot: () => () => {},
       get: (name: string) => name === 'run_code' ? { name } : undefined,
     }

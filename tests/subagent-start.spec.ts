@@ -544,6 +544,24 @@ describe('continuation turns for delegated children', () => {
     return { h, parent, child, run: value }
   }
 
+  it('handles request-finish failures only and shares the retry limit with request-error', async () => {
+    const { child } = await started()
+    const finish = child.handlers.get('agent/request-finish')!.handler as (
+      payload: { turn: number; step: number; reason: { kind: string; failure?: typeof refusal }; signal: AbortSignal },
+      next: () => Promise<unknown>,
+    ) => Promise<unknown>
+    const next = vi.fn(async () => 'next')
+    const step = { turn: 1, step: 2, signal: live }
+    const reason = { kind: 'error', failure: refusal }
+    expect(await finish({ ...step, reason: { kind: 'stop' } }, next)).toBe('next')
+    expect(await finish({ ...step, reason: { ...reason, kind: 'aborted' } }, next)).toBe('next')
+    expect(await finish({ ...step, reason, signal: AbortSignal.abort() }, next)).toBe('next')
+    expect(child.append).not.toHaveBeenCalled()
+    expect(await finish({ ...step, reason }, next)).toEqual({ kind: 'retry' })
+    expect(await child.requestError()({ ...step, failure: refusal }, next)).toBe('next')
+    expect(child.append).toHaveBeenCalledTimes(1)
+  })
+
   it.each(['MALFORMED_RESPONSE', 'INVALID_TOOL_ARGUMENTS'] as const)('retries malformed completion arguments (%s) once per child, including its first step (issue 636)', async code => {
     const { child } = await started()
     const next = vi.fn(async () => undefined)
@@ -647,7 +665,7 @@ describe('continuation turns for delegated children', () => {
   it('changes nothing until a server refuses a request without a user query', async () => {
     const { child, run: active } = await started()
     expect(active.localAgent).toBe(child.value)
-    expect([...child.handlers.values()].map(entry => entry.options)).toEqual([{ prepend: true }, { prepend: true }])
+    expect([...child.handlers.values()].map(entry => entry.options)).toEqual([{ prepend: true }, { prepend: true }, { prepend: true }])
     await expect(child.preStep()({ messages: [], step: 2, signal: live }, async () => ({ kind: 'enter', messages: [] }))).resolves.toEqual({ kind: 'enter', messages: [] })
     const next = vi.fn(async () => ({ kind: 'retry' }))
     await child.requestError()({ turn: 1, step: 2, failure: { message: '429 Too Many Requests', code: 'RATE_LIMITED' }, signal: live }, next)
@@ -705,13 +723,13 @@ describe('continuation turns for delegated children', () => {
       h.created(child.value, parent)
       return run('child', child.value)
     })
-    expect(child.handlers.size).toBe(2)
+    expect(child.handlers.size).toBe(3)
     expect(other.handlers.size).toBe(0)
     expect(h.observers()).toBe(0)
     h.created(late.value, parent)
     expect(late.handlers.size).toBe(0)
     await active.dispose()
-    expect(child.stops.map(stop => stop.mock.calls.length)).toEqual([1, 1])
+    expect(child.stops.map(stop => stop.mock.calls.length)).toEqual([1, 1, 1])
   })
 
   it('separates overlapping starts by their async context', async () => {
@@ -732,8 +750,8 @@ describe('continuation turns for delegated children', () => {
       return run('second', second.value)
     })
     await Promise.all([one, two])
-    expect(first.handlers.size).toBe(2)
-    expect(second.handlers.size).toBe(2)
+    expect(first.handlers.size).toBe(3)
+    expect(second.handlers.size).toBe(3)
   })
 
   it('releases what it attached when the start fails', async () => {
@@ -744,7 +762,7 @@ describe('continuation turns for delegated children', () => {
       h.created(child.value, parent)
       throw new Error('provider rolled back the child')
     })).rejects.toThrow('provider rolled back the child')
-    expect(child.stops.map(stop => stop.mock.calls.length)).toEqual([1, 1])
+    expect(child.stops.map(stop => stop.mock.calls.length)).toEqual([1, 1, 1])
     expect(h.observers()).toBe(0)
   })
 
@@ -829,7 +847,7 @@ describe('continuation turns for delegated children', () => {
     expect(capped).toEqual({ kind: 'enter', messages: [] })
 
     await active.dispose()
-    expect(child.stops.map(stop => stop.mock.calls.length)).toEqual([1, 1, 1])
+    expect(child.stops.map(stop => stop.mock.calls.length)).toEqual([1, 1, 1, 1])
   })
 
   it('guides direct mnemon_subagent_result rejections back through run_code with result-only instructions (#818)', async () => {
