@@ -842,6 +842,18 @@ describe('Mnemon Pack', () => {
     expect(readdirSync(target.root).some(name => name.startsWith('.dsh-pack-stage-') || name.startsWith('.dsh-pack-backup-'))).toBe(false)
   })
 
+  it('leaves the live database and pending WAL untouched on replace', async () => {
+    const incoming = await fixture('pack-replace-source', 10)
+    const target = await fixture('pack-replace-target', 11)
+    const archive = await incoming.manager.exportPack('memory-spaces')
+    const path = join(target.root, 'data', 'project', 'mnemon.db')
+    writeFileSync(`${path}-wal`, 'pending')
+
+    await expect(target.manager.importPack(archive.base64, { mode: 'replace' })).rejects.toThrow('not checkpointed')
+    expect(readFileSync(path)).toEqual(sqlite(11))
+    expect(readFileSync(`${path}-wal`, 'utf8')).toBe('pending')
+  })
+
   it('refuses to replace an initialized root with an empty Memory Space set', async () => {
     const empty = runner(temporary('pack-empty-source'))
     const emptyManager = new MnemonPackManager(empty.runner, empty.config, undefined, now)

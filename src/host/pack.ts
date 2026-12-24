@@ -1354,7 +1354,7 @@ function stageImport(root: string, pack: ParsedPack, components: MnemonPackCompo
         }
       } else {
         const memory = archiveRegistry(pack)
-        if (readCurrentRegistryMetadata(root).registry.bodies.length > 0 && memory.registry.bodies.length === 0) {
+        if (readCurrentRegistry(root).registry.bodies.length > 0 && memory.registry.bodies.length === 0) {
           throw new Error('cannot replace the last Mnemon Store with an empty Memory Space set')
         }
         writeRegistry(join(staging, MEMORY_SPACES_DIRECTORY), memory.registry, memory.databases)
