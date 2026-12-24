@@ -16,6 +16,7 @@ import { DEFAULT_MEMORY_VIEW_BUDGET, type ComposableMemoryView, type MemoryEvide
 import { agentScope, type MnemonAgentRuntimeSource, type MnemonRuntimeGraph } from './runtime.ts'
 import type { ComposableMemoryTurn } from '../core/turns.ts'
 import { confineReadOnlyPolicy, idleReviewBlockReason, presentNativeTools, ReviewExecutionBudget, reviewLayerPolicy, startGuardedChild, startGuardedReview, type ReviewToolHost } from './review-tools.ts'
+import { createPtcWriteDiscovery, hasPtcDiscovery } from './ptc-write-discovery.ts'
 import { isPtcRootRegistry, ptcBindingVisible, ptcGuidance, usesRootToolRegistry, usesToolBatchExecution } from './tool-execution.ts'
 import { reviewCheckpoint } from './review-checkpoint.ts'
 import { startWithContinuationTurns } from './continuation-turn.ts'
@@ -854,9 +855,11 @@ ${naturalRequest(request, target === undefined ? REQUEST_LABELS : TARGETED_WRITE
     }
   }
 
-  private resultToolBlocked(parent: HostAgent): boolean {
+  private resultToolBlocked(parent: HostAgent, discovery = false): boolean {
     const registry = parent.ctx?.tools
-    return registry !== undefined && isPtcRootRegistry(registry, parent) && ptcBindingVisible(registry, parent, RESULT_TOOL_NAME) === false
+    if (registry === undefined) return false
+    if (isPtcRootRegistry(registry, parent)) return ptcBindingVisible(registry, parent, RESULT_TOOL_NAME) === false
+    return discovery && registry.get?.(RESULT_TOOL_NAME, parent) === undefined
   }
 
   canReview(parent: HostAgent): boolean {
@@ -1225,10 +1228,15 @@ Pass result as a JSON object, never as a stringified JSON string. This is the on
         signal = execution.signal
       }
       if (this.disposed) throw new Error('dsh-mnemon subagent coordinator is disposed')
-      if (this.resultToolBlocked(parent)) throw new Error(`dsh-mnemon: delegated ${operation} cannot start because mnemon_subagent_result is not exposed in the current PTC session tool bindings.`)
+      const discover = operation === 'write' && recovery?.terminalTools.includes('mnemon_remember') && hasPtcDiscovery(parent)
+      if (this.resultToolBlocked(parent, discover)) {
+        const hint = discover ? ' In the parent run_code, use tools.ops_discover_tool to select mnemon_subagent_result and, for target lookup, mnemon_memory_bodies. Retry mnemon_remember on the next step.' : ''
+        throw new Error(`dsh-mnemon: delegated ${operation} cannot start because mnemon_subagent_result is not exposed in the current PTC session tool bindings.${hint}`)
+      }
       const available = this.availableTools(parent, tools)
       requireDelegatedTools(operation, tools, available, recovery?.terminalTools)
       const allowedTools = [...available, resultToolName]
+      const discovery = discover ? createPtcWriteDiscovery(allowedTools) : undefined
       const ptc = tools.length > 0 || typeof parent.ctx?.tools?.presentAs !== 'function'
         ? ptcGuidance(parent.ctx?.tools, parent, allowedTools)
         : undefined
@@ -1242,9 +1250,9 @@ Pass result as a JSON object, never as a stringified JSON string. This is the on
         outputSchema,
         runSignal,
         recovery,
-        persona,
+        discovery === undefined ? persona : `${persona}\n${discovery.instructions}`,
         ptc,
-        reviewBudget === undefined ? undefined : (execution, result) => reviewBudget!.observeResult(execution, result),
+        reviewBudget === undefined ? discovery?.observe : (execution, result) => reviewBudget!.observeResult(execution, result),
       )
       const perOpMaxTokens = operation === 'migration' || operation === 'compaction' || operation === 'reconcile'
         ? this.maintenanceMaxTokens?.() ?? 8_192
@@ -1280,7 +1288,7 @@ Pass result as a JSON object, never as a stringified JSON string. This is the on
         const childGuard = (execution: ToolExecution): string | undefined => {
           const name = execution.name
           const allowRunCode = name === 'run_code' && (!textOnly || (execution.agent !== undefined && ptcTransportAllowed.has(execution.agent)))
-          if (!allowRunCode && (name === undefined || !allowed.has(name))) {
+          if (!allowRunCode && (name === undefined || !allowed.has(name)) && !discovery?.allows(execution)) {
             return `Mnemon ${operation} cannot execute ${JSON.stringify(name)}; only ${allowedTools.join(', ')} ${allowedTools.length === 1 ? 'is' : 'are'} permitted.`
           }
           return guard?.(execution)
