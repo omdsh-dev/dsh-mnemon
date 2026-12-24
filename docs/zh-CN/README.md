@@ -41,6 +41,7 @@ dsh-mnemon 为 DeepSeek Harness 提供三类记忆：每一轮都会用到的**�
 
 ## 最新变化
 
+- 技能复盘能识别只读子智能体在最终回复中返回的有效结果。PTC 模式下，通过 `tools.skill` 加载的技能也会计入使用记录，复盘时可以读取对应的 `SKILL.md`。 [v1.0.5](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.5)
 - 在 DSH 0.4.0-alpha.1 上，工作区路径由默认环境提供时，记忆页也能正常加载。跨设备同步遗忘操作后，新增记忆仍可继续合并。Pack 合并即使回滚，也会保留 CLI 已确认写入的记忆。 [v1.0.4](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.4)
 - 升级到 DSH 0.4.0-alpha.1 后可正常安装和启用 Mnemon。PTC 会话按原有权限使用记忆工具、委派写入和自动复盘，子任务可在结果格式错误时重试。保留对旧版 DSH 的支持，无需迁移数据。 [v1.0.3](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.3)
 - 实验性功能 Mneko 的页面和本机桥接在所有平台上默认关闭。开启后，可将 80+ 种 Agent 的已授权会话作为记忆来源，换个窗口也能接着上次的进度工作。已有手动设置保持不变。 [v1.0.2](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.2)

@@ -6,6 +6,7 @@ This file summarizes each release. Full release notes and published artifacts ar
 
 ## v1.0
 
+- [v1.0.5 · Skill reviews and PTC skill tracking](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.5) · Skill reviews recognize valid results in a read-only subagent’s final reply. Reviews also see skills loaded through `tools.skill` in PTC mode and can use their `SKILL.md` files.
 - [v1.0.4 · Workspace paths and safer memory sync](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.4) · The Memory page works again on DSH 0.4.0-alpha.1 when the workspace path comes from its default environment. Git sync propagates forgotten memories without blocking new ones. Pack merges preserve confirmed CLI writes, even during rollback.
 - [v1.0.3 · DSH 0.4.0-alpha.1 support](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.3) · Mnemon installs and loads on DSH 0.4.0-alpha.1. PTC memory tools, delegated writes and automatic reviews respect session permissions. Subagents can retry malformed results. Earlier supported hosts still work without data migration.
 - [v1.0.2 · Mneko is now opt-in](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.2) · The experimental Mneko page and local bridge default to off on all platforms. Enable Mneko in settings to use authorized sessions from 80+ agents as memory across connected windows. Existing explicit choices are preserved.
