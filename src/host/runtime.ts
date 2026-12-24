@@ -1,4 +1,5 @@
 import { isDefaultSourceInstance, isWorkspaceStorageScope, type MnemonSyncAutoBackup } from './protocol.ts'
+import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { HostAgent, HostAgentsService, HostWorkspace, HostWorkspaceRegistry } from './dsh.ts'
 import { MnemonPackManager } from './pack.ts'
@@ -318,9 +319,11 @@ export class LiveMnemonRuntime implements MnemonAgentRuntimeSource {
       : this.requireWorkspace(request.workspaceId)
     const effectiveGraph = effectiveAgent !== undefined ? this.forAgent(effectiveAgent)
       : effectiveWorkspace !== undefined && isWorkspaceStorageScope(this.current.config.storageScope) ? this.forWorkspacePath(effectiveWorkspace.path) : this.current
-    const graph = selectedWorkspace === undefined
+    const selectedPath = effectiveWorkspace !== undefined && selectedWorkspace?.id === effectiveWorkspace.id
+      ? effectiveAgent?.session.header?.cwd ?? effectiveWorkspace.path : selectedWorkspace?.path
+    const graph = selectedPath === undefined
       ? effectiveGraph
-      : isWorkspaceStorageScope(this.current.config.storageScope) ? this.forWorkspacePath(selectedWorkspace.path) : this.current
+      : isWorkspaceStorageScope(this.current.config.storageScope) ? this.forWorkspacePath(selectedPath) : this.current
     const selectedRoot = resolve(graph.directory)
     const effectiveRoot = resolve(effectiveGraph.directory)
     return {
@@ -433,7 +436,13 @@ export class LiveMnemonRuntime implements MnemonAgentRuntimeSource {
   private workspaceForPath(path?: string): HostWorkspace | undefined {
     const normalized = nonBlankPath(path)
     if (normalized === undefined) return undefined
-    const canonical = resolve(normalized)
-    return this.workspaceRegistry?.list().find(workspace => resolve(workspace.path) === canonical)
+    const workspaces = this.workspaceRegistry?.list()
+    if (!workspaces?.length) return undefined
+    const absolute = resolve(normalized)
+    const direct = workspaces.find(workspace => resolve(workspace.path) === absolute)
+    if (direct !== undefined) return direct
+    let physical: string
+    try { physical = realpathSync.native(absolute) } catch { return undefined }
+    return workspaces.find(workspace => workspace.path === physical)
   }
 }

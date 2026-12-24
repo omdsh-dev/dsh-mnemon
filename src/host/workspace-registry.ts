@@ -32,21 +32,14 @@ function hostWorkspace(workspace: RegistryWorkspace | undefined, registry: RawWo
   if (workspace === undefined) return undefined
   const path = workspacePath(workspace, registry)
   if (path === undefined) return undefined
-  return {
+  const resolved: HostWorkspace = {
     id: typeof workspace.id === 'string' && workspace.id !== '' ? workspace.id : path,
     path,
     title: typeof workspace.title === 'string' ? workspace.title : '',
-    ...(workspace.sessionIds === undefined ? {} : { sessionIds: workspace.sessionIds }),
   }
+  return Object.defineProperty(resolved, 'sessionIds', { get: () => workspace.sessionIds })
 }
 
-/**
- * Adapts DSH's Workspace Registry to the HostWorkspace shape Mnemon consumes.
- *
- * DSH 0.4 removed `Workspace.path`: a workspace starts sessions in its default
- * environment, so the directory now lives in the Environment Store. Older DSH
- * releases still expose `path` directly and keep working unchanged.
- */
 export function hostWorkspaceRegistry(source: Pick<HostContextShape, 'get'>): HostWorkspaceRegistry {
   const current = (): RawWorkspaceRegistry | undefined => {
     const registry = source.get('workspaceRegistry')
