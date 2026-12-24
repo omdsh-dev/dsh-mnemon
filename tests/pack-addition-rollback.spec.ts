@@ -305,6 +305,27 @@ describe.skipIf(nodeSqlite === undefined)('Mnemon Pack merge addition rollback s
     })
   })
 
+  it.each([false, true])('keeps a pre-existing unregistered CLI store inactive when merging a same-ID space (already covered: %s)', async covered => {
+    const remote = { id: 'remote-fact', content: 'Imported fact' }
+    const source = packRoot('pack-889-unregistered-src', [
+      { id: 'local', name: 'Remote Space', active: true, insights: [remote] },
+    ])
+    const target = packRoot('pack-889-unregistered-dst', [
+      { id: 'existing', name: 'Existing', insights: [{ id: 'existing-fact', content: 'Local fact' }] },
+    ], 'existing')
+    const localDir = join(target.root, 'data', 'local')
+    mkdirSync(localDir)
+    const db = join(localDir, 'mnemon.db')
+    writeSpace(db, { insights: [{ id: 'cli-fact', content: 'Local CLI fact' }, ...(covered ? [remote] : [])] })
+    const archive = await source.manager.exportPack('memory-spaces')
+
+    await target.manager.importPack(archive.base64, { mode: 'merge' })
+
+    expect(insightIds(db)).toEqual(['cli-fact', 'remote-fact'])
+    expect(registryBodies(target.root).find(body => body.id === 'local')).toMatchObject({ name: 'local', active: false })
+    expect(readFileSync(join(target.root, 'active'), 'utf8').trim()).toBe('existing')
+  })
+
   it('preserves a concurrently created store before publication rename and merges its insights with Pack metadata on retry', async () => {
     const source = packRoot('pack-889-race-create-src', [
       { id: 'incoming', name: 'Incoming Space', description: 'Synced notes', active: true, insights: [{ id: 'source-fact', content: 'From source' }] },

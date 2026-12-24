@@ -1436,7 +1436,7 @@ function stageImport(root: string, pack: ParsedPack, components: MnemonPackCompo
   }
 }
 
-function commitStaging(root: string, staging: string, components: MnemonPackComponent[], memoryMerge?: MemorySpaceMergePlan): void {
+function commitStaging(root: string, staging: string, components: MnemonPackComponent[], memoryMerge?: MemorySpaceMergePlan, retryAdditionIds?: ReadonlySet<string>): void {
   const backup = join(root, `.dsh-pack-backup-${randomUUID()}`)
   mkdirSync(backup, { recursive: true, mode: 0o700 })
   const swapComponents = memoryMerge === undefined ? components : components.filter(component => component !== 'memory-spaces')
@@ -1550,10 +1550,10 @@ function commitStaging(root: string, staging: string, components: MnemonPackComp
         mkdirSync(dataDir, { recursive: true, mode: 0o700 })
       }
       previousRegistry = existsSync(registryPath) ? readFileSync(registryPath) : undefined
-      const disk = readCurrentRegistryMetadata(root).registry.bodies
-      const preAdditionById = new Map(disk.map(body => [body.id, body]))
+      const disk = readCurrentRegistryMetadata(root)
+      const preAdditionById = new Map(disk.registry.bodies.map(body => [body.id, body]))
       for (const [id, recovered] of memoryMerge.recoveredMetadata) {
-        if (preAdditionById.has(id)) preAdditionById.set(id, recovered)
+        if (retryAdditionIds?.has(id) && disk.discoveredIds.has(id)) preAdditionById.set(id, recovered)
       }
       preAdditionBodies = [...preAdditionById.values()]
       const plannedById = new Map(preAdditionById)
@@ -1764,10 +1764,11 @@ export class MnemonPackManager {
       await new Promise<void>(resolveReady => setImmediate(resolveReady))
       mkdirSync(this.root, { recursive: true, mode: 0o700 })
       return withLocks(this.root, components, (): MnemonPackImportResult => {
+        let retryAdditionIds: Set<string> | undefined
         for (let attempt = 0; attempt < CONCURRENT_IMPORT_ATTEMPTS; attempt += 1) {
           const staged = stageImport(this.root, pack, components, options.mode, this.runtimeLimits, { ...options, ...(tombstones === undefined ? {} : { tombstones }) })
           try {
-            commitStaging(this.root, staged.staging, components, staged.memoryMerge)
+            commitStaging(this.root, staged.staging, components, staged.memoryMerge, retryAdditionIds)
             this.afterImport(components)
             return {
               imported: true, mode: options.mode, targetRoot: this.root, components,
@@ -1775,7 +1776,10 @@ export class MnemonPackManager {
               ...(staged.report === undefined ? {} : { runtime: staged.report }),
             }
           } catch (error) {
-            if (error instanceof ConcurrentSpaceChangeError && attempt + 1 < CONCURRENT_IMPORT_ATTEMPTS) continue
+            if (error instanceof ConcurrentSpaceChangeError && attempt + 1 < CONCURRENT_IMPORT_ATTEMPTS) {
+              retryAdditionIds ??= new Set(staged.memoryMerge?.additions.map(({ body }) => body.id))
+              continue
+            }
             throw error
           }
         }
