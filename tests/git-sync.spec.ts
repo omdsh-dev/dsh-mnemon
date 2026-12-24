@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Worker } from 'node:worker_threads'
 import { afterEach, describe, expect, it } from 'vitest'
 import { unzipSync, zipSync } from 'fflate'
 import { resolveConfig } from '../src/host/config.ts'
@@ -777,6 +778,80 @@ describe.skipIf(!available)('Mnemon Git sync', { timeout: 90_000 }, () => {
     expect(published).toContain('Prefer concise answers')
     expect(published).toContain('Prefers table output')
   })
+
+  it.skipIf(nodeSqlite === undefined)('preserves concurrent external SQLite writes across repeated Git sync pushes (#882)', async () => {
+    const origin = await repository('sync-concurrent-cli-remote')
+    const host = await machine('sync-concurrent-cli-host', origin)
+    const at = '2026-10-05T08:37:12.218Z'
+    const seedInsights = Array.from({ length: 20 }, (_, index) => ({ id: `seed-${index}`, content: `Seed ${index} ${'y'.repeat(200)}` }))
+    const dataDir = join(host.root, 'data')
+    rmSync(dataDir, { recursive: true, force: true })
+    mkdirSync(dataDir, { recursive: true })
+    const bodies = Array.from({ length: 10 }, (_, index) => {
+      const id = `space-${index}`
+      mkdirSync(join(dataDir, id), { recursive: true })
+      writeSpace(join(dataDir, id, 'mnemon.db'), { insights: seedInsights })
+      return { id, name: `Space ${index}`, description: '', active: true, createdAt: at, updatedAt: at }
+    })
+    writeFileSync(join(dataDir, '.dsh-memory-bodies.json'), JSON.stringify({ version: 1, bodies }, null, 2) + '\n')
+    await host.sync.push({ message: 'Initial seed' })
+
+    const stopFlag = new Int32Array(new SharedArrayBuffer(4))
+    const confirmed: Array<{ spaceId: string; id: string }> = []
+    const worker = new Worker(`
+      const { workerData, parentPort } = require('node:worker_threads')
+      const { join } = require('node:path')
+      const sqlite = process.getBuiltinModule('node:sqlite')
+      const stop = new Int32Array(workerData.stop)
+      const at = '2026-10-06T00:00:00Z'
+      const sql = "INSERT INTO insights (id, content, category, importance, tags, entities, source, access_count, stored_at, created_at, updated_at, deleted_at, last_accessed_at, embedding, effective_importance) VALUES (?, ?, 'fact', 3, '[]', '[]', 'user', 0, ?, ?, ?, NULL, NULL, NULL, 0.6)"
+      let seq = 0
+      while (Atomics.load(stop, 0) === 0) {
+        const spaceId = 'space-' + String(seq % 4)
+        const id = 'sync-probe-' + String(seq)
+        seq += 1
+        let db
+        try {
+          db = new sqlite.DatabaseSync(join(workerData.dataDir, spaceId, 'mnemon.db'))
+          db.exec('PRAGMA busy_timeout = 200')
+          db.prepare(sql).run(id, 'probe ' + id, at, at, at)
+          db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+          parentPort.postMessage({ spaceId, id })
+        } catch {}
+        finally {
+          try { db?.close() } catch {}
+        }
+      }
+    `, { eval: true, workerData: { dataDir, stop: stopFlag.buffer } })
+    worker.on('message', (entry: { spaceId: string; id: string }) => { confirmed.push(entry) })
+    const exited = new Promise<void>(resolve => worker.once('exit', () => resolve()))
+    try {
+      for (let round = 0; round < 5; round += 1) {
+        try {
+          await host.sync.push({ message: `Sync round ${round}` })
+        } catch (error) {
+          if (!(error instanceof Error) || !error.message.includes('is busy')) throw error
+        }
+      }
+    } finally {
+      Atomics.store(stopFlag, 0, 1)
+      await exited
+    }
+
+    expect(confirmed.length).toBeGreaterThan(0)
+    const presentBySpace = new Map<string, Set<string>>()
+    for (let index = 0; index < 4; index += 1) {
+      const id = `space-${index}`
+      const db = new nodeSqlite!.DatabaseSync(join(dataDir, id, 'mnemon.db'), { readOnly: true })
+      try {
+        presentBySpace.set(id, new Set((db.prepare('SELECT id FROM insights').all() as Array<{ id: string }>).map(row => row.id)))
+      } finally {
+        db.close()
+      }
+    }
+    const missing = confirmed.filter(entry => !presentBySpace.get(entry.spaceId)!.has(entry.id))
+    expect(missing).toEqual([])
+  }, 30_000)
 
   it('keeps one Project Document on a machine that edits it between syncs', async () => {
     const origin = await repository('sync-document-solo-remote')

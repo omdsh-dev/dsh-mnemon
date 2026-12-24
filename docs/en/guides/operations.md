@@ -63,7 +63,7 @@ The Host fixes update commands and arguments. The browser cannot supply either; 
 - Packs include `manifest.json`, SHA-256 inventory, and component summaries.
 - Export/import hold component locks; a Memory Space with an uncheckpointed WAL is rejected.
 - Import checks paths, counts, compressed/expanded limits, JSON schemas, Document hashes, registry consistency, and SQLite headers.
-- Merge is staged before replacing component directories; commit failure restores pre-import directories.
+- Merge is staged before replacing component directories; commit failure restores pre-import directories. During merge imports, unchanged Memory Space databases stay untouched in place and updated spaces apply their merged rows under an exclusive SQLite lock, so concurrent `mnemon` CLI writes are serialized rather than discarded.
 
 The UI offers safe merge, not “overwrite everything”:
 
