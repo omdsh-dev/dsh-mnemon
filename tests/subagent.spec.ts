@@ -2428,6 +2428,64 @@ describe('What delegated children read', () => {
     expect(reviewHost.start).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['setRoot', 'setExecutor'])('limits OPS discovery to the PTC writer, program and parent bindings with %s (#898)', async registry => {
+    const signal = new AbortController().signal
+    const visible = new Set(['mnemon_remember', 'ops_discover_tool'])
+    const lookup = (name: string) => visible.has(name) ? { name } : undefined
+    const tools = registry === 'setRoot' ? {
+      setRoot: () => () => {},
+      get: (name: string) => name === 'run_code' ? { name } : undefined,
+      registered: lookup,
+    } : { setExecutor: () => () => {}, get: lookup }
+    const owner = { ...parent(), ctx: {
+      tools,
+      get: (name: string) => name === 'agentPresets' ? { composedPreset: () => 'ops-ptc' } : undefined,
+    } } as unknown as HostAgent
+    const resultTools = toolRegistry()
+    const structured = { action: 'skipped', summary: 'No write required.' }
+    const host = subagents(structured)
+    const coordinator = new MnemonSubagentCoordinator(host.value, runtimeSource(), resultTools.value)
+    coordinator.trackRegisteredTools(new Map([['mnemon_remember', true], ['mnemon_memory_bodies', true]]))
+    const remember = () => coordinator.remember(owner, { content: 'Project practice.', memoryBodyId: 'project' }, signal)
+    await expect(remember()).rejects.toThrow(/ops_discover_tool.*mnemon_subagent_result/)
+    expect(host.start).not.toHaveBeenCalled()
+
+    visible.add('mnemon_subagent_result')
+    host.start.mockImplementationOnce(async (_provider, request) => {
+      expect(request?.toolFilter?.allow).toEqual(['mnemon_remember', 'mnemon_subagent_result'])
+      const query = 'mnemon_remember mnemon_subagent_result'
+      expect(request?.persona).toContain(query)
+      let guard!: (exec: ToolExecution) => string | undefined
+      const child = { ...parent('subagent'), ctx: { tools: {
+        guard: (check: typeof guard) => { guard = check; return () => {} },
+      } } } as unknown as HostAgent
+      resultTools.publish(child, owner)
+      const token = Symbol('run_code')
+      const search = { name: 'ops_discover_tool', arguments: { query }, parent: registry === 'setRoot' ? { token } : token, agent: child, signal }
+      const select = (id: string) => guard({ ...search, arguments: { query: 'id:' + id } })
+      expect(guard(search)).toBeUndefined()
+      expect(guard({ name: search.name, arguments: { query }, agent: child, signal })).toContain('cannot execute')
+      expect(guard({ ...search, arguments: { query: 'ops_shell' } })).toContain('cannot execute')
+      const value = { status: 'completed', data: { status: 'completed', matches: [
+        { id: 'save', executor: 'mnemon_remember' }, { id: 'finish', executor: 'mnemon_subagent_result' },
+        { id: 'hidden', executor: 'mnemon_memory_bodies' }, { id: 'other', executor: 'ops_shell' },
+      ] } }
+      resultTools.emit('tools/result', { ...search, agent: owner }, { isError: false, value })
+      expect(select('save')).toContain('cannot execute')
+      resultTools.emit('tools/result', search, { isError: true, value })
+      expect(select('save')).toContain('cannot execute')
+      resultTools.emit('tools/result', search, { isError: false, value })
+      expect(select('save')).toBeUndefined()
+      expect(select('finish')).toBeUndefined()
+      expect(select('hidden')).toContain('cannot execute')
+      expect(select('other')).toContain('cannot execute')
+      expect(guard({ ...search, parent: Symbol('later'), arguments: { query: 'id:save' } })).toContain('cannot execute')
+      expect(guard({ ...search, name: 'mnemon_remember', arguments: { memoryBodyId: 'other' } })).toContain('project')
+      return { id: child.id, localAgent: child, result: Promise.resolve({ output: [], structured, stopReason: 'completed' }), dispose: host.dispose }
+    })
+    await expect(remember()).resolves.toMatchObject({ action: 'skipped' })
+  })
+
   it('restricts PTC-root delegated tools to live registerTools families when optional Sources are absent (#777)', async () => {
     const contributions = new MemoryRuntime()
     const stubSource = (typeId: string) => defineMemorySource({
@@ -2476,7 +2534,8 @@ describe('What delegated children read', () => {
       })
       expect(coordinator.canReview(opaqueRoot)).toBe(false)
       await coordinator.remember(opaqueRoot, { content: 'Now memory-spaces tools are registered.' }, new AbortController().signal)
-      const writeCall = (host.start.mock.calls[1] as unknown as [string, { toolFilter: { allow: string[] } }])[1]
+      const writeCall = (host.start.mock.calls[1] as unknown as [string, { toolFilter: { allow: string[] }; persona: string }])[1]
+      expect(writeCall.persona).not.toContain('ops_discover_tool')
       expect(writeCall.toolFilter.allow).toEqual(expect.arrayContaining([
         'mnemon_memory_bodies',
         'mnemon_recall',
