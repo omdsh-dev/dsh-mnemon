@@ -93,11 +93,11 @@ describe.skipIf(sqlite === undefined)('Memory Space identity', () => {
     const read = space(root, 'read', { insights: INSIGHTS.map(insight => ({ ...insight, accessCount: 9, accessedAt: '2026-10-13T00:41:34Z' })), edges: [['i-1', 'i-2']], reads: 3 })
     const more = space(root, 'more', { insights: [...INSIGHTS, THIRD], edges: [['i-1', 'i-2'], ['i-2', 'i-3']] })
     const forgotten = space(root, 'forgotten', { insights: [INSIGHTS[0]!, { ...INSIGHTS[1]!, deletedAt: '2026-10-13T01:00:00Z', updatedAt: '2026-10-13T01:00:00Z' }], edges: [] })
+    const edited = space(root, 'edited', { insights: [INSIGHTS[0]!, { ...INSIGHTS[1]!, content: 'Accounts warm up for two weeks', updatedAt: '2026-10-13T01:00:00Z' }], edges: [['i-1', 'i-2']] })
     expect([identity.contains(more, base), identity.contains(base, more)]).toEqual([true, false])
-    // Reading changes nothing a space holds, so each holds the other.
     expect([identity.contains(base, read), identity.contains(read, base)]).toEqual([true, true])
-    // A forgotten memory is a row the other version lacks, whichever way round.
-    expect([identity.contains(forgotten, base), identity.contains(base, forgotten), identity.contains(more, forgotten)]).toEqual([false, false, false])
+    expect([identity.contains(forgotten, base), identity.contains(base, forgotten), identity.contains(more, forgotten), identity.contains(forgotten, more)]).toEqual([true, false, false, false])
+    expect([identity.contains(edited, base), identity.contains(base, edited)]).toEqual([false, false])
     identity.dispose()
   })
 
@@ -153,9 +153,20 @@ describe.skipIf(sqlite === undefined)('Memory Space identity', () => {
     expect(identity.of(filled)).toBe(identity.of(published))
     expect([identity.contains(filled, published), identity.contains(published, filled)]).toEqual([true, true])
     expect(identity.merge(filled, published)).toBe(filled)
-    // A forget still differs: it sets the time a memory was forgotten.
     const forgotten = space(root, 'forgotten', { insights: [INSIGHTS[0]!, { ...INSIGHTS[1]!, deletedAt: '2026-10-15T17:00:00Z', updatedAt: '2026-10-15T17:00:00Z' }], edges: [['i-1', 'i-2']] })
-    expect(identity.merge(filled, forgotten)).toBeUndefined()
+    expect(identity.of(forgotten)).not.toBe(identity.of(filled))
+    expect(identity.contains(filled, forgotten)).toBe(false)
+    const mergedForget = identity.merge(filled, forgotten)!
+    expect(mergedForget).toBeInstanceOf(Uint8Array)
+    expect(inspect(root, mergedForget, database => ({
+      active: database.prepare('SELECT id, length(embedding) AS bytes FROM insights WHERE deleted_at IS NULL ORDER BY id').all(),
+      deleted: database.prepare('SELECT id, deleted_at FROM insights WHERE deleted_at IS NOT NULL ORDER BY id').all(),
+      edges: database.prepare('SELECT source_id, target_id FROM edges').all(),
+    }))).toEqual({
+      active: [{ id: 'i-1', bytes: 4 }],
+      deleted: [{ id: 'i-2', deleted_at: '2026-10-15T17:00:00Z' }],
+      edges: [],
+    })
     identity.dispose()
   })
 
@@ -289,7 +300,7 @@ describe.skipIf(sqlite === undefined)('Memory Space identity', () => {
     identity.dispose()
   })
 
-  it('refuses to merge a memory edited or forgotten on one side, and leaves both versions as they were', () => {
+  it('refuses to merge a memory edited on one side, including against a forget, and leaves both versions as they were', () => {
     const root = temporary()
     const identity = new MemorySpaceIdentity(root)
     const local = space(root, 'local', { insights: [...INSIGHTS, FOURTH] })
@@ -297,9 +308,64 @@ describe.skipIf(sqlite === undefined)('Memory Space identity', () => {
     const forgotten = space(root, 'forgotten', { insights: [INSIGHTS[0]!, { ...INSIGHTS[1]!, deletedAt: '2026-10-13T01:00:00Z', updatedAt: '2026-10-13T01:00:00Z' }] })
     const before = Buffer.from(local)
     expect(identity.merge(local, edited)).toBeUndefined()
-    expect(identity.merge(local, forgotten)).toBeUndefined()
-    expect(identity.merge(forgotten, local)).toBeUndefined()
+    expect(identity.merge(edited, forgotten)).toBeUndefined()
+    expect(identity.merge(forgotten, edited)).toBeUndefined()
     expect(Buffer.from(local).equals(before)).toBe(true)
+    identity.dispose()
+  })
+
+  it('merges a forgotten memory in either direction, clears its edges, and merges concurrent additions (#881)', () => {
+    const root = temporary()
+    const identity = new MemorySpaceIdentity(root)
+    const machineA = space(root, 'machine-a', {
+      insights: [INSIGHTS[0]!, { ...INSIGHTS[1]!, deletedAt: '2026-10-13T01:00:00Z', updatedAt: '2026-10-13T01:00:00Z' }, FOURTH],
+      edges: [['i-1', 'i-4']],
+    })
+    const machineB = space(root, 'machine-b', {
+      insights: [...INSIGHTS, THIRD],
+      edges: [['i-1', 'i-2'], ['i-2', 'i-3'], ['i-1', 'i-3']],
+    })
+    const mergedOnB = identity.merge(machineB, machineA)!
+    const mergedOnA = identity.merge(machineA, machineB)!
+    expect(mergedOnB).toBeInstanceOf(Uint8Array)
+    expect(mergedOnA).toBeInstanceOf(Uint8Array)
+    expect(identity.of(mergedOnA)).toBe(identity.of(mergedOnB))
+    expect(identity.contains(mergedOnB, machineA)).toBe(true)
+    expect(identity.contains(mergedOnB, machineB)).toBe(true)
+    expect(identity.contains(mergedOnA, machineA)).toBe(true)
+    expect(identity.contains(mergedOnA, machineB)).toBe(true)
+    for (const merged of [mergedOnA, mergedOnB]) {
+      expect(inspect(root, merged, database => ({
+        active: database.prepare('SELECT id FROM insights WHERE deleted_at IS NULL ORDER BY id').all(),
+        deleted: database.prepare('SELECT id, deleted_at FROM insights WHERE deleted_at IS NOT NULL ORDER BY id').all(),
+        edges: database.prepare('SELECT source_id, target_id FROM edges ORDER BY source_id, target_id').all(),
+        broken: database.prepare('PRAGMA foreign_key_check').all(),
+      }))).toEqual({
+        active: [{ id: 'i-1' }, { id: 'i-3' }, { id: 'i-4' }],
+        deleted: [{ id: 'i-2', deleted_at: '2026-10-13T01:00:00Z' }],
+        edges: [{ source_id: 'i-1', target_id: 'i-3' }, { source_id: 'i-1', target_id: 'i-4' }],
+        broken: [],
+      })
+    }
+    const forgottenLater = space(root, 'forgotten-later', {
+      insights: [INSIGHTS[0]!, { ...INSIGHTS[1]!, deletedAt: '2026-10-14T02:00:00Z', updatedAt: '2026-10-14T02:00:00Z' }],
+      edges: [],
+    })
+    const forgottenEarlier = space(root, 'forgotten-earlier', {
+      insights: [INSIGHTS[0]!, { ...INSIGHTS[1]!, deletedAt: '2026-10-13T01:00:00Z', updatedAt: '2026-10-13T01:00:00Z' }],
+      edges: [],
+    })
+    expect(identity.of(forgottenEarlier)).toBe(identity.of(forgottenLater))
+    expect([identity.contains(forgottenEarlier, forgottenLater), identity.contains(forgottenLater, forgottenEarlier)]).toEqual([true, true])
+    expect(identity.merge(forgottenEarlier, forgottenLater)).toBe(forgottenEarlier)
+    const olderForgotten = built(root, 'older-forgotten', "CREATE TABLE insights (id TEXT PRIMARY KEY, content TEXT, deleted_at TEXT); INSERT INTO insights VALUES ('i-1', 'one', NULL), ('i-2', 'two', '2026-10-13T01:00:00Z')")
+    const newerActive = built(root, 'newer-active', "CREATE TABLE insights (id TEXT PRIMARY KEY, content TEXT, deleted_at TEXT, pinned INTEGER DEFAULT 0); INSERT INTO insights VALUES ('i-1', 'one', NULL, 1), ('i-2', 'two', NULL, 1)")
+    const mergedSchema = identity.merge(newerActive, olderForgotten)!
+    expect(mergedSchema).toBeInstanceOf(Uint8Array)
+    expect(inspect(root, mergedSchema, database => database.prepare('SELECT id, deleted_at, pinned FROM insights ORDER BY id').all())).toEqual([
+      { id: 'i-1', deleted_at: null, pinned: 1 },
+      { id: 'i-2', deleted_at: '2026-10-13T01:00:00Z', pinned: 1 },
+    ])
     identity.dispose()
   })
 

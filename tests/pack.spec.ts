@@ -417,10 +417,9 @@ describe('Mnemon Pack', () => {
     })
 
     it.each([false, true])('keeps one inactive conflict copy and respects manual activation=%s as the remote grows (#449)', async activateCopy => {
-      const source = await fixture('pack-forgotten-source', 68)
-      const target = await fixture('pack-forgotten-target', 69)
-      // This machine forgot i-2, as Mnemon's forget does; the other machine still holds it and keeps learning.
-      spaces(target.root, [{ id: 'gateway', name: 'AI Gateway routing', insights: [memories()[0]!, { ...memories()[1]!, deletedAt: '2026-10-13T01:00:00Z', updatedAt: '2026-10-13T01:00:00Z' }] }])
+      const source = await fixture('pack-edited-source', 68)
+      const target = await fixture('pack-edited-target', 69)
+      spaces(target.root, [{ id: 'gateway', name: 'AI Gateway routing', insights: [memories()[0]!, { ...memories()[1]!, content: 'Accounts warm up for two weeks before routing', updatedAt: '2026-10-13T01:00:00Z' }] }])
       const learned: SpaceInsight[] = []
       let copyId: string | undefined
       for (let round = 1; round <= 3; round += 1) {
@@ -441,9 +440,28 @@ describe('Mnemon Pack', () => {
           registry.bodies.find((body: { id: string }) => body.id === copy.id).active = true
           writeFileSync(path, JSON.stringify(registry))
         }
-        // The forgotten memory stays forgotten here; the copy holds the other machine's version, as it grows.
         expect(held(target.root, 'gateway')).toEqual(['i-1', 'i-2'])
         expect(held(target.root, bodies.find(body => body.id !== 'gateway')!.id)).toEqual(['i-1', 'i-2', ...learned.map(insight => insight.id)])
+      }
+    })
+
+    it('merges a forgotten memory and later additions across machines without conflict copies (#881)', async () => {
+      const source = await fixture('pack-forgotten-merge-source', 68)
+      const target = await fixture('pack-forgotten-merge-target', 69)
+      spaces(target.root, [{ id: 'gateway', name: 'AI Gateway routing', insights: [memories()[0]!, { ...memories()[1]!, deletedAt: '2026-10-13T01:00:00Z', updatedAt: '2026-10-13T01:00:00Z' }] }])
+      spaces(source.root, [{ id: 'gateway', name: 'AI Gateway routing', insights: memories(1, [{ id: 'i-3', content: 'Added on source' }]), edges: [['i-1', 'i-2'], ['i-1', 'i-3']] }])
+      await target.manager.importPack((await source.manager.exportPack('memory-spaces')).base64, { mode: 'merge' })
+      await source.manager.importPack((await target.manager.exportPack('memory-spaces')).base64, { mode: 'merge' })
+      for (const machine of [source, target]) {
+        expect(registryOf(machine.root).map(body => ({ id: body.id, active: body.active }))).toEqual([{ id: 'gateway', active: true }])
+        const database = new nodeSqlite!.DatabaseSync(join(machine.root, 'data', 'gateway', 'mnemon.db'))
+        try {
+          expect(database.prepare('SELECT id FROM insights WHERE deleted_at IS NULL ORDER BY id').all()).toEqual([{ id: 'i-1' }, { id: 'i-3' }])
+          expect(database.prepare('SELECT id, deleted_at FROM insights WHERE deleted_at IS NOT NULL ORDER BY id').all()).toEqual([{ id: 'i-2', deleted_at: '2026-10-13T01:00:00Z' }])
+          expect(database.prepare('SELECT source_id, target_id FROM edges ORDER BY source_id, target_id').all()).toEqual([{ source_id: 'i-1', target_id: 'i-3' }])
+        } finally {
+          database.close()
+        }
       }
     })
 
