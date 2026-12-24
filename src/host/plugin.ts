@@ -15,7 +15,8 @@ import {
 import { LiveConfig, plainHostConfig, type LiveHostConfig } from './config/live.ts'
 import { MnemonAutoBackupScheduler } from './auto-backup.ts'
 import { registerCommands } from './commands.ts'
-import type { HostContextShape, HostCredentialsService, HostWorkspaceRegistry } from './dsh.ts'
+import type { HostContextShape, HostCredentialsService } from './dsh.ts'
+import { hostWorkspaceRegistry } from './workspace-registry.ts'
 import { MnemonGitHubAuth } from './github-auth.ts'
 import { registerGuidance } from './guidance.ts'
 import { isChinese, resolveClientLanguage } from './language.ts'
@@ -42,14 +43,6 @@ export const provide = ['mnemonMemory']
 export const inject = ['tools', 'settings', 'commands', 'agents', 'subagents']
 export { LiveConfig as Config }
 export type { MnemonConfig }
-
-function optionalWorkspaceRegistry(ctx: HostContextShape): HostWorkspaceRegistry {
-  const current = (): HostWorkspaceRegistry | undefined => ctx.get('workspaceRegistry') as HostWorkspaceRegistry | undefined
-  return {
-    get: id => current()?.get(id),
-    list: () => current()?.list() ?? [],
-  }
-}
 
 function optionalCredentials(ctx: HostContextShape): HostCredentialsService | undefined {
   return ctx.get('credentials') as HostCredentialsService | undefined
@@ -78,7 +71,7 @@ export function apply(rawContext: unknown, rawConfig: MnemonConfig | LiveHostCon
     applies: 'live',
     validate: value => validateRuntimeComposition(effectiveConfig(value), extensions),
   })
-  const runtime = new LiveMnemonRuntime(createRuntimeGraph(effectiveConfig(settings.get()), undefined, extensions), optionalWorkspaceRegistry(ctx), ctx.agents, extensions)
+  const runtime = new LiveMnemonRuntime(createRuntimeGraph(effectiveConfig(settings.get()), undefined, extensions), hostWorkspaceRegistry(ctx), ctx.agents, extensions)
   runtime.useGitHubAuth(optionalGitHubAuth(ctx))
   const autoBackup = new MnemonAutoBackupScheduler(runtime)
   runtime.useAutoBackup(() => autoBackup.snapshot())

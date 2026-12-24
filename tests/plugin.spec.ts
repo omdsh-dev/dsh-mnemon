@@ -488,6 +488,35 @@ describe('dsh-mnemon plugin composition', () => {
     })
   })
 
+  it('resolves DSH 0.4 workspaces without a path through their default environment', async () => {
+    const fixture = context({ workspaceRegistry: false })
+    const workspace = dataDir()
+    apply(fixture.ctx as never, { cliPath: '/fake/mnemon', storageScope: 'workspace' })
+    await installStarter(fixture)
+    const registered = { id: 'dsh-04-workspace', title: 'DSH 0.4 Workspace', defaultEnvironmentId: 'environment-1', sessionIds: [] }
+    Object.assign(fixture.ctx, {
+      workspaceRegistry: {
+        get: (id: string) => id === registered.id ? registered : undefined,
+        list: () => [registered],
+        environments: {
+          mainDirectory: (id: string) => {
+            if (id !== 'environment-1') throw new Error('unknown environment')
+            return workspace
+          },
+        },
+      },
+    })
+
+    const readRegistration = fixture.channels.find(channel => (channel as unknown[])[0] === '/dsh-mnemon-read') as [
+      string,
+      (endpoint: string, payload: unknown) => Promise<{ ok: boolean; value?: { directory: string } }>,
+    ]
+    await expect(readRegistration[1]('runtime-memory', { workspaceId: registered.id })).resolves.toMatchObject({
+      ok: true,
+      value: { directory: join(workspace, '.mnemon', 'runtime') },
+    })
+  })
+
   it('exports a DSH Web client with its ordering dependencies', () => {
     expect(manifest.dsh.client).toEqual({
       inject: [

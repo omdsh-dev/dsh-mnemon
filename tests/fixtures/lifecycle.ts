@@ -73,7 +73,8 @@ export function fixture(
     directory?: string
     sessionId?: string
     taskModelRoute?: boolean
-    workspaces?: Array<{ path: string }>
+    workspaces?: Array<{ id?: string; path?: string; title?: string; defaultEnvironmentId?: string }>
+    workspaceEnvironments?: { mainDirectory: (id: string) => string }
     sessionModel?: { provider: string; model: string; reasoningEffort?: string }
     conversationOptions?: { provider: string; model: string; reasoningEffort?: string }
     workingDirectory?: { set: (agent: HostAgent, path: string, signal?: AbortSignal) => Promise<string> }
@@ -213,7 +214,11 @@ export function fixture(
         : name === 'llm'
           ? llm
           : name === 'workspaceRegistry' && options.workspaces !== undefined
-            ? { get: (id: string) => options.workspaces!.find(workspace => workspace.path === id), list: () => options.workspaces! }
+            ? {
+                get: (id: string) => options.workspaces!.find(workspace => (workspace.path ?? workspace.id) === id),
+                list: () => options.workspaces!,
+                environments: options.workspaceEnvironments,
+              }
             : name === 'workingDirectory'
               ? options.workingDirectory
               : undefined),

@@ -50,6 +50,7 @@ import { IdleReviewBudget } from './idle-review-budget.ts'
 import { activationOwned, contextIsActive, isInactiveContextError, isCreatingChild, isRootAgent, isTaskRecord, rootAgents, titleTask, withReservedChild } from './agent-compat.ts'
 import { childComposition, startSubagent } from './subagent-start.ts'
 import { subagentFailureDetail } from './subagent-receipts.ts'
+import { hostWorkspaceRegistry } from './workspace-registry.ts'
 
 type AgentRuntimeSource = Pick<MnemonAgentRuntimeSource, 'config' | 'forAgent' | 'executions' | 'onChanged' | 'memoryParticipation'>
 
@@ -1527,9 +1528,7 @@ export class MnemonLifecycle {
   }
 
   private registeredWorkspaces(): string[] {
-    const registry = this.ctx.get('workspaceRegistry') as { list?: () => Array<{ path?: unknown }> } | undefined
-    const listed = typeof registry?.list === 'function' ? registry.list() : []
-    return listed.flatMap(workspace => typeof workspace?.path === 'string' && workspace.path.trim() !== '' ? [resolve(workspace.path)] : [])
+    return hostWorkspaceRegistry(this.ctx).list().map(workspace => resolve(workspace.path))
   }
 
   private taskAgentModelRoute(fallbackSessionId: string, workspaceRoot: string | undefined): { options: NonNullable<CreateHostAgentOptions['agentOptions']>; source: 'fixed' | 'session' | 'dsh-default' | 'active-agent' } | undefined {
