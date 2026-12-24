@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -15,6 +16,7 @@ import { sourceFixture } from './fixtures/sources.ts'
 import { withMemoryStorageLock } from 'dsh-mnemon/extension-sdk'
 import { DOCUMENTS_DIRECTORY, DOCUMENTS_LOCK_FILE, DOCUMENTS_LOCK_STALE_MS } from 'dsh-mnemon-source-documents/contracts'
 import { RUNTIME_DIRECTORY, RUNTIME_ENTRY_DELIMITER, RUNTIME_LOCK_FILE, RUNTIME_LOCK_STALE_MS, RUNTIME_PROJECTION_FILES, runtimeProjection } from 'dsh-mnemon-source-runtime/contracts'
+import { MemorySpaceIdentity } from 'dsh-mnemon-source-memory-spaces/space-identity'
 import { sqlite as nodeSqlite, writeSpace, type SpaceInsight } from '../plugins/dsh-mnemon-source-memory-spaces/tests/memory-space-db.ts'
 
 const directories: string[] = []
@@ -489,6 +491,142 @@ describe('Mnemon Pack', () => {
       expect(registryOf(target.root).map(body => body.id).sort()).toEqual(['copy-here', 'drafts-here', 'gateway', 'ideas', 'notes'])
       expect(held(target.root, 'gateway')).toEqual(['i-1', 'i-2'])
     })
+
+    it('preserves a pre-opened SQLite writer handle and its commit across a merge import (#882)', async () => {
+      const source = await fixture('pack-open-handle-source', 72)
+      const target = await fixture('pack-open-handle-target', 73)
+      spaces(target.root, [
+        { id: 'merging', name: 'Merging', insights: memories(1) },
+        { id: 'untouched', name: 'Untouched', insights: memories(1) },
+      ])
+      spaces(source.root, [
+        { id: 'merging', name: 'Merging', insights: memories(1, [{ id: 'i-remote', content: 'Arrived from remote sync' }]) },
+        { id: 'untouched', name: 'Untouched', insights: memories(1) },
+      ])
+      const mergingPath = join(target.root, 'data', 'merging', 'mnemon.db')
+      const untouchedPath = join(target.root, 'data', 'untouched', 'mnemon.db')
+      const mergingInoBefore = statSync(mergingPath).ino
+      const untouchedInoBefore = statSync(untouchedPath).ino
+      const external = new nodeSqlite!.DatabaseSync(mergingPath)
+      const untouchedExternal = new nodeSqlite!.DatabaseSync(untouchedPath)
+      try {
+        await target.manager.importPack((await source.manager.exportPack('memory-spaces')).base64, { mode: 'merge' })
+        expect(statSync(mergingPath).ino).toBe(mergingInoBefore)
+        expect(statSync(untouchedPath).ino).toBe(untouchedInoBefore)
+        const at = '2026-10-06T00:00:00Z'
+        const insertSql = `INSERT INTO insights (id, content, category, importance, tags, entities, source, access_count, stored_at, created_at, updated_at, deleted_at, last_accessed_at, embedding, effective_importance)
+          VALUES (?, ?, 'fact', 3, '[]', '[]', 'user', 0, ?, ?, ?, NULL, NULL, NULL, 0.6)`
+        external.prepare(insertSql).run('i-cli-merging', 'CLI write on merging space', at, at, at)
+        external.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+        untouchedExternal.prepare(insertSql).run('i-cli-untouched', 'CLI write on untouched space', at, at, at)
+        untouchedExternal.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+      } finally {
+        external.close()
+        untouchedExternal.close()
+      }
+      expect(held(target.root, 'merging')).toEqual(['i-1', 'i-2', 'i-cli-merging', 'i-remote'])
+      expect(held(target.root, 'untouched')).toEqual(['i-1', 'i-2', 'i-cli-untouched'])
+    })
+
+    it('holds the live SQLite lock against another process through the final merge (#882)', async () => {
+      const source = await fixture('pack-process-source', 76)
+      const target = await fixture('pack-process-target', 77)
+      spaces(target.root, [{ id: 'project', name: 'Project', insights: memories() }])
+      spaces(source.root, [{ id: 'project', name: 'Project', insights: memories(0, [{ id: 'remote', content: 'Remote' }]) }])
+      const archive = await source.manager.exportPack('memory-spaces')
+      const path = join(target.root, 'data', 'project', 'mnemon.db')
+      const write = () => execFileSync(process.execPath, ['--no-warnings', '-e', `
+        const db = new (require('node:sqlite').DatabaseSync)(process.argv[1])
+        try {
+          db.exec("INSERT INTO insights (id, content, created_at, updated_at) VALUES ('cli', 'CLI', '2026-10-06', '2026-10-06')")
+          console.log('saved')
+        } catch (error) {
+          if (error.errcode !== 5) throw error
+          console.log('busy')
+        } finally { db.close() }
+      `, path], { encoding: 'utf8', timeout: 5000 }).trim()
+      const merge = MemorySpaceIdentity.prototype.merge
+      const probe = vi.spyOn(MemorySpaceIdentity.prototype, 'merge')
+        .mockImplementationOnce(merge)
+        .mockImplementationOnce(function (this: MemorySpaceIdentity, local, incoming) {
+          expect(write()).toBe('busy')
+          return merge.call(this, local, incoming)
+        })
+      try {
+        await target.manager.importPack(archive.base64, { mode: 'merge' })
+        expect(probe).toHaveBeenCalledTimes(2)
+      } finally { probe.mockRestore() }
+      expect(write()).toBe('saved')
+      expect(held(target.root, 'project')).toEqual(['cli', 'i-1', 'i-2', 'remote'])
+    })
+
+    it('never discards concurrent external SQLite saves during repeated merge imports (#882)', async () => {
+      const source = await fixture('pack-concurrent-cli-source', 74)
+      const target = await fixture('pack-concurrent-cli-target', 75)
+      const seedInsights = Array.from({ length: 30 }, (_, index) => ({ id: `seed-${index}`, content: `Seed fact ${index} ${'x'.repeat(200)}` }))
+      const spaceDefs = Array.from({ length: 12 }, (_, index) => ({ id: `space-${index}`, name: `Space ${index}`, insights: seedInsights }))
+      spaces(target.root, spaceDefs)
+      spaces(source.root, spaceDefs)
+      const stopFlag = new Int32Array(new SharedArrayBuffer(4))
+      const confirmed: Array<{ spaceId: string; id: string }> = []
+      const worker = new Worker(`
+        const { workerData, parentPort } = require('node:worker_threads')
+        const { join } = require('node:path')
+        const sqlite = process.getBuiltinModule('node:sqlite')
+        const stop = new Int32Array(workerData.stop)
+        const at = '2026-10-06T00:00:00Z'
+        const sql = "INSERT INTO insights (id, content, category, importance, tags, entities, source, access_count, stored_at, created_at, updated_at, deleted_at, last_accessed_at, embedding, effective_importance) VALUES (?, ?, 'fact', 3, '[]', '[]', 'user', 0, ?, ?, ?, NULL, NULL, NULL, 0.6)"
+        let seq = 0
+        while (Atomics.load(stop, 0) === 0) {
+          const spaceId = seq % 2 === 0 ? 'space-0' : 'space-5'
+          const id = 'probe-' + String(seq)
+          seq += 1
+          let db
+          try {
+            db = new sqlite.DatabaseSync(join(workerData.dataDir, spaceId, 'mnemon.db'))
+            db.exec('PRAGMA busy_timeout = 200')
+            db.prepare(sql).run(id, 'probe ' + id, at, at, at)
+            db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+            parentPort.postMessage({ spaceId, id })
+          } catch {}
+          finally {
+            try { db?.close() } catch {}
+          }
+        }
+      `, { eval: true, workerData: { dataDir: join(target.root, 'data'), stop: stopFlag.buffer } })
+      worker.on('message', (entry: { spaceId: string; id: string }) => { confirmed.push(entry) })
+      const exited = new Promise<void>(resolve => worker.once('exit', () => resolve()))
+      const remoteAdded: string[] = []
+      try {
+        for (let round = 0; round < 6; round += 1) {
+          const remoteId = `remote-${round}`
+          const remoteDb = new nodeSqlite!.DatabaseSync(join(source.root, 'data', 'space-0', 'mnemon.db'))
+          try {
+            remoteDb.prepare(`INSERT INTO insights (id, content, category, importance, tags, entities, source, access_count, stored_at, created_at, updated_at, deleted_at, last_accessed_at, embedding, effective_importance)
+              VALUES (?, ?, 'fact', 3, '[]', '[]', 'user', 0, '2026-10-06T00:00:00Z', '2026-10-06T00:00:00Z', '2026-10-06T00:00:00Z', NULL, NULL, NULL, 0.6)`).run(remoteId, `Remote ${round}`)
+            remoteDb.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+          } finally {
+            remoteDb.close()
+          }
+          const pack = (await source.manager.exportPack('memory-spaces')).base64
+          try {
+            await target.manager.importPack(pack, { mode: 'merge' })
+            remoteAdded.push(remoteId)
+          } catch (error) {
+            if (!(error instanceof Error) || !error.message.includes('is busy')) throw error
+          }
+        }
+      } finally {
+        Atomics.store(stopFlag, 0, 1)
+        await exited
+      }
+      expect(confirmed.length).toBeGreaterThan(0)
+      const space0 = new Set(held(target.root, 'space-0'))
+      const space5 = new Set(held(target.root, 'space-5'))
+      const missing = confirmed.filter(entry => !(entry.spaceId === 'space-0' ? space0 : space5).has(entry.id))
+      expect(missing).toEqual([])
+      for (const remoteId of remoteAdded) expect(space0.has(remoteId)).toBe(true)
+    }, 30_000)
   })
 
   it('keeps a valid branch scope and origin through an import and drops malformed ones', async () => {
@@ -736,6 +874,18 @@ describe('Mnemon Pack', () => {
     expect(existsSync(join(archive, 'linked.md'))).toBe(false)
     expect(readFileSync(outside, 'utf8')).toBe('Outside the archive.\n')
     expect(readdirSync(target.root).some(name => name.startsWith('.dsh-pack-stage-') || name.startsWith('.dsh-pack-backup-'))).toBe(false)
+  })
+
+  it('leaves the live database and pending WAL untouched on replace', async () => {
+    const incoming = await fixture('pack-replace-source', 10)
+    const target = await fixture('pack-replace-target', 11)
+    const archive = await incoming.manager.exportPack('memory-spaces')
+    const path = join(target.root, 'data', 'project', 'mnemon.db')
+    writeFileSync(`${path}-wal`, 'pending')
+
+    await expect(target.manager.importPack(archive.base64, { mode: 'replace' })).rejects.toThrow('not checkpointed')
+    expect(readFileSync(path)).toEqual(sqlite(11))
+    expect(readFileSync(`${path}-wal`, 'utf8')).toBe('pending')
   })
 
   it('refuses to replace an initialized root with an empty Memory Space set', async () => {
