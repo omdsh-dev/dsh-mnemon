@@ -696,6 +696,49 @@ describe('TurnActivityProjection and activity presentation', () => {
         failures: 1,
       })
     })
+
+    it('projects incremental PTC skill uses across pages and drops unsettled dispatches on tool/result (#893)', () => {
+      const events: HostSessionEvent[] = Array.from({ length: 256 }, (_, seq) => ({ seq, type: 'fixture/padding', data: {} }))
+      events[0] = { seq: 0, type: 'turn/start', data: { turn: 1 } }
+      events[254] = call(254, 1, 'run-1', 'run_code')
+      events[255] = {
+        type: 'tool/ptc-dispatch-start',
+        seq: 255,
+        data: { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:1', name: 'skill', arguments: { name: 'course-materials-ops' } },
+      }
+      const session = { ...sessionLog(events), get seq() { return events.length } }
+      const projection = new TurnSkillUseProjection()
+      expect(projection.snapshot(session)).toEqual([])
+
+      events.push(
+        {
+          type: 'tool/ptc-dispatch',
+          seq: 256,
+          data: { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:1', name: 'skill', arguments: { name: 'course-materials-ops' }, isError: false, content: [] },
+        },
+        {
+          type: 'tool/ptc-dispatch-start',
+          seq: 257,
+          data: { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:orphan', name: 'skill', arguments: { name: 'orphan-skill' } },
+        },
+      )
+      expect(projection.snapshot(session)).toEqual([
+        { turn: 1, skills: [{ name: 'course-materials-ops', by: 'model' }] },
+      ])
+
+      events.push(
+        result(258, 1, 'run-1'),
+        {
+          type: 'tool/ptc-dispatch',
+          seq: 259,
+          data: { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:orphan', name: 'skill', arguments: { name: 'orphan-skill' }, isError: false, content: [] },
+        },
+        { seq: 260, type: 'turn/end', data: { turn: 1 } },
+      )
+      expect(projection.snapshot(session)).toEqual([
+        { turn: 1, skills: [{ name: 'course-materials-ops', by: 'model' }] },
+      ])
+    })
   })
 
   describe('Unicode-safe activity summaries (#548)', () => {

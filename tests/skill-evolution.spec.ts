@@ -79,6 +79,64 @@ describe('trajectory capture', () => {
       { turn: 2, skills: [{ name: 'weekly-report', by: 'user' }] },
     ])
   })
+
+  it('captures successful PTC tools.skill dispatches in stats.skills, trajectory steps, and turnSkillUses (#893)', () => {
+    const events: HostSessionEvent[] = []
+    const push = (type: string, data: Record<string, unknown>, offset = events.length) =>
+      events.push({ type, seq: events.length, time: Date.UTC(2026, 11, 24, 15, 0, offset), data })
+    push('turn/start', { turn: 1 })
+    push('user/message', { id: 'u1', role: 'user', content: [{ type: 'text', text: 'Run the course workflow' }], source: { kind: 'user' } })
+    push('tool/call', { turn: 1, step: 1, callId: 'run-1', name: 'run_code', arguments: JSON.stringify({ code: 'await tools.skill({ name: "course-materials-ops" })' }) })
+    push('tool/ptc-dispatch-start', { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:1', name: 'skill', arguments: { name: 'course-materials-ops' } })
+    push('tool/ptc-dispatch', { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:1', name: 'skill', arguments: { name: 'course-materials-ops' }, isError: false, content: [{ type: 'text', text: '<skill_content name="course-materials-ops">ok</skill_content>' }] })
+    push('tool/ptc-dispatch-start', { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:2', name: 'skill', arguments: { name: 'course-materials-ops' } })
+    push('tool/ptc-dispatch', { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:2', name: 'skill', arguments: { name: 'course-materials-ops' }, isError: false, content: [{ type: 'text', text: '<skill_content name="course-materials-ops">ok</skill_content>' }] })
+    push('tool/ptc-dispatch-start', { rootCallId: 'run-1', parentCallId: 'run-1:ptc:nested', subCallId: 'run-1:ptc:3', name: 'skill', arguments: JSON.stringify({ name: 'release-notes' }) })
+    push('tool/ptc-dispatch', { rootCallId: 'run-1', parentCallId: 'run-1:ptc:nested', subCallId: 'run-1:ptc:3', name: 'skill', arguments: JSON.stringify({ name: 'release-notes' }), isError: false, content: [] })
+    push('tool/ptc-dispatch', { parentCallId: 'run-1', subCallId: 'run-1:ptc:4', name: 'skill', arguments: { name: 'standalone-skill' }, isError: false, content: [] })
+    push('tool/ptc-dispatch-start', { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:5', name: 'skill', arguments: { name: 'missing-skill' } })
+    push('tool/ptc-dispatch', { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:5', name: 'skill', arguments: { name: 'missing-skill' }, isError: true, content: [{ type: 'text', text: 'unknown skill' }] })
+    push('tool/ptc-dispatch', { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:6', name: 'skill', arguments: { name: 'errored-skill' }, error: { name: 'Error', code: 'NOT_FOUND' }, content: [] })
+    push('tool/ptc-dispatch-start', { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:7', name: 'bash', arguments: { command: 'ls' } })
+    push('tool/ptc-dispatch', { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:7', name: 'bash', arguments: { command: 'ls' }, isError: false, content: [] })
+    push('tool/ptc-dispatch-start', { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:unsettled', name: 'skill', arguments: { name: 'unsettled-skill' } })
+    push('tool/ptc-dispatch-start', { rootCallId: 'probe-outside', parentCallId: 'probe-outside', subCallId: 'probe-outside:ptc:1', name: 'skill', arguments: { name: 'probe-skill' } })
+    push('tool/ptc-dispatch', { rootCallId: 'probe-outside', parentCallId: 'probe-outside', subCallId: 'probe-outside:ptc:1', name: 'skill', arguments: { name: 'probe-skill' }, isError: false, content: [] })
+    push('tool/result', { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'run-1', source: { kind: 'tool', callId: 'run-1' }, content: [{ type: 'text', text: 'done' }] } })
+    push('tool/ptc-dispatch', { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:unsettled', name: 'skill', arguments: { name: 'unsettled-skill' }, isError: false, content: [] })
+    push('assistant/message', { turn: 1, step: 2, message: { id: 'a1', content: [{ type: 'text', text: 'Done.' }] } })
+    push('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const captured = captureTurn(events, 1)!
+    expect(captured).toMatchObject({
+      turn: 1,
+      toolCalls: 1,
+      toolFailures: 0,
+      toolNames: ['run_code'],
+      skills: ['course-materials-ops', 'release-notes', 'standalone-skill'],
+      reason: 'completed',
+    })
+    expect(captured.steps.filter(step => step.kind === 'skill').map(step => step.skill)).toEqual([
+      { name: 'course-materials-ops', by: 'model' },
+      { name: 'course-materials-ops', by: 'model' },
+      { name: 'release-notes', by: 'model' },
+      { name: 'standalone-skill', by: 'model' },
+    ])
+    const window = new TrajectoryWindow()
+    window.add(captured, new Date())
+    expect(window.stats().skills).toEqual(['course-materials-ops', 'release-notes', 'standalone-skill'])
+    expect(renderSteps(window.steps())).toContain('turn 1 · skill loaded: course-materials-ops (by the model)')
+    expect(turnSkillUses(events)).toEqual([
+      {
+        turn: 1,
+        skills: [
+          { name: 'course-materials-ops', by: 'model' },
+          { name: 'release-notes', by: 'model' },
+          { name: 'standalone-skill', by: 'model' },
+        ],
+      },
+    ])
+  })
 })
 
 describe('skill model answers', () => {
@@ -488,6 +546,46 @@ describe('skill evolution in the Host', () => {
     config = { ...config, evolution: false }
     await endTurn(3, 'Now do the same for the v3 changelog, grouped by component with breaking changes first.', [{ name: 'skill', args: { name: 'release-notes' } }])
     expect((await skills.activity(agent)).reviews.map(review => review.state)).toEqual(['suggested'])
+  })
+
+  it('loads SKILL.md into the review prompt and reports skill activity when loaded via PTC tools.skill (#893)', async () => {
+    config = { ...config, evolution: true, idleSeconds: 3600 }
+    let prompt = ''
+    const { skills } = evolution([(_label, text) => {
+      prompt = text
+      return {
+        outcome: 'suggest',
+        summary: 'Group release notes by component.',
+        suggestions: [{ skillName: 'release-notes', action: 'update', summary: 'Group entries by component', confidence: 0.85, signals: ['correction'], steps: [1, 2] }],
+      }
+    }])
+    const stop = skills.watch(agent)
+    const push = (type: string, data: Record<string, unknown>) =>
+      events.push({ type, seq: events.length, time: Date.UTC(2026, 11, 24, 15, 1, events.length), data })
+    push('turn/start', { turn: 1 })
+    push('user/message', { id: 'u1', role: 'user', content: [{ type: 'text', text: 'Write the release notes using the skill.' }], source: { kind: 'user' } })
+    push('tool/call', { turn: 1, step: 1, callId: 'run-1', name: 'run_code', arguments: JSON.stringify({ code: 'await tools.skill({ name: "release-notes" })' }) })
+    push('tool/ptc-dispatch-start', { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:1', name: 'skill', arguments: { name: 'release-notes' } })
+    push('tool/ptc-dispatch', { rootCallId: 'run-1', parentCallId: 'run-1', subCallId: 'run-1:ptc:1', name: 'skill', arguments: { name: 'release-notes' }, isError: false, content: [{ type: 'text', text: '<skill_content name="release-notes">ok</skill_content>' }] })
+    push('tool/result', { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'run-1', source: { kind: 'tool', callId: 'run-1' }, content: [{ type: 'text', text: 'ok' }] } })
+    push('assistant/message', { turn: 1, step: 2, message: { id: 'a1', content: [{ type: 'text', text: 'Done.' }] } })
+    push('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    listeners.get('session/event')!(agent.session as never, events.at(-1) as never)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(await skills.activity(agent)).toMatchObject({
+      available: true,
+      turns: [{ turn: 1, skills: [{ name: 'release-notes', by: 'model' }] }],
+    })
+
+    await skills.reviewNow(agent)
+    expect(prompt).toContain('skills loaded: release-notes;')
+    expect(prompt).toContain('[2] turn 1 · skill loaded: release-notes (by the model)')
+    expect(prompt).toContain('=== release-notes (user-dsh:')
+    const [suggestion] = await source.read<SkillSuggestion[]>('suggestions')
+    const trajectory = await source.read<Trajectory>('trajectory', { id: suggestion!.evidence[0]!.trajectoryId })
+    expect(trajectory.stats.skills).toEqual(['release-notes'])
+    stop()
   })
 
   it('logs a failed review, keeps its window and pauses the session after three failures', async () => {

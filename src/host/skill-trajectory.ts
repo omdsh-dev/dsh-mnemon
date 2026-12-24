@@ -49,6 +49,27 @@ function blocksText(content: unknown): string {
   return parts.join('\n')
 }
 
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+function ptcRootCallId(event: HostSessionEvent): string | undefined {
+  return nonEmptyString(event.data.rootCallId) ?? nonEmptyString(event.data.parentCallId)
+}
+
+function toolResultCallId(event: HostSessionEvent): string | undefined {
+  const message = record(event.data.message)
+  const messageSource = record(message.source)
+  return nonEmptyString(messageSource.callId) ?? nonEmptyString(message.toolCallId)
+}
+
+function dropPendingPtc(pending: Map<string, { rootCallId: string }>, rootCallId: string): void {
+  if (pending.size === 0) return
+  for (const [subCallId, entry] of pending) {
+    if (entry.rootCallId === rootCallId) pending.delete(subCallId)
+  }
+}
+
 function skillArgument(raw: unknown): string | undefined {
   const parsed = typeof raw === 'string' ? (() => { try { return JSON.parse(raw) as unknown } catch { return undefined } })() : raw
   const name = record(parsed).name
@@ -78,6 +99,7 @@ export function captureTurn(events: Iterable<HostSessionEvent>, turn: number): C
   let end: HostSessionEvent | undefined
   const steps: CapturedTurn['steps'] = []
   const calls = new Map<string, { name: string; input: string; skill?: string; at?: string }>()
+  const pendingPtc = new Map<string, { rootCallId: string; skill?: string; at?: string }>()
   const skills = new Set<string>()
   const toolNames = new Set<string>()
   let userCharacters = 0
@@ -89,7 +111,7 @@ export function captureTurn(events: Iterable<HostSessionEvent>, turn: number): C
     if (steps.length >= TRAJECTORY_COMPACT_THRESHOLD) steps.splice(0, steps.length - TRAJECTORY_MAX_STEPS)
     if (event.type === 'turn/start' && event.data.turn === turn) {
       started = true; end = undefined
-      steps.length = 0; calls.clear(); skills.clear(); toolNames.clear()
+      steps.length = 0; calls.clear(); pendingPtc.clear(); skills.clear(); toolNames.clear()
       userCharacters = 0; toolCalls = 0; toolFailures = 0
       continue
     }
@@ -111,17 +133,45 @@ export function captureTurn(events: Iterable<HostSessionEvent>, turn: number): C
       steps.push({ turn, kind: 'user', text: clip(text, TRAJECTORY_STEP_CHARACTERS), ...(at === undefined ? {} : { at }) })
       continue
     }
-    if (event.type === 'tool/call' && typeof event.data.callId === 'string' && typeof event.data.name === 'string') {
-      const name = event.data.name
+    if (event.type === 'tool/call') {
+      const callId = nonEmptyString(event.data.callId)
+      const name = typeof event.data.name === 'string' ? event.data.name : undefined
+      if (callId === undefined || name === undefined) continue
       const skill = name === 'skill' ? skillArgument(event.data.arguments) : undefined
       const at = eventTimestamp(event)
-      calls.set(event.data.callId, { name, input: argumentsText(event.data.arguments), ...(skill === undefined ? {} : { skill }), ...(at === undefined ? {} : { at }) })
+      calls.set(callId, { name, input: argumentsText(event.data.arguments), ...(skill === undefined ? {} : { skill }), ...(at === undefined ? {} : { at }) })
+      continue
+    }
+    if (event.type === 'tool/ptc-dispatch-start') {
+      const subCallId = nonEmptyString(event.data.subCallId)
+      const rootCallId = ptcRootCallId(event)
+      if (subCallId !== undefined && rootCallId !== undefined && event.data.name === 'skill' && calls.has(rootCallId)) {
+        const skill = skillArgument(event.data.arguments)
+        const at = eventTimestamp(event)
+        pendingPtc.set(subCallId, { rootCallId, ...(skill === undefined ? {} : { skill }), ...(at === undefined ? {} : { at }) })
+      }
+      continue
+    }
+    if (event.type === 'tool/ptc-dispatch') {
+      const subCallId = nonEmptyString(event.data.subCallId)
+      const pending = subCallId === undefined ? undefined : pendingPtc.get(subCallId)
+      const rootCallId = ptcRootCallId(event)
+      if (pending !== undefined && rootCallId !== undefined && rootCallId !== pending.rootCallId) continue
+      if (pending !== undefined) pendingPtc.delete(subCallId!)
+      if (event.data.name !== undefined && event.data.name !== 'skill') continue
+      if (pending === undefined && (subCallId === undefined || event.data.name !== 'skill' || rootCallId === undefined || !calls.has(rootCallId))) continue
+      if (event.data.isError === true || event.data.error !== undefined) continue
+      const skill = pending?.skill ?? skillArgument(event.data.arguments)
+      if (skill === undefined) continue
+      const at = pending?.at ?? eventTimestamp(event)
+      skills.add(skill)
+      steps.push({ turn, kind: 'skill', text: skill, skill: { name: skill, by: 'model' }, ...(at === undefined ? {} : { at }) })
       continue
     }
     if (event.type === 'tool/result') {
       const message = record(event.data.message)
-      const messageSource = record(message.source)
-      const callId = typeof messageSource.callId === 'string' ? messageSource.callId : typeof message.toolCallId === 'string' ? message.toolCallId : undefined
+      const callId = toolResultCallId(event)
+      if (callId !== undefined) dropPendingPtc(pendingPtc, callId)
       const call = callId === undefined ? undefined : calls.get(callId)
       if (call === undefined) continue
       calls.delete(callId!)
@@ -161,6 +211,8 @@ function skillUseAccumulator() {
   const turns = new Map<number, TurnSkillUse[]>()
   const seenByTurn = new Map<number, Set<string>>()
   const calls = new Map<string, { turn: number; name: string }>()
+  const callTurns = new Map<string, number>()
+  const pendingPtc = new Map<string, { turn: number; rootCallId: string; name?: string }>()
   let turn: number | undefined
   const use = (at: number, skill: TurnSkillUse): void => {
     let seen = seenByTurn.get(at)
@@ -179,30 +231,68 @@ function skillUseAccumulator() {
   }
   return {
     consume(event: HostSessionEvent): void {
-      if (event.type === 'turn/start' && typeof event.data.turn === 'number') { turn = event.data.turn; return }
-      if (event.type === 'turn/end') { turn = undefined; return }
+      if (event.type === 'turn/start' && typeof event.data.turn === 'number') {
+        turn = event.data.turn
+        calls.clear(); callTurns.clear(); pendingPtc.clear()
+        return
+      }
+      if (event.type === 'turn/end') {
+        turn = undefined
+        calls.clear(); callTurns.clear(); pendingPtc.clear()
+        return
+      }
       if (turn === undefined) return
       if (event.type === 'user/message') {
         const source = record(event.data.source)
         if (source.kind === 'skill-invocation' && typeof source.name === 'string' && source.name.trim() !== '') use(turn, { name: source.name.trim(), by: 'user' })
         return
       }
-      if (event.type === 'tool/call' && event.data.name === 'skill' && typeof event.data.callId === 'string') {
-        const name = skillArgument(event.data.arguments)
-        if (name !== undefined) calls.set(event.data.callId, { turn, name })
+      if (event.type === 'tool/call') {
+        const callId = nonEmptyString(event.data.callId)
+        if (callId === undefined) return
+        callTurns.set(callId, turn)
+        if (event.data.name === 'skill') {
+          const name = skillArgument(event.data.arguments)
+          if (name !== undefined) calls.set(callId, { turn, name })
+        }
+        return
+      }
+      if (event.type === 'tool/ptc-dispatch-start') {
+        const subCallId = nonEmptyString(event.data.subCallId)
+        const rootCallId = ptcRootCallId(event)
+        const callTurn = rootCallId === undefined ? undefined : callTurns.get(rootCallId)
+        if (subCallId !== undefined && rootCallId !== undefined && callTurn !== undefined && event.data.name === 'skill') {
+          const name = skillArgument(event.data.arguments)
+          pendingPtc.set(subCallId, { turn: callTurn, rootCallId, ...(name === undefined ? {} : { name }) })
+        }
+        return
+      }
+      if (event.type === 'tool/ptc-dispatch') {
+        const subCallId = nonEmptyString(event.data.subCallId)
+        const pending = subCallId === undefined ? undefined : pendingPtc.get(subCallId)
+        const rootCallId = ptcRootCallId(event)
+        if (pending !== undefined && rootCallId !== undefined && rootCallId !== pending.rootCallId) return
+        if (pending !== undefined) pendingPtc.delete(subCallId!)
+        if (event.data.name !== undefined && event.data.name !== 'skill') return
+        const callTurn = pending?.turn ?? (subCallId !== undefined && event.data.name === 'skill' && rootCallId !== undefined ? callTurns.get(rootCallId) : undefined)
+        if (callTurn === undefined) return
+        if (event.data.isError === true || event.data.error !== undefined) return
+        const name = pending?.name ?? skillArgument(event.data.arguments)
+        if (name !== undefined) use(callTurn, { name, by: 'model' })
         return
       }
       if (event.type === 'tool/result') {
-        const message = record(event.data.message)
-        const messageSource = record(message.source)
-        const callId = typeof messageSource.callId === 'string' ? messageSource.callId : typeof message.toolCallId === 'string' ? message.toolCallId : undefined
-        const call = callId === undefined ? undefined : calls.get(callId)
+        const callId = toolResultCallId(event)
+        if (callId === undefined) return
+        callTurns.delete(callId)
+        dropPendingPtc(pendingPtc, callId)
+        const call = calls.get(callId)
         if (call === undefined) return
-        calls.delete(callId!)
-        if (event.data.error === undefined && message.isError !== true) use(call.turn, { name: call.name, by: 'model' })
+        calls.delete(callId)
+        if (event.data.error === undefined && record(event.data.message).isError !== true) use(call.turn, { name: call.name, by: 'model' })
       }
     },
-    reset(): void { turns.clear(); seenByTurn.clear(); calls.clear(); turn = undefined },
+    reset(): void { turns.clear(); seenByTurn.clear(); calls.clear(); callTurns.clear(); pendingPtc.clear(); turn = undefined },
     result(): Array<{ turn: number; skills: TurnSkillUse[] }> {
       return [...turns].map(([number, skills]) => ({ turn: number, skills: skills.map(skill => ({ ...skill })) }))
     },
