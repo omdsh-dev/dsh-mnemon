@@ -41,6 +41,7 @@ dsh-mnemon gives DeepSeek Harness three kinds of memory: **runtime memory** in e
 
 ## What is new
 
+- Mnemon installs and loads on DSH 0.4.0-alpha.1. PTC memory tools, delegated writes and automatic reviews respect session permissions. Subagents can retry malformed results. Earlier supported hosts still work without data migration. [v1.0.3](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.3)
 - The experimental Mneko page and local bridge default to off on all platforms. Enable Mneko in settings to use authorized sessions from 80+ agents as memory across connected windows. Existing explicit choices are preserved. [v1.0.2](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.2)
 - The Memory page loads again on DSH 0.3.0-rc.4 with an older protocol package. Automatic Memory Space content search is available in Runtime Memory settings and defaults to off. Choosing a single eligible provider no longer opens a blank task session. [v1.0.1](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.1)
 - Mneko joins the Memory System as a built-in Source. The desktop bridge starts by default, falls back to off if it cannot start, and installs or updates the Mneko desktop app on macOS, Windows and Linux. Official Sources and Strategies accept dsh-mnemon 1.x. [v1.0.0](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.0)

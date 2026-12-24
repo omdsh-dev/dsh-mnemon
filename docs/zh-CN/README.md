@@ -41,6 +41,7 @@ dsh-mnemon 为 DeepSeek Harness 提供三类记忆：每一轮都会用到的**�
 
 ## 最新变化
 
+- 升级到 DSH 0.4.0-alpha.1 后可正常安装和启用 Mnemon。PTC 会话按原有权限使用记忆工具、委派写入和自动复盘，子任务可在结果格式错误时重试。保留对旧版 DSH 的支持，无需迁移数据。 [v1.0.3](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.3)
 - 实验性功能 Mneko 的页面和本机桥接在所有平台上默认关闭。开启后，可将 80+ 种 Agent 的已授权会话作为记忆来源，换个窗口也能接着上次的进度工作。已有手动设置保持不变。 [v1.0.2](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.2)
 - 修复 DSH 0.3.0-rc.4 混用旧版协议包时记忆页无法加载的问题。运行时记忆可按需启用记忆空间内容检索，默认关闭。自动选择服务时，规则只剩一个候选就直接采用，不再为此创建空会话。 [v1.0.1](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.1)
 - Mneko 作为内置 Source 加入记忆系统。桌面端桥接默认开启，启动失败时自动按关闭处理，并支持在 macOS、Windows 与 Linux 上一键安装和更新 Mneko 桌面端。官方 Source 与 Strategy 均已兼容 dsh-mnemon 1.x。 [v1.0.0](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.0)
