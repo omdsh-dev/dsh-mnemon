@@ -779,6 +779,80 @@ describe.skipIf(!available)('Mnemon Git sync', { timeout: 90_000 }, () => {
     expect(published).toContain('Prefers table output')
   })
 
+  it.skipIf(nodeSqlite === undefined)('propagates a forgotten Memory Space insight and keeps merging later additions (#881)', async () => {
+    const origin = await repository('sync-space-forget-remote')
+    const machineA = await machine('sync-space-forget-a', origin)
+    const machineB = await machine('sync-space-forget-b', origin)
+    const demoDir = (root: string) => join(root, 'data', 'demo')
+    const demoDb = (root: string) => join(demoDir(root), 'mnemon.db')
+    const at = '2026-10-05T08:37:12.218Z'
+    mkdirSync(demoDir(machineA.root), { recursive: true })
+    writeSpace(demoDb(machineA.root), {
+      insights: [
+        { id: 'i-port', content: 'port 8080' },
+        { id: 'i-cache', content: 'cache ten minutes' },
+      ],
+      edges: [['i-port', 'i-cache'], ['i-cache', 'i-port']],
+    })
+    writeFileSync(join(machineA.root, 'data', '.dsh-memory-bodies.json'), JSON.stringify({
+      version: 1,
+      bodies: [{ id: 'demo', name: 'demo', description: '', active: true, createdAt: at, updatedAt: at }],
+    }, null, 2) + '\n')
+
+    await machineA.sync.push({ message: 'Initial demo space' })
+    await machineB.sync.push({ message: 'Sync B initial' })
+
+    const mutateDb = (root: string, fn: (db: InstanceType<NonNullable<typeof nodeSqlite>['DatabaseSync']>) => void) => {
+      const db = new nodeSqlite!.DatabaseSync(demoDb(root))
+      try {
+        fn(db)
+        db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+      } finally {
+        db.close()
+      }
+    }
+    const insertFact = (root: string, id: string, content: string, linkTo?: string) => mutateDb(root, db => {
+      db.prepare(`INSERT INTO insights (id, content, category, importance, tags, entities, source, access_count, stored_at, created_at, updated_at, deleted_at, last_accessed_at, embedding, effective_importance)
+        VALUES (?, ?, 'fact', 3, '[]', '[]', 'user', 0, ?, ?, ?, NULL, NULL, NULL, 0.6)`).run(id, content, at, at, at)
+      if (linkTo !== undefined) db.prepare("INSERT INTO edges VALUES (?, ?, 'temporal', 1.0, '{}', ?)").run(linkTo, id, at)
+    })
+
+    insertFact(machineB.root, 'i-control', 'control fact', 'i-cache')
+    await machineB.sync.push({ message: 'Control fact on B' })
+    await machineA.sync.push({ message: 'Control fact reaches A' })
+
+    mutateDb(machineA.root, db => {
+      db.prepare("UPDATE insights SET deleted_at = '2026-10-06T00:00:00Z', updated_at = '2026-10-06T00:00:00Z' WHERE id = 'i-port'").run()
+      db.prepare("DELETE FROM edges WHERE source_id = 'i-port' OR target_id = 'i-port'").run()
+    })
+    await machineA.sync.push({ message: 'Forget port 8080 on A' })
+    await machineB.sync.push({ message: 'Sync forget to B' })
+
+    insertFact(machineB.root, 'i-from-b', 'new fact from B', 'i-control')
+    insertFact(machineA.root, 'i-from-a', 'new fact from A', 'i-control')
+    await machineA.sync.push({ message: 'Round 1 A' })
+    await machineB.sync.push({ message: 'Round 1 B' })
+    await machineA.sync.push({ message: 'Round 2 A' })
+
+    for (const host of [machineA, machineB]) {
+      const bodies = (JSON.parse(readFileSync(join(host.root, 'data', '.dsh-memory-bodies.json'), 'utf8')) as { bodies: Array<{ id: string; active: boolean }> }).bodies
+      expect(bodies.map(body => ({ id: body.id, active: body.active }))).toEqual([{ id: 'demo', active: true }])
+      const db = new nodeSqlite!.DatabaseSync(demoDb(host.root), { readOnly: true })
+      try {
+        expect(db.prepare('SELECT content FROM insights WHERE deleted_at IS NULL ORDER BY content').all()).toEqual([
+          { content: 'cache ten minutes' },
+          { content: 'control fact' },
+          { content: 'new fact from A' },
+          { content: 'new fact from B' },
+        ])
+        expect(db.prepare('SELECT id FROM insights WHERE deleted_at IS NOT NULL ORDER BY id').all()).toEqual([{ id: 'i-port' }])
+        expect(db.prepare("SELECT source_id, target_id FROM edges WHERE source_id = 'i-port' OR target_id = 'i-port'").all()).toEqual([])
+      } finally {
+        db.close()
+      }
+    }
+  })
+
   it.skipIf(nodeSqlite === undefined)('preserves concurrent external SQLite writes across repeated Git sync pushes (#882)', async () => {
     const origin = await repository('sync-concurrent-cli-remote')
     const host = await machine('sync-concurrent-cli-host', origin)
