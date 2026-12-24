@@ -1379,6 +1379,7 @@ function commitStaging(root: string, staging: string, components: MnemonPackComp
   const dataDir = join(root, MEMORY_SPACES_DIRECTORY)
   const registryPath = join(dataDir, MEMORY_SPACE_REGISTRY_FILE)
   const lockedUpdates: LockedSpaceUpdate[] = []
+  const lockedSnapshotDescriptors: number[] = []
   const addedDirs: string[] = []
   let previousRegistry: Uint8Array | undefined
   let registryModified = false
@@ -1395,7 +1396,10 @@ function commitStaging(root: string, staging: string, components: MnemonPackComp
         if (!existsSync(livePath)) throw new ConcurrentSpaceChangeError(`Memory Space ${id} changed during merge`)
         const database = openExclusiveSqlite(sqlite!, livePath, id)
         try {
-          const beforeBytes = sourceBytes(livePath)
+          assertRegularFile(livePath)
+          const descriptor = openSync(livePath, 'r')
+          lockedSnapshotDescriptors.push(descriptor)
+          const beforeBytes: Uint8Array = readFileSync(descriptor)
           validDatabase(beforeBytes, livePath)
           let afterBytes = beforeBytes
           for (const source of memoryMerge.updates.get(id)!) {
@@ -1508,6 +1512,7 @@ function commitStaging(root: string, staging: string, components: MnemonPackComp
     throw error
   } finally {
     for (const entry of lockedUpdates) releaseExclusiveSqlite(entry.database)
+    for (const descriptor of lockedSnapshotDescriptors) closeSync(descriptor)
     identity?.dispose()
     rmSync(staging, { recursive: true, force: true })
     rmSync(backup, { recursive: true, force: true })

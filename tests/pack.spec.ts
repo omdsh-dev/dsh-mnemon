@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -15,6 +16,7 @@ import { sourceFixture } from './fixtures/sources.ts'
 import { withMemoryStorageLock } from 'dsh-mnemon/extension-sdk'
 import { DOCUMENTS_DIRECTORY, DOCUMENTS_LOCK_FILE, DOCUMENTS_LOCK_STALE_MS } from 'dsh-mnemon-source-documents/contracts'
 import { RUNTIME_DIRECTORY, RUNTIME_ENTRY_DELIMITER, RUNTIME_LOCK_FILE, RUNTIME_LOCK_STALE_MS, RUNTIME_PROJECTION_FILES, runtimeProjection } from 'dsh-mnemon-source-runtime/contracts'
+import { MemorySpaceIdentity } from 'dsh-mnemon-source-memory-spaces/space-identity'
 import { sqlite as nodeSqlite, writeSpace, type SpaceInsight } from '../plugins/dsh-mnemon-source-memory-spaces/tests/memory-space-db.ts'
 
 const directories: string[] = []
@@ -524,6 +526,38 @@ describe('Mnemon Pack', () => {
       }
       expect(held(target.root, 'merging')).toEqual(['i-1', 'i-2', 'i-cli-merging', 'i-remote'])
       expect(held(target.root, 'untouched')).toEqual(['i-1', 'i-2', 'i-cli-untouched'])
+    })
+
+    it('holds the live SQLite lock against another process through the final merge (#882)', async () => {
+      const source = await fixture('pack-process-source', 76)
+      const target = await fixture('pack-process-target', 77)
+      spaces(target.root, [{ id: 'project', name: 'Project', insights: memories() }])
+      spaces(source.root, [{ id: 'project', name: 'Project', insights: memories(0, [{ id: 'remote', content: 'Remote' }]) }])
+      const archive = await source.manager.exportPack('memory-spaces')
+      const path = join(target.root, 'data', 'project', 'mnemon.db')
+      const write = () => execFileSync(process.execPath, ['--no-warnings', '-e', `
+        const db = new (require('node:sqlite').DatabaseSync)(process.argv[1])
+        try {
+          db.exec("INSERT INTO insights (id, content, created_at, updated_at) VALUES ('cli', 'CLI', '2026-10-06', '2026-10-06')")
+          console.log('saved')
+        } catch (error) {
+          if (error.errcode !== 5) throw error
+          console.log('busy')
+        } finally { db.close() }
+      `, path], { encoding: 'utf8', timeout: 5000 }).trim()
+      const merge = MemorySpaceIdentity.prototype.merge
+      const probe = vi.spyOn(MemorySpaceIdentity.prototype, 'merge')
+        .mockImplementationOnce(merge)
+        .mockImplementationOnce(function (this: MemorySpaceIdentity, local, incoming) {
+          expect(write()).toBe('busy')
+          return merge.call(this, local, incoming)
+        })
+      try {
+        await target.manager.importPack(archive.base64, { mode: 'merge' })
+        expect(probe).toHaveBeenCalledTimes(2)
+      } finally { probe.mockRestore() }
+      expect(write()).toBe('saved')
+      expect(held(target.root, 'project')).toEqual(['cli', 'i-1', 'i-2', 'remote'])
     })
 
     it('never discards concurrent external SQLite saves during repeated merge imports (#882)', async () => {
