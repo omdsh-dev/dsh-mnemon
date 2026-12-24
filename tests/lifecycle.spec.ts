@@ -316,6 +316,25 @@ describe('Mnemon DSH lifecycle integration', () => {
     expect(value.createTaskAgent).toHaveBeenCalledWith(expect.objectContaining({ meta: { cwd: registryWorkspace, origin: 'subagent', agentPreset: 'default' } }))
   })
 
+  it('resolves DSH 0.4 workspace directories through the environment store', async () => {
+    const value = fixture(undefined, {
+      workspaces: [
+        { id: 'unresolvable-workspace', defaultEnvironmentId: 'missing-environment' },
+        { id: 'dsh-04-workspace', defaultEnvironmentId: 'environment-1' },
+      ],
+      workspaceEnvironments: {
+        mainDirectory: id => {
+          if (id !== 'environment-1') throw new Error('unknown environment')
+          return registryWorkspace
+        },
+      },
+    })
+
+    const cwd = await value.lifecycle.runRuntimeMaintenanceTask({ storage: 'global' }, new AbortController().signal, async agent => agent.session.header?.cwd)
+
+    expect(cwd).toBe(registryWorkspace)
+  })
+
   it('keeps a workspace whose folder is gone as the task cwd, and works from an existing one where DSH checks', async () => {
     const gone = join(directories, 'deleted-project')
     const workingDirectory = { set: vi.fn(async (_agent: HostAgent, path: string) => path) }

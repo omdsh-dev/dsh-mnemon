@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -14,6 +14,7 @@ import { agentScope, createRuntimeGraph, LiveMnemonRuntime } from '../src/host/r
 import { createStorageRoot } from '../src/host/storage-root.ts'
 import { MnemonSubagentCoordinator } from '../src/host/subagent.ts'
 import { registerTools } from '../src/host/tools.ts'
+import { hostWorkspaceRegistry } from '../src/host/workspace-registry.ts'
 import { presentMemoryWake } from '../src/host/view-presentation.ts'
 import { compositionFixture } from './fixtures/composition.ts'
 import { sessionLog } from './fixtures/session-log.ts'
@@ -70,6 +71,43 @@ describe('live runtime routing and workspace persistence', () => {
       }
       expect(subagents.run).not.toHaveBeenCalled()
       expect(subagents.start).not.toHaveBeenCalled()
+    })
+
+    it.each(['global', 'workspace', 'workspaces'] as const)('keeps the DSH 0.4 status page aligned with an aliased session cwd in %s storage (#885)', async storageScope => {
+      vi.stubEnv('MNEMON_DATA_DIR', directory())
+      const root = realpathSync.native(directory()), alias = join(directory(), 'link')
+      symlinkSync(root, alias, process.platform === 'win32' ? 'junction' : 'dir')
+      const session = agent('live', alias)
+      const sessions = vi.fn(() => ['listed'])
+      const entries = [
+        { id: 'missing', defaultEnvironmentId: 'removed' },
+        { id: 'legacy', path: directory() },
+        { id: 'project', defaultEnvironmentId: 'env', get sessionIds() { return sessions() } },
+      ]
+      const registry = {
+        list: () => entries,
+        get: (id: string) => entries.find(item => item.id === id),
+        environments: { mainDirectory: (id: string) => id === 'env' ? root : '' },
+      }
+      const value = await compositionFixture(resolveConfig({ storageScope, cliPath: '/fake/mnemon' }), {
+        agents: { get: id => id === session.id ? session : undefined },
+        workspaceRegistry: hostWorkspaceRegistry({ get: () => registry }),
+      })
+      fixtures.push(value)
+      const read = createReadHandler(value.live)
+      const status = await read('status-summary', { sessionId: session.id })
+      expect(status).toMatchObject({
+        ok: true, value: { workspaceContext: {
+          mode: storageScope, aligned: true, effectiveWorkspace: { id: 'project', path: root },
+          selectedWorkspace: { id: 'project' }, workspaces: [{ id: 'legacy' }, { id: 'project' }],
+        } },
+      })
+      expect(JSON.stringify(status)).not.toContain('sessionIds')
+      expect(sessions).not.toHaveBeenCalled()
+      expect(value.live.route({ sessionId: session.id, workspaceId: 'project' }).aligned).toBe(true)
+      expect(value.live.route({ sessionId: session.id, workspaceId: 'legacy' }).aligned).toBe(storageScope === 'global')
+      expect(value.live.route({ sessionId: 'listed' }).effectiveWorkspace?.id).toBe('project')
+      await expect(read('runtime-memory', { workspaceId: 'missing' })).resolves.toMatchObject({ ok: false })
     })
 
     it.each(['global', 'workspace', 'workspaces'] as const)('routes listed sessions whose Agents are not loaded through their workspaces in %s storage', async storageScope => {
