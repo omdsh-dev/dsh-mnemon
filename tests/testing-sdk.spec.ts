@@ -136,7 +136,13 @@ window.__ModuleLoader__.load({
     }
   })
 
-  it('handles ESM module-type artifacts including repeated loads and fails closed on invalid or mutated modules', () => {
+  it('rejects a directory instead of resolving its entry point as the client', () => {
+    const dir = tempDir('mnemon-testing-directory-')
+    writeFileSync(join(dir, 'index.js'), "window.__ModuleLoader__.load({ id: 'index', factory: () => ({}) })")
+    expect(() => loadMemoryClientArtifact(dir, {})).toThrow('Expected a DSH Client artifact file')
+  })
+
+  it('reloads rebuilt client artifacts in ESM packages and rejects invalid declarations', () => {
     const dir = tempDir('mnemon-testing-esm-')
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ type: 'module' }))
     const valid = join(dir, 'valid.js')
@@ -167,7 +173,8 @@ window.__ModuleLoader__.load({
   factory: (req) => ({ dep: req('dep'), changed: true }),
 });
 `)
-    expect(() => loadMemoryClientArtifact(valid, { dep: 'three' })).toThrow('Cannot reload modified ESM DSH Client artifact')
+    expect(loadMemoryClientArtifact(valid, { dep: 'three' })).toEqual({ dep: 'three', changed: true })
+    expect(loadMemoryClientArtifact(pathToFileURL(valid), { dep: 'four' })).toEqual({ dep: 'four', changed: true })
 
     expect(() => loadMemoryClientArtifact(empty, {})).toThrow('No DSH Client declaration in artifact')
     expect(() => loadMemoryClientArtifact(empty, {})).toThrow('No DSH Client declaration in artifact')

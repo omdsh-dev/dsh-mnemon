@@ -1,7 +1,8 @@
 import { Context, type Plugin } from '@deepseek-ai/cordis'
-import { realpathSync, statSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { provideMemoryRuntime } from '../core/runtime.ts'
@@ -243,6 +244,7 @@ function esmArtifactCache(): Map<string, { stamp: string; declaration: ClientArt
 
 function artifactFileStamp(path: string): string {
   const stat = statSync(path, { bigint: true })
+  if (!stat.isFile()) throw new Error('Expected a DSH Client artifact file')
   return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
 }
 
@@ -288,14 +290,34 @@ function withModuleLoader<T>(hostWindow: Record<string, unknown>, loader: { load
   }
 }
 
+function requireClientScript(path: string): unknown {
+  const key = artifactRequire.resolve(path)
+  const prior = artifactRequire.cache[key]
+  delete artifactRequire.cache[key]
+  try {
+    return artifactRequire(key)
+  } finally {
+    if (prior === undefined) delete artifactRequire.cache[key]
+    else artifactRequire.cache[key] = prior
+  }
+}
+
+function requireCommonJsCopy(path: string): unknown {
+  const dir = mkdtempSync(join(tmpdir(), 'mnemon-testing-'))
+  try {
+    const script = join(dir, 'client.cjs')
+    copyFileSync(path, script)
+    return requireClientScript(script)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 function loadClientDeclaration(hostWindow: Record<string, unknown>, resolvedPath: string): ClientArtifactDeclaration {
   const stamp = artifactFileStamp(resolvedPath)
   const cache = esmArtifactCache()
   const cached = cache.get(resolvedPath)
-  if (cached !== undefined) {
-    if (cached.stamp === stamp) return cached.declaration
-    throw new Error(`Cannot reload modified ESM DSH Client artifact: ${resolvedPath}`)
-  }
+  if (cached?.stamp === stamp) return cached.declaration
   let declaration: ClientArtifactDeclaration | undefined
   const loader = {
     load(value: unknown) {
@@ -305,15 +327,10 @@ function loadClientDeclaration(hostWindow: Record<string, unknown>, resolvedPath
       declaration = value
     },
   }
-  delete artifactRequire.cache[resolvedPath]
-  let loaded: unknown
-  try {
-    loaded = withModuleLoader(hostWindow, loader, () => artifactRequire(resolvedPath))
-  } finally {
-    delete artifactRequire.cache[resolvedPath]
-  }
+  const load = cached !== undefined || !process.features.require_module ? requireCommonJsCopy : requireClientScript
+  const loaded = withModuleLoader(hostWindow, loader, () => load(resolvedPath))
   if (declaration === undefined) throw new Error('No DSH Client declaration in artifact')
-  if (isModuleNamespace(loaded)) cache.set(resolvedPath, { stamp, declaration })
+  if (cached !== undefined || isModuleNamespace(loaded)) cache.set(resolvedPath, { stamp, declaration })
   return declaration
 }
 
@@ -322,9 +339,8 @@ export function loadMemoryClientArtifact<T extends object = Record<string, unkno
   dependencies: Readonly<Record<string, unknown>>,
 ): T {
   const canonicalPath = realpathSync(path instanceof URL ? fileURLToPath(path) : resolve(path))
-  const resolvedPath = artifactRequire.resolve(canonicalPath)
   return withTemporaryWindow(hostWindow => {
-    const declaration = loadClientDeclaration(hostWindow, resolvedPath)
+    const declaration = loadClientDeclaration(hostWindow, canonicalPath)
     return declaration.factory(id => {
       if (!Object.hasOwn(dependencies, id)) throw new Error(`Missing Client test dependency: ${id}`)
       return dependencies[id]
