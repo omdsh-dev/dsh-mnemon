@@ -1,5 +1,10 @@
 import { Context, type Plugin } from '@deepseek-ai/cordis'
-import { readFileSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import process from 'node:process'
+import { fileURLToPath } from 'node:url'
 import { provideMemoryRuntime } from '../core/runtime.ts'
 import type { MemoryGenerationHost } from '../core/generation.ts'
 import { jsonClone } from '../core/definitions.ts'
@@ -224,29 +229,121 @@ export class MemoryCompositionRunner {
 
 export { DEFAULT_MEMORY_VIEW_BUDGET }
 
+interface ClientArtifactDeclaration {
+  id: string
+  factory(require: (id: string) => unknown): unknown
+}
+
+const artifactRequire = createRequire(import.meta.url)
+const ESM_ARTIFACT_CACHE = Symbol.for('dsh-mnemon.testing.esmClientArtifacts')
+
+function esmArtifactCache(): Map<string, { stamp: string; declaration: ClientArtifactDeclaration }> {
+  const holder = process as unknown as Record<symbol, Map<string, { stamp: string; declaration: ClientArtifactDeclaration }> | undefined>
+  return holder[ESM_ARTIFACT_CACHE] ??= new Map()
+}
+
+function artifactFileStamp(path: string): string {
+  const stat = statSync(path, { bigint: true })
+  if (!stat.isFile()) throw new Error('Expected a DSH Client artifact file')
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+}
+
+function isModuleNamespace(value: unknown): boolean {
+  return typeof value === 'object'
+    && value !== null
+    && Object.getPrototypeOf(value) === null
+    && (value as Record<symbol, unknown>)[Symbol.toStringTag] === 'Module'
+}
+
+function isClientArtifactDeclaration(value: unknown): value is ClientArtifactDeclaration {
+  return typeof value === 'object'
+    && value !== null
+    && typeof (value as { id?: unknown }).id === 'string'
+    && typeof (value as { factory?: unknown }).factory === 'function'
+}
+
+function withTemporaryWindow<T>(operation: (hostWindow: Record<string, unknown>) => T): T {
+  const host = globalThis as Record<string, unknown>
+  const existing = host.window
+  if (typeof existing === 'object' && existing !== null) return operation(existing as Record<string, unknown>)
+  const hadWindow = Object.prototype.hasOwnProperty.call(host, 'window')
+  const previousWindow = Object.getOwnPropertyDescriptor(host, 'window')
+  const syntheticWindow: Record<string, unknown> = {}
+  Object.defineProperty(host, 'window', { value: syntheticWindow, configurable: true, writable: true, enumerable: true })
+  try {
+    return operation(syntheticWindow)
+  } finally {
+    if (hadWindow && previousWindow !== undefined) Object.defineProperty(host, 'window', previousWindow)
+    else delete host.window
+  }
+}
+
+function withModuleLoader<T>(hostWindow: Record<string, unknown>, loader: { load(value: unknown): void }, operation: () => T): T {
+  const hadLoader = Object.prototype.hasOwnProperty.call(hostWindow, '__ModuleLoader__')
+  const previousLoader = Object.getOwnPropertyDescriptor(hostWindow, '__ModuleLoader__')
+  Object.defineProperty(hostWindow, '__ModuleLoader__', { value: loader, configurable: true, writable: true, enumerable: false })
+  try {
+    return operation()
+  } finally {
+    if (hadLoader && previousLoader !== undefined) Object.defineProperty(hostWindow, '__ModuleLoader__', previousLoader)
+    else delete hostWindow.__ModuleLoader__
+  }
+}
+
+function requireClientScript(path: string): unknown {
+  const key = artifactRequire.resolve(path)
+  const prior = artifactRequire.cache[key]
+  delete artifactRequire.cache[key]
+  try {
+    return artifactRequire(key)
+  } finally {
+    if (prior === undefined) delete artifactRequire.cache[key]
+    else artifactRequire.cache[key] = prior
+  }
+}
+
+function requireCommonJsCopy(path: string): unknown {
+  const dir = mkdtempSync(join(tmpdir(), 'mnemon-testing-'))
+  try {
+    const script = join(dir, 'client.cjs')
+    copyFileSync(path, script)
+    return requireClientScript(script)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+function loadClientDeclaration(hostWindow: Record<string, unknown>, resolvedPath: string): ClientArtifactDeclaration {
+  const stamp = artifactFileStamp(resolvedPath)
+  const cache = esmArtifactCache()
+  const cached = cache.get(resolvedPath)
+  if (cached?.stamp === stamp) return cached.declaration
+  let declaration: ClientArtifactDeclaration | undefined
+  const loader = {
+    load(value: unknown) {
+      if (declaration !== undefined || !isClientArtifactDeclaration(value)) {
+        throw new Error('Expected exactly one DSH Client artifact declaration')
+      }
+      declaration = value
+    },
+  }
+  const load = cached !== undefined || !process.features.require_module ? requireCommonJsCopy : requireClientScript
+  const loaded = withModuleLoader(hostWindow, loader, () => load(resolvedPath))
+  if (declaration === undefined) throw new Error('No DSH Client declaration in artifact')
+  if (cached !== undefined || isModuleNamespace(loaded)) cache.set(resolvedPath, { stamp, declaration })
+  return declaration
+}
+
 export function loadMemoryClientArtifact<T extends object = Record<string, unknown>>(
   path: string | URL,
   dependencies: Readonly<Record<string, unknown>>,
 ): T {
-  let declaration: { id: string; factory(require: (id: string) => unknown): unknown } | undefined
-  const loader = { load(value: typeof declaration) {
-    if (declaration !== undefined || value === undefined || typeof value.id !== 'string' || typeof value.factory !== 'function') {
-      throw new Error('Expected exactly one DSH Client artifact declaration')
-    }
-    declaration = value
-  } }
-  const actualWindow = (globalThis as unknown as { window?: object }).window ?? {}
-  const window = new Proxy(actualWindow, {
-    get(target, key) {
-      if (key === '__ModuleLoader__') return loader
-      const value = Reflect.get(target, key, target) as unknown
-      return typeof value === 'function' ? value.bind(target) : value
-    },
+  const canonicalPath = realpathSync(path instanceof URL ? fileURLToPath(path) : resolve(path))
+  return withTemporaryWindow(hostWindow => {
+    const declaration = loadClientDeclaration(hostWindow, canonicalPath)
+    return declaration.factory(id => {
+      if (!Object.hasOwn(dependencies, id)) throw new Error(`Missing Client test dependency: ${id}`)
+      return dependencies[id]
+    }) as T
   })
-  new Function('window', readFileSync(path, 'utf8'))(window)
-  if (declaration === undefined) throw new Error('No DSH Client declaration in artifact')
-  return declaration.factory(id => {
-    if (!Object.hasOwn(dependencies, id)) throw new Error(`Missing Client test dependency: ${id}`)
-    return dependencies[id]
-  }) as T
 }
