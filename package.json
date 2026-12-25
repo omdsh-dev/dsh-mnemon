@@ -1,6 +1,6 @@
 {
   "name": "dsh-mnemon",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Composable, view-based context for DeepSeek Harness. Pluggable sources and strategies, with layered memory and self-evolving skills out of the box.",
   "keywords": [
     "deepseek-harness",
@@ -221,7 +221,7 @@
     "@deepseek-ai/cosmokit": "^1.8.5",
     "@deepseek-ai/schemastery": "^3.18.4",
     "dsh-mneko": "^1.1.2",
-    "dsh-mnemon-provider-byterover": "0.5.13",
+    "dsh-mnemon-provider-byterover": "0.5.14",
     "dsh-mnemon-provider-hindsight": "0.5.11",
     "dsh-mnemon-provider-holographic": "0.5.12",
     "dsh-mnemon-provider-honcho": "0.5.8",

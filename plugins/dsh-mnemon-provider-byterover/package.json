@@ -1,6 +1,6 @@
 {
   "name": "dsh-mnemon-provider-byterover",
-  "version": "0.5.13",
+  "version": "0.5.14",
   "description": "ByteRover Provider child for the Memory Spaces Source.",
   "license": "MIT",
   "type": "module",
