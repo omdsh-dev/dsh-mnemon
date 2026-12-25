@@ -41,6 +41,15 @@ const hostLeaks = [
   'https://registry.npmjs.org', 'dsh-mnemon-update-backup-', 'unsupported Source assistance operation',
   'login/device/code', 'login/oauth/access_token', 'api.github.com', 'Ov23liq4i7n8UsylGRfb',
 ].filter(pattern => clientBundle.includes(pattern))
+const dynamicEvalPatterns = [/\bnew\s+Function\b/u, /\bFunction\s*\(/u, /\beval\s*\(/u, /['"]node:vm['"]/u]
+const dynamicEvalHits = paths
+  .filter(path => /^lib\/.+\.js$/u.test(path))
+  .flatMap(path => {
+    const source = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
+    return dynamicEvalPatterns
+      .filter(pattern => pattern.test(source))
+      .map(pattern => `${path}: ${String(pattern)}`)
+  })
 const readmeFiles = ['README.md', 'README.zh-CN.md']
 const relativeReadmeImages = readmeFiles.flatMap((path) => {
   const source = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
@@ -54,10 +63,11 @@ const relativeReadmeImages = readmeFiles.flatMap((path) => {
 
 const maximumUnpackedBytes = 3_800_000
 
-if (missing.length > 0 || unexpected.length > 0 || hostLeaks.length > 0 || relativeReadmeImages.length > 0 || pack.unpackedSize > maximumUnpackedBytes) {
+if (missing.length > 0 || unexpected.length > 0 || hostLeaks.length > 0 || dynamicEvalHits.length > 0 || relativeReadmeImages.length > 0 || pack.unpackedSize > maximumUnpackedBytes) {
   if (missing.length > 0) console.error(`Missing package files:\n${missing.map(path => `- ${path}`).join('\n')}`)
   if (unexpected.length > 0) console.error(`Unexpected package files:\n${unexpected.map(path => `- ${path}`).join('\n')}`)
   if (hostLeaks.length > 0) console.error(`Host-only code leaked into lib/client.js:\n${hostLeaks.map(pattern => `- ${pattern}`).join('\n')}`)
+  if (dynamicEvalHits.length > 0) console.error(`Disallowed dynamic code evaluation in published JS files:\n${dynamicEvalHits.map(hit => `- ${hit}`).join('\n')}`)
   if (relativeReadmeImages.length > 0) console.error(`README images must use absolute HTTPS URLs so npm can render assets excluded from the package:\n${relativeReadmeImages.map(image => `- ${image}`).join('\n')}`)
   if (pack.unpackedSize > maximumUnpackedBytes) console.error(`Unpacked package is ${pack.unpackedSize} bytes; expected at most ${maximumUnpackedBytes}.`)
   process.exit(1)
