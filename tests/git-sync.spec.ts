@@ -2,7 +2,8 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MemorySpaceIdentity } from 'dsh-mnemon-source-memory-spaces/space-identity'
 import { unzipSync, zipSync } from 'fflate'
 import { resolveConfig } from '../src/host/config.ts'
 import { MnemonPackManager } from '../src/host/pack.ts'
@@ -946,6 +947,34 @@ describe.skipIf(!available)('Mnemon Git sync', { timeout: 90_000 }, () => {
       await machineA.sync.push()
       await machineB.sync.push()
       expect(spacesOf(machineB.root)).toEqual(['gone', 'keep'])
+    })
+
+    it('preserve files that were never part of the synced database', async () => {
+      const { machineA, machineB } = await pair('sync-space-local-backup')
+      const backup = databaseOf(machineB.root, 'gone') + '.bak'
+      writeFileSync(backup, 'local backup')
+      remove(machineA.root, 'gone')
+      await machineA.sync.push()
+      await machineB.sync.pull()
+      expect(readFileSync(backup, 'utf8')).toBe('local backup')
+      expect(registeredOf(machineB.root)).toContain('gone')
+    })
+
+    it('keep a space renamed between planning and applying the removal', async () => {
+      const { machineA, machineB } = await pair('sync-space-concurrent-rename')
+      remove(machineA.root, 'gone')
+      await machineA.sync.push()
+      const path = registryOf(machineB.root)
+      const dispose = MemorySpaceIdentity.prototype.dispose
+      const probe = vi.spyOn(MemorySpaceIdentity.prototype, 'dispose').mockImplementationOnce(function (this: MemorySpaceIdentity) {
+        dispose.call(this)
+        writeFileSync(path, readFileSync(path, 'utf8').replace('"Gone"', '"Renamed"'))
+      })
+      try {
+        await machineB.sync.pull({ components: ['memory-spaces'] })
+      } finally { probe.mockRestore() }
+      expect(readFileSync(path, 'utf8')).toContain('"Renamed"')
+      expect(spacesOf(machineB.root)).toContain('gone')
     })
 
     it('are not inferred from lost or replaced data', async () => {

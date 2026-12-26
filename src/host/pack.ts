@@ -25,7 +25,7 @@ import {
   parseDocumentIndex, type DocumentIndex, type DocumentRecord,
 } from 'dsh-mnemon-source-documents/contracts'
 import {
-  MEMORY_SPACE_DATABASE_FILE, MEMORY_SPACE_ID_PATTERN, MEMORY_SPACE_NAME_MAX_LENGTH, MEMORY_SPACE_REGISTRY_FILE, MEMORY_SPACES_DIRECTORY, MNEMON_ACTIVE_STORE_FILE,
+  MEMORY_SPACE_DATABASE_FILE, MEMORY_SPACE_ID_PATTERN, MEMORY_SPACE_NAME_MAX_LENGTH, MEMORY_SPACE_REGISTRY_FILE, MEMORY_SPACE_SYNC_BASE_FILE, MEMORY_SPACES_DIRECTORY, MNEMON_ACTIVE_STORE_FILE,
   parseMemorySpaceRegistry, type MemorySpaceRegistryEntry, type MemorySpaceRegistryFile,
 } from 'dsh-mnemon-source-memory-spaces/contracts'
 import { MemorySpaceIdentity } from 'dsh-mnemon-source-memory-spaces/space-identity'
@@ -62,7 +62,7 @@ const RUNTIME_PROJECTION_PATHS = {
 } as const satisfies Record<RuntimeMemoryTarget, string>
 export const DOCUMENTS_INDEX_PATH = `payload/${DOCUMENTS_DIRECTORY}/${DOCUMENTS_INDEX_FILE}`
 const MEMORY_SPACE_REGISTRY_PATH = `payload/${MEMORY_SPACES_DIRECTORY}/${MEMORY_SPACE_REGISTRY_FILE}`
-export const SPACES_BASE_FILE = '.dsh-spaces-base.json'
+const SPACE_DATABASE_FILES = new Set(['', '-wal', '-shm', '-journal'].map(suffix => MEMORY_SPACE_DATABASE_FILE + suffix))
 const STATE_TOMBSTONE_FILE = 'tombstones.json'
 const STATE_RUNTIME_INDEX_FILE = 'runtime-index.json'
 const COMPONENT_ORDER = MNEMON_PACK_COMPONENTS
@@ -88,7 +88,7 @@ interface MemorySpaceMergeSource {
 interface MemorySpaceMergePlan {
   readonly updates: Map<string, MemorySpaceMergeSource[]>
   readonly additions: Array<{ body: MemorySpaceRegistryEntry; database: Uint8Array }>
-  readonly removals: Map<string, string>
+  readonly removals: Map<string, { body: MemorySpaceRegistryEntry; content: string }>
   readonly recoveredMetadata: Map<string, MemorySpaceRegistryEntry>
   readonly registryNeedsWrite: boolean
 }
@@ -1331,7 +1331,7 @@ function planMemorySpacesMerge(root: string, pack: ParsedPack, base: Readonly<Re
   const ids = new Set(existingIds)
   const updates = new Map<string, MemorySpaceMergeSource[]>()
   const additions: Array<{ body: MemorySpaceRegistryEntry; database: Uint8Array }> = []
-  const removals = new Map<string, string>()
+  const removals: MemorySpaceMergePlan['removals'] = new Map()
   const recoveredMetadata = new Map<string, MemorySpaceRegistryEntry>()
   const identity = new MemorySpaceIdentity(root)
   try {
@@ -1391,7 +1391,7 @@ function planMemorySpacesMerge(root: string, pack: ParsedPack, base: Readonly<Re
       for (const body of current.registry.bodies) {
         if (!existingIds.has(body.id) || incomingIds.has(body.id) || incomingNames.has(body.name)) continue
         const database = current.databases.get(body.id)!
-        if (unchanged(body, database)) removals.set(body.id, identity.of(database))
+        if (unchanged(body, database)) removals.set(body.id, { body, content: identity.of(database) })
       }
       if (removals.size === current.registry.bodies.length) removals.clear()
     }
@@ -1547,9 +1547,10 @@ function commitStaging(root: string, staging: string, components: MnemonPackComp
           throw error
         }
       }
-      for (const [id, content] of [...memoryMerge.removals].sort(([left], [right]) => left.localeCompare(right))) {
+      for (const [id, { content }] of [...memoryMerge.removals].sort(([left], [right]) => left.localeCompare(right))) {
         const livePath = join(dataDir, id, MEMORY_SPACE_DATABASE_FILE)
         if (!existsSync(livePath)) throw new ConcurrentSpaceChangeError(`Memory Space ${id} changed during merge`)
+        if (readdirSync(dirname(livePath), { withFileTypes: true }).some(file => !file.isFile() || !SPACE_DATABASE_FILES.has(file.name))) continue
         const database = openExclusiveSqlite(sqlite!, livePath, id)
         const entry: LockedSpaceRemoval = { id, content, database, descriptor: openSync(livePath, 'r'), released: false, moved: false }
         lockedRemovals.push(entry)
@@ -1618,13 +1619,20 @@ function commitStaging(root: string, staging: string, components: MnemonPackComp
       }
       preAdditionBodies = [...preAdditionById.values()]
       const plannedById = new Map(preAdditionById)
-      for (const { id } of lockedRemovals) plannedById.delete(id)
+      for (const { id } of lockedRemovals) {
+        const expected = memoryMerge.removals.get(id)!.body
+        const current = plannedById.get(id)
+        if (current?.name !== expected.name || current.description !== expected.description) {
+          throw new ConcurrentSpaceChangeError(`Memory Space ${id} changed during merge`)
+        }
+        plannedById.delete(id)
+      }
       for (const addition of lockedAdditions) plannedById.set(addition.body.id, addition.body)
       plannedBodies = [...plannedById.values()]
       if (memoryMerge.registryNeedsWrite || extraAdditions.length > 0) {
         const removedIds = new Set(lockedRemovals.map(entry => entry.id))
         const dropsMissingSpace = [...disk.listedIds].some(id => !plannedById.has(id) && !removedIds.has(id))
-        if (dropsMissingSpace) rmSync(join(dataDir, SPACES_BASE_FILE), { force: true })
+        if (dropsMissingSpace) rmSync(join(dataDir, MEMORY_SPACE_SYNC_BASE_FILE), { force: true })
         const nextRegistry: MemorySpaceRegistryFile = { version: 1, bodies: plannedBodies }
         writeAtomicFileSync(registryPath, `${JSON.stringify(nextRegistry, null, 2)}\n`)
         registryModified = true

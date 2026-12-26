@@ -9,7 +9,7 @@ import { runProcess, type ProcessRunner } from './process.ts'
 import {
   DOCUMENTS_INDEX_PATH, MnemonPackManager, MNEMON_PACK_MAX_EXPANDED_BYTES, RUNTIME_MEMORIES_PATH,
   createTombstoneIndex, documentVersions, entryKey, entryTombstoneKey, memorySpaceVersions, parseMachineIdentity, parseManifest as parseManifestJson, parseRuntime, parseTombstones,
-  payloadPrefix, SPACES_BASE_FILE, tombstoneCoversTimestamp, tombstoneKey,
+  payloadPrefix, tombstoneCoversTimestamp, tombstoneKey,
   type RuntimeFile, type StoredRuntimeEntry,
 } from './pack.ts'
 import type {
@@ -20,7 +20,7 @@ import type {
   MnemonSyncLastRun, MnemonSyncPreview, MnemonSyncPullResult, MnemonSyncPushResult, MnemonSyncRemoteIssue,
   MnemonMachineIdentity, MnemonSyncRemoteStatus, MnemonSyncStatus, MnemonTombstone,
 } from './protocol.ts'
-import { MEMORY_SPACES_DIRECTORY } from 'dsh-mnemon-source-memory-spaces/contracts'
+import { MEMORY_SPACE_SYNC_BASE_FILE, MEMORY_SPACES_DIRECTORY } from 'dsh-mnemon-source-memory-spaces/contracts'
 import type { RuntimeMemoryLimits } from 'dsh-mnemon-source-runtime/contracts'
 import { MNEMON_PACK_COMPONENTS, MNEMON_SYNC_DEFAULT_AUTHOR_EMAIL, MNEMON_SYNC_DEFAULT_AUTHOR_NAME, MNEMON_SYNC_TOKEN_ENV } from './protocol.ts'
 import { MnemonGitHubAuth } from './github-auth.ts'
@@ -832,7 +832,7 @@ export class MnemonGitSync {
   }
 
   private spacesBasePath(): string {
-    return join(this.packs.target().root, MEMORY_SPACES_DIRECTORY, SPACES_BASE_FILE)
+    return join(this.packs.target().root, MEMORY_SPACES_DIRECTORY, MEMORY_SPACE_SYNC_BASE_FILE)
   }
 
   private readSpacesBase(settings: MnemonSyncSettings & { repoUrl: string }): { commit: string; spaces: Record<string, string> } | undefined {
