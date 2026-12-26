@@ -120,6 +120,10 @@ Once connected, the row shows the repository, whether it answers and how it auth
 
 New conflicting Memory Space copies are named `<original name> (import conflict <source fingerprint>)` and start **inactive**, so their memories do not automatically enter recall or write routing. Inspect the preserved copy in Memory Spaces and activate it explicitly when wanted. Repeated imports update the same copy without resetting a manual activation. Existing copies keep their names and activation settings; this change does not rewrite or delete stored memories.
 
+Deleting a whole space also syncs across machines. The first sync or merge records the branch state in `data/.dsh-spaces-base.json` on each machine. Later, deleting a space from the Memory page removes unchanged copies on other machines. Reading a space does not count as an edit. A copy with changed memories, a new name or description, or extra local files such as a backup is kept and can sync back.
+
+A deletion needs both the store and its entry in `.dsh-memory-bodies.json` to be gone. Running `mnemon store remove` alone, losing the registry or replacing `data/` does not propagate a deletion. If **Bring them back** is available for deleted Runtime entries, using it also restores deleted spaces still on the branch. Update all machines because older versions can publish deleted spaces again.
+
 - **No stuck lock.** The sync lock records its owner, so a Host that stopped mid-operation does not leave every later sync refused: a lock whose process is gone is taken over at once, one an older version left without a record after 15 minutes, and any lock after an hour. The one-command credential files such a Host left behind are removed.
 - **An edit travels, not a copy.** A Project Document differs on the two sides only when both changed it since they last agreed.
   - After every merge and every publish, a machine records each Project Document's version as it and the branch then agree on it, and the commit they agreed at (`state/sync/base.json`). A version covers the text, title, description, archive and links, but not when the document was last read.

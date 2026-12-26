@@ -2,13 +2,13 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { removeDisposableDirectory } from './disposable-directory.ts'
 import { writeAtomicJsonSync } from './fs-atomic.ts'
-import { join, relative, resolve, sep } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { zipSync, unzipSync, type Unzipped } from 'fflate'
 import type { ResolvedConfig } from './config.ts'
 import { runProcess, type ProcessRunner } from './process.ts'
 import {
   DOCUMENTS_INDEX_PATH, MnemonPackManager, MNEMON_PACK_MAX_EXPANDED_BYTES, RUNTIME_MEMORIES_PATH,
-  createTombstoneIndex, documentVersions, entryKey, entryTombstoneKey, parseMachineIdentity, parseManifest as parseManifestJson, parseRuntime, parseTombstones,
+  createTombstoneIndex, documentVersions, entryKey, entryTombstoneKey, memorySpaceVersions, parseMachineIdentity, parseManifest as parseManifestJson, parseRuntime, parseTombstones,
   payloadPrefix, tombstoneCoversTimestamp, tombstoneKey,
   type RuntimeFile, type StoredRuntimeEntry,
 } from './pack.ts'
@@ -20,6 +20,7 @@ import type {
   MnemonSyncLastRun, MnemonSyncPreview, MnemonSyncPullResult, MnemonSyncPushResult, MnemonSyncRemoteIssue,
   MnemonMachineIdentity, MnemonSyncRemoteStatus, MnemonSyncStatus, MnemonTombstone,
 } from './protocol.ts'
+import { MEMORY_SPACE_SYNC_BASE_FILE, MEMORY_SPACES_DIRECTORY } from 'dsh-mnemon-source-memory-spaces/contracts'
 import type { RuntimeMemoryLimits } from 'dsh-mnemon-source-runtime/contracts'
 import { MNEMON_PACK_COMPONENTS, MNEMON_SYNC_DEFAULT_AUTHOR_EMAIL, MNEMON_SYNC_DEFAULT_AUTHOR_NAME, MNEMON_SYNC_TOKEN_ENV } from './protocol.ts'
 import { MnemonGitHubAuth } from './github-auth.ts'
@@ -681,11 +682,16 @@ export class MnemonGitSync {
     let merged: MnemonSyncPushResult['merged']
     if (remote !== undefined) {
       const base = await this.agreedDocuments(settings, remote.commit, signal)
+      const spacesBase = await this.agreedSpaces(settings, remote.commit, signal)
       const imported = await this.packs.importPack(
         Buffer.from(remote.archive).toString('base64'),
-        { mode: 'merge', tombstones: { version: 1, tombstones: remote.tombstones }, ...(base === undefined ? {} : { documentsBase: base }) },
+        {
+          mode: 'merge', tombstones: { version: 1, tombstones: remote.tombstones },
+          ...(base === undefined ? {} : { documentsBase: base }), ...(spacesBase === undefined ? {} : { spacesBase }),
+        },
       )
       if (imported.components.includes('documents')) this.agree(settings, remote.files, remote.commit)
+      if (imported.components.includes('memory-spaces')) this.agreeSpaces(settings, remote.files, remote.commit)
       merged = {
         commit: remote.commit,
         ...(remote.machine === undefined ? {} : { machine: { id: remote.machine.id, label: remote.machine.label } }),
@@ -719,7 +725,10 @@ export class MnemonGitSync {
     const published: { pushed: boolean; reason?: string; failure?: MnemonSyncFailureReason } = committed
       ? await this.publish(settings, await this.credential(settings), signal)
       : { pushed: false, reason: prepared.tip === undefined ? 'nothing to publish' : 'the branch already holds this payload' }
-    if (published.pushed || (!committed && prepared.tip !== undefined)) this.agree(settings, entries, head)
+    if (published.pushed || (!committed && prepared.tip !== undefined)) {
+      this.agree(settings, entries, head)
+      this.agreeSpaces(settings, entries, head)
+    }
     const compaction = await this.compact(signal)
     const summary = exported.manifest.summary.map(entry => ({ ...entry, changed: componentChanged(before, entries, entry.component) }))
     return {
@@ -818,6 +827,41 @@ export class MnemonGitSync {
         return
       }
       writeAtomicJsonSync(path, { version: 1, scope: this.agreementScope(settings), commit, documents })
+    } catch {
+    }
+  }
+
+  private spacesBasePath(): string {
+    return join(this.packs.target().root, MEMORY_SPACES_DIRECTORY, MEMORY_SPACE_SYNC_BASE_FILE)
+  }
+
+  private readSpacesBase(settings: MnemonSyncSettings & { repoUrl: string }): { commit: string; spaces: Record<string, string> } | undefined {
+    try {
+      const value = record(JSON.parse(readFileSync(this.spacesBasePath(), 'utf8')) as unknown)
+      const spaces = record(value?.spaces)
+      if (value?.version !== 1 || value.scope !== this.agreementScope(settings) || spaces === undefined) return undefined
+      if (typeof value.commit !== 'string' || !AGREED_COMMIT.test(value.commit)) return undefined
+      return { commit: value.commit, spaces: Object.fromEntries(Object.entries(spaces).filter(([, version]) => typeof version === 'string')) as Record<string, string> }
+    } catch {
+      return undefined
+    }
+  }
+
+  private async agreedSpaces(settings: MnemonSyncSettings & { repoUrl: string }, tip: string, signal?: AbortSignal): Promise<Record<string, string> | undefined> {
+    const base = this.readSpacesBase(settings)
+    if (base === undefined) return undefined
+    const ancestry = await this.git(['merge-base', '--is-ancestor', base.commit, tip], { cwd: this.store.mirror(), signal })
+    return ancestry.exitCode === 0 ? base.spaces : undefined
+  }
+
+  private agreeSpaces(settings: MnemonSyncSettings & { repoUrl: string }, files: Record<string, Uint8Array>, commit: string): void {
+    if (this.readSpacesBase(settings)?.commit === commit) return
+    const path = this.spacesBasePath()
+    if (!existsSync(dirname(path))) return
+    try {
+      const spaces = memorySpaceVersions(files, this.store.directory())
+      if (spaces === undefined || !AGREED_COMMIT.test(commit)) rmSync(path, { force: true })
+      else writeAtomicJsonSync(path, { version: 1, scope: this.agreementScope(settings), commit, spaces })
     } catch {
     }
   }
@@ -954,11 +998,16 @@ export class MnemonGitSync {
       if (remote === undefined) throw this.absentPayload(settings)
       const base = input.components === undefined || input.components.includes('documents')
         ? await this.agreedDocuments(settings, remote.commit, input.signal) : undefined
+      const spacesBase = input.revive === true ? undefined : await this.agreedSpaces(settings, remote.commit, input.signal)
       const imported = await this.packs.importPack(
         Buffer.from(remote.archive).toString('base64'),
-        { ...options, tombstones: { version: 1, tombstones: remote.tombstones }, ...(base === undefined ? {} : { documentsBase: base }) },
+        {
+          ...options, tombstones: { version: 1, tombstones: remote.tombstones },
+          ...(base === undefined ? {} : { documentsBase: base }), ...(spacesBase === undefined ? {} : { spacesBase }),
+        },
       )
       if (imported.components.includes('documents')) this.agree(settings, remote.files, remote.commit)
+      if (imported.components.includes('memory-spaces')) this.agreeSpaces(settings, remote.files, remote.commit)
       this.recordRun({
         kind: 'merge', commit: remote.commit, pushed: false,
         ...(imported.runtime === undefined ? {} : { added: imported.runtime.added }),

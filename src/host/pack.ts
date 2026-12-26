@@ -25,7 +25,7 @@ import {
   parseDocumentIndex, type DocumentIndex, type DocumentRecord,
 } from 'dsh-mnemon-source-documents/contracts'
 import {
-  MEMORY_SPACE_DATABASE_FILE, MEMORY_SPACE_ID_PATTERN, MEMORY_SPACE_NAME_MAX_LENGTH, MEMORY_SPACE_REGISTRY_FILE, MEMORY_SPACES_DIRECTORY, MNEMON_ACTIVE_STORE_FILE,
+  MEMORY_SPACE_DATABASE_FILE, MEMORY_SPACE_ID_PATTERN, MEMORY_SPACE_NAME_MAX_LENGTH, MEMORY_SPACE_REGISTRY_FILE, MEMORY_SPACE_SYNC_BASE_FILE, MEMORY_SPACES_DIRECTORY, MNEMON_ACTIVE_STORE_FILE,
   parseMemorySpaceRegistry, type MemorySpaceRegistryEntry, type MemorySpaceRegistryFile,
 } from 'dsh-mnemon-source-memory-spaces/contracts'
 import { MemorySpaceIdentity } from 'dsh-mnemon-source-memory-spaces/space-identity'
@@ -62,6 +62,7 @@ const RUNTIME_PROJECTION_PATHS = {
 } as const satisfies Record<RuntimeMemoryTarget, string>
 export const DOCUMENTS_INDEX_PATH = `payload/${DOCUMENTS_DIRECTORY}/${DOCUMENTS_INDEX_FILE}`
 const MEMORY_SPACE_REGISTRY_PATH = `payload/${MEMORY_SPACES_DIRECTORY}/${MEMORY_SPACE_REGISTRY_FILE}`
+const SPACE_DATABASE_FILES = new Set(['', '-wal', '-shm', '-journal'].map(suffix => MEMORY_SPACE_DATABASE_FILE + suffix))
 const STATE_TOMBSTONE_FILE = 'tombstones.json'
 const STATE_RUNTIME_INDEX_FILE = 'runtime-index.json'
 const COMPONENT_ORDER = MNEMON_PACK_COMPONENTS
@@ -87,6 +88,7 @@ interface MemorySpaceMergeSource {
 interface MemorySpaceMergePlan {
   readonly updates: Map<string, MemorySpaceMergeSource[]>
   readonly additions: Array<{ body: MemorySpaceRegistryEntry; database: Uint8Array }>
+  readonly removals: Map<string, { body: MemorySpaceRegistryEntry; content: string }>
   readonly recoveredMetadata: Map<string, MemorySpaceRegistryEntry>
   readonly registryNeedsWrite: boolean
 }
@@ -97,6 +99,15 @@ interface LockedSpaceUpdate {
   readonly beforeBytes: Uint8Array
   readonly afterBytes: Uint8Array
   applied: boolean
+}
+
+interface LockedSpaceRemoval {
+  readonly id: string
+  readonly content: string
+  readonly database: SqliteDatabase
+  readonly descriptor: number
+  released: boolean
+  moved: boolean
 }
 
 interface LockedSpaceAddition {
@@ -212,6 +223,13 @@ function releaseExclusiveSqlite(database: SqliteDatabase): void {
     database.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get()
   } catch {}
   try { database.close() } catch {}
+}
+
+function releaseSpaceRemoval(entry: LockedSpaceRemoval): void {
+  if (entry.released) return
+  entry.released = true
+  releaseExclusiveSqlite(entry.database)
+  closeSync(entry.descriptor)
 }
 
 function openStagedAdditionLock(sqlite: Sqlite | undefined, path: string): SqliteDatabase | undefined {
@@ -870,9 +888,9 @@ function remapDocument(document: DocumentRecord, bytes: Uint8Array, id: string):
   }
 }
 
-function readCurrentRegistryMetadata(root: string): { registry: MemorySpaceRegistryFile; hasFile: boolean; discoveredMissing: boolean; discoveredIds: Set<string> } {
+function readCurrentRegistryMetadata(root: string): { registry: MemorySpaceRegistryFile; hasFile: boolean; discoveredMissing: boolean; discoveredIds: Set<string>; listedIds: Set<string> } {
   const data = join(root, MEMORY_SPACES_DIRECTORY)
-  if (!existsSync(data)) return { registry: { version: 1, bodies: [] }, hasFile: false, discoveredMissing: false, discoveredIds: new Set() }
+  if (!existsSync(data)) return { registry: { version: 1, bodies: [] }, hasFile: false, discoveredMissing: false, discoveredIds: new Set(), listedIds: new Set() }
   const discovered = readdirSync(data, { withFileTypes: true }).filter(entry => entry.isDirectory() && MEMORY_SPACE_ID_PATTERN.test(entry.name) && existsSync(join(data, entry.name, MEMORY_SPACE_DATABASE_FILE))).map(entry => entry.name)
   const registryPath = join(data, MEMORY_SPACE_REGISTRY_FILE)
   const hasFile = existsSync(registryPath)
@@ -888,18 +906,18 @@ function readCurrentRegistryMetadata(root: string): { registry: MemorySpaceRegis
     discoveredIds.add(id)
     return { id, name: id, description: 'Existing Mnemon Store discovered on disk.', active: false, createdAt: timestamp, updatedAt: timestamp }
   })
-  return { registry: { version: 1, bodies }, hasFile, discoveredMissing, discoveredIds }
+  return { registry: { version: 1, bodies }, hasFile, discoveredMissing, discoveredIds, listedIds: new Set(byId.keys()) }
 }
 
-function readCurrentRegistry(root: string): { registry: MemorySpaceRegistryFile; databases: Map<string, Uint8Array>; hasFile: boolean; discoveredMissing: boolean; discoveredIds: Set<string> } {
-  const { registry, hasFile, discoveredMissing, discoveredIds } = readCurrentRegistryMetadata(root)
+function readCurrentRegistry(root: string): { registry: MemorySpaceRegistryFile; databases: Map<string, Uint8Array>; hasFile: boolean; discoveredMissing: boolean; discoveredIds: Set<string>; listedIds: Set<string> } {
+  const { registry, hasFile, discoveredMissing, discoveredIds, listedIds } = readCurrentRegistryMetadata(root)
   const data = join(root, MEMORY_SPACES_DIRECTORY)
   const databases = new Map<string, Uint8Array>()
   for (const body of registry.bodies) {
     const path = join(data, body.id, MEMORY_SPACE_DATABASE_FILE)
     databases.set(body.id, readDatabaseSnapshot(path, body.id))
   }
-  return { registry, databases, hasFile, discoveredMissing, discoveredIds }
+  return { registry, databases, hasFile, discoveredMissing, discoveredIds, listedIds }
 }
 
 function archiveRegistry(pack: ParsedPack): { registry: MemorySpaceRegistryFile; databases: Map<string, Uint8Array> } {
@@ -1198,6 +1216,24 @@ export function documentVersions(files: Readonly<Record<string, Uint8Array>>): R
   }
 }
 
+function memorySpaceVersion(body: MemorySpaceRegistryEntry, identity: string): string {
+  return sha256(JSON.stringify([identity, body.name, body.description]))
+}
+
+export function memorySpaceVersions(files: Readonly<Record<string, Uint8Array>>, scratchParent: string): Record<string, string> | undefined {
+  const bytes = files[MEMORY_SPACE_REGISTRY_PATH]
+  if (bytes === undefined) return undefined
+  const identity = new MemorySpaceIdentity(scratchParent)
+  try {
+    return Object.fromEntries(parseMemorySpaceRegistry(json(bytes, MEMORY_SPACE_REGISTRY_PATH)).bodies
+      .map(body => [body.id, memorySpaceVersion(body, identity.of(files[databasePayloadPath(body.id)]!))]))
+  } catch {
+    return undefined
+  } finally {
+    identity.dispose()
+  }
+}
+
 function mergeDocuments(root: string, pack: ParsedPack, base?: Readonly<Record<string, string>>): { index: DocumentIndex; files: Map<string, Uint8Array> } {
   const current = readCurrentDocuments(root)
   const incoming = archiveDocuments(pack)
@@ -1288,13 +1324,14 @@ function conflictSpaceName(source: MemorySpaceRegistryEntry): string {
   return source.name.slice(0, MEMORY_SPACE_NAME_MAX_LENGTH - suffix.length) + suffix
 }
 
-function planMemorySpacesMerge(root: string, pack: ParsedPack): MemorySpaceMergePlan {
+function planMemorySpacesMerge(root: string, pack: ParsedPack, base: Readonly<Record<string, string>> = {}): MemorySpaceMergePlan {
   const current = readCurrentRegistry(root)
   const incoming = archiveRegistry(pack)
   const existingIds = new Set(current.registry.bodies.map(body => body.id))
   const ids = new Set(existingIds)
   const updates = new Map<string, MemorySpaceMergeSource[]>()
   const additions: Array<{ body: MemorySpaceRegistryEntry; database: Uint8Array }> = []
+  const removals: MemorySpaceMergePlan['removals'] = new Map()
   const recoveredMetadata = new Map<string, MemorySpaceRegistryEntry>()
   const identity = new MemorySpaceIdentity(root)
   try {
@@ -1318,6 +1355,8 @@ function planMemorySpacesMerge(root: string, pack: ParsedPack): MemorySpaceMerge
       if (list === undefined) updates.set(targetId, [{ body, database }])
       else list.push({ body, database })
     }
+    const unchanged = (body: MemorySpaceRegistryEntry, database: Uint8Array): boolean =>
+      Object.hasOwn(base, body.id) && memorySpaceVersion(body, identity.of(database)) === base[body.id]
     for (const source of incoming.registry.bodies) {
       const sourceDb = incoming.databases.get(source.id)!
       if (ids.has(source.id)) {
@@ -1342,14 +1381,26 @@ function planMemorySpacesMerge(root: string, pack: ParsedPack): MemorySpaceMerge
         }
         add({ ...source, id: randomUUID(), name: conflictSpaceName(source), active: false, updatedAt: new Date().toISOString() }, sourceDb)
       } else if (!held(sourceDb, body => body.name === source.name)) {
-        add(source, sourceDb)
+        const deletedHere = existingIds.size > 0 && current.hasFile && !current.listedIds.has(source.id) && unchanged(source, sourceDb)
+        if (!deletedHere) add(source, sourceDb)
       }
+    }
+    const incomingIds = new Set(incoming.registry.bodies.map(body => body.id))
+    const incomingNames = new Set(incoming.registry.bodies.map(body => body.name))
+    if (incomingIds.size > 0 && sqliteModule() !== undefined) {
+      for (const body of current.registry.bodies) {
+        if (!existingIds.has(body.id) || incomingIds.has(body.id) || incomingNames.has(body.name)) continue
+        const database = current.databases.get(body.id)!
+        if (unchanged(body, database)) removals.set(body.id, { body, content: identity.of(database) })
+      }
+      if (removals.size === current.registry.bodies.length) removals.clear()
     }
     return {
       updates,
       additions,
+      removals,
       recoveredMetadata,
-      registryNeedsWrite: additions.length > 0 || recoveredMetadata.size > 0 || !current.hasFile || current.discoveredMissing,
+      registryNeedsWrite: additions.length > 0 || removals.size > 0 || recoveredMetadata.size > 0 || !current.hasFile || current.discoveredMissing,
     }
   } finally {
     identity.dispose()
@@ -1376,7 +1427,7 @@ function reconcilePersistedStore(root: string, knownBodies?: readonly MemorySpac
   return true
 }
 
-function stageImport(root: string, pack: ParsedPack, components: MnemonPackComponent[], mode: MnemonPackImportMode, runtimeLimits: RuntimeMemoryLimits, options: { revive?: boolean; tombstones?: MnemonTombstoneFile; documentsBase?: Readonly<Record<string, string>> } = {}): { staging: string; report: RuntimeMergeReport | undefined; revived: MnemonTombstone[]; memoryMerge?: MemorySpaceMergePlan } {
+function stageImport(root: string, pack: ParsedPack, components: MnemonPackComponent[], mode: MnemonPackImportMode, runtimeLimits: RuntimeMemoryLimits, options: { revive?: boolean; tombstones?: MnemonTombstoneFile; documentsBase?: Readonly<Record<string, string>>; spacesBase?: Readonly<Record<string, string>> } = {}): { staging: string; report: RuntimeMergeReport | undefined; revived: MnemonTombstone[]; memoryMerge?: MemorySpaceMergePlan } {
   const staging = join(root, `.dsh-pack-stage-${randomUUID()}`)
   mkdirSync(staging, { recursive: true, mode: 0o700 })
   try {
@@ -1415,7 +1466,7 @@ function stageImport(root: string, pack: ParsedPack, components: MnemonPackCompo
     }
     if (components.includes('memory-spaces')) {
       if (mode === 'merge') {
-        memoryMerge = planMemorySpacesMerge(root, pack)
+        memoryMerge = planMemorySpacesMerge(root, pack, options.spacesBase)
         for (const addition of memoryMerge.additions) {
           const bodyDirectory = join(staging, MEMORY_SPACES_DIRECTORY, addition.body.id)
           mkdirSync(bodyDirectory, { recursive: true, mode: 0o700 })
@@ -1448,6 +1499,7 @@ function commitStaging(root: string, staging: string, components: MnemonPackComp
   const dataDir = join(root, MEMORY_SPACES_DIRECTORY)
   const registryPath = join(dataDir, MEMORY_SPACE_REGISTRY_FILE)
   const lockedUpdates: LockedSpaceUpdate[] = []
+  const lockedRemovals: LockedSpaceRemoval[] = []
   const lockedAdditions: LockedSpaceAddition[] = []
   const publishedAdditions: PublishedSpaceAddition[] = []
   const publishedById = new Map<string, PublishedSpaceAddition>()
@@ -1457,8 +1509,9 @@ function commitStaging(root: string, staging: string, components: MnemonPackComp
   let plannedBodies: MemorySpaceRegistryEntry[] | undefined
   let registryModified = false
   let activeModified = false
+  let keepBackup = false
   const sqlite = memoryMerge !== undefined ? sqliteModule() : undefined
-  const identity = memoryMerge !== undefined && memoryMerge.updates.size > 0 ? new MemorySpaceIdentity(root) : undefined
+  const identity = memoryMerge !== undefined && memoryMerge.updates.size + memoryMerge.removals.size > 0 ? new MemorySpaceIdentity(root) : undefined
   try {
     const extraAdditions: Array<{ body: MemorySpaceRegistryEntry; database: Uint8Array }> = []
     if (memoryMerge !== undefined) {
@@ -1493,6 +1546,15 @@ function commitStaging(root: string, staging: string, components: MnemonPackComp
           releaseExclusiveSqlite(database)
           throw error
         }
+      }
+      for (const [id, { content }] of [...memoryMerge.removals].sort(([left], [right]) => left.localeCompare(right))) {
+        const livePath = join(dataDir, id, MEMORY_SPACE_DATABASE_FILE)
+        if (!existsSync(livePath)) throw new ConcurrentSpaceChangeError(`Memory Space ${id} changed during merge`)
+        if (readdirSync(dirname(livePath), { withFileTypes: true }).some(file => !file.isFile() || !SPACE_DATABASE_FILES.has(file.name))) continue
+        const database = openExclusiveSqlite(sqlite!, livePath, id)
+        const entry: LockedSpaceRemoval = { id, content, database, descriptor: openSync(livePath, 'r'), released: false, moved: false }
+        lockedRemovals.push(entry)
+        if (identity!.of(readFileSync(entry.descriptor)) !== content) throw new ConcurrentSpaceChangeError(`Memory Space ${id} changed during merge`)
       }
       const allAdditions = [...memoryMerge.additions, ...extraAdditions].sort((left, right) => left.body.id.localeCompare(right.body.id))
       for (const addition of allAdditions) {
@@ -1557,9 +1619,20 @@ function commitStaging(root: string, staging: string, components: MnemonPackComp
       }
       preAdditionBodies = [...preAdditionById.values()]
       const plannedById = new Map(preAdditionById)
+      for (const { id } of lockedRemovals) {
+        const expected = memoryMerge.removals.get(id)!.body
+        const current = plannedById.get(id)
+        if (current?.name !== expected.name || current.description !== expected.description) {
+          throw new ConcurrentSpaceChangeError(`Memory Space ${id} changed during merge`)
+        }
+        plannedById.delete(id)
+      }
       for (const addition of lockedAdditions) plannedById.set(addition.body.id, addition.body)
       plannedBodies = [...plannedById.values()]
       if (memoryMerge.registryNeedsWrite || extraAdditions.length > 0) {
+        const removedIds = new Set(lockedRemovals.map(entry => entry.id))
+        const dropsMissingSpace = [...disk.listedIds].some(id => !plannedById.has(id) && !removedIds.has(id))
+        if (dropsMissingSpace) rmSync(join(dataDir, MEMORY_SPACE_SYNC_BASE_FILE), { force: true })
         const nextRegistry: MemorySpaceRegistryFile = { version: 1, bodies: plannedBodies }
         writeAtomicFileSync(registryPath, `${JSON.stringify(nextRegistry, null, 2)}\n`)
         registryModified = true
@@ -1567,6 +1640,18 @@ function commitStaging(root: string, staging: string, components: MnemonPackComp
     }
     if (components.includes('memory-spaces')) {
       activeModified = reconcilePersistedStore(root, plannedBodies)
+    }
+    for (const entry of lockedRemovals) {
+      const releaseFirst = process.platform === 'win32'
+      if (releaseFirst) releaseSpaceRemoval(entry)
+      const removedDir = join(backup, 'removed-spaces', entry.id)
+      mkdirSync(dirname(removedDir), { recursive: true, mode: 0o700 })
+      renameSync(join(dataDir, entry.id), removedDir)
+      entry.moved = true
+      const removedPath = join(removedDir, MEMORY_SPACE_DATABASE_FILE)
+      if (releaseFirst && (walPending(removedPath) || identity!.of(readFileSync(removedPath)) !== entry.content)) {
+        throw new ConcurrentSpaceChangeError(`Memory Space ${entry.id} changed during merge`)
+      }
     }
     for (const addition of lockedAdditions) {
       const targetDir = join(dataDir, addition.body.id)
@@ -1580,6 +1665,10 @@ function commitStaging(root: string, staging: string, components: MnemonPackComp
       for (const lock of sourceLocks(root, swapComponents)) rmSync(lock.path, { force: true })
     } catch {}
   } catch (error) {
+    for (const entry of lockedRemovals) {
+      if (!entry.moved) continue
+      try { renameSync(join(backup, 'removed-spaces', entry.id), join(dataDir, entry.id)) } catch { keepBackup = true }
+    }
     const retainedAdditions: PublishedSpaceAddition[] = []
     for (const entry of [...publishedAdditions].reverse()) {
       if (entry.database !== undefined) {
@@ -1610,6 +1699,7 @@ function commitStaging(root: string, staging: string, components: MnemonPackComp
     if (retainedAdditions.length === 0) {
       if (registryModified) restoreFileBestEffort(registryPath, previousRegistry)
       if (activeModified) restoreFileBestEffort(activePath, previousActive)
+      if (keepBackup) throw new PartialPackImportError(`Pack merge failed and a removed Memory Space could not be restored; its files are kept in ${backup}`, { cause: error })
       throw error
     }
     const reconciledById = new Map((preAdditionBodies ?? []).map(body => [body.id, body]))
@@ -1636,11 +1726,12 @@ function commitStaging(root: string, staging: string, components: MnemonPackComp
       ? 'registry updated for retained spaces'
       : 'registry update also failed; retry merge to reconstruct metadata from disk'
     throw new PartialPackImportError(
-      `Pack merge failed after publishing Memory Space(s) ${retainedIds.join(', ')}; retained published directories to avoid discarding concurrent writes (${registryNote}): ${causeMessage}`,
+      `Pack merge failed after publishing Memory Space(s) ${retainedIds.join(', ')}; retained published directories to avoid discarding concurrent writes (${registryNote})${keepBackup ? `; files that could not be restored are kept in ${backup}` : ''}: ${causeMessage}`,
       { cause: error },
     )
   } finally {
     for (const entry of lockedUpdates) releaseExclusiveSqlite(entry.database)
+    for (const entry of lockedRemovals) releaseSpaceRemoval(entry)
     for (const entry of lockedAdditions) {
       if (entry.database === undefined) continue
       const published = publishedById.get(entry.body.id)
@@ -1652,7 +1743,7 @@ function commitStaging(root: string, staging: string, components: MnemonPackComp
     for (const descriptor of lockedSnapshotDescriptors) closeSync(descriptor)
     identity?.dispose()
     rmSync(staging, { recursive: true, force: true })
-    rmSync(backup, { recursive: true, force: true })
+    if (!keepBackup) rmSync(backup, { recursive: true, force: true })
   }
 }
 
@@ -1751,7 +1842,7 @@ export class MnemonPackManager {
     }
   }
 
-  async importPack(base64: string, options: { mode: MnemonPackImportMode; components?: MnemonPackComponent[]; revive?: boolean; tombstones?: MnemonTombstoneFile; documentsBase?: Readonly<Record<string, string>> }): Promise<MnemonPackImportResult> {
+  async importPack(base64: string, options: { mode: MnemonPackImportMode; components?: MnemonPackComponent[]; revive?: boolean; tombstones?: MnemonTombstoneFile; documentsBase?: Readonly<Record<string, string>>; spacesBase?: Readonly<Record<string, string>> }): Promise<MnemonPackImportResult> {
     const pack = parseArchive(base64, this.runtimeLimits)
     if (options.mode !== 'merge' && options.mode !== 'replace') throw new Error('Pack import mode must be merge or replace')
     const tombstones = options.tombstones === undefined ? undefined : parseTombstones(options.tombstones)

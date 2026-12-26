@@ -25,7 +25,7 @@ import type {
 import type { ProviderMemorySpace } from './providers/adapter.ts'
 import {
   isNativeProvider, MEMORY_PROVIDER_REGISTRY_FILE, MEMORY_SPACE_DATABASE_FILE, MEMORY_SPACE_DESCRIPTION_MAX_LENGTH, MEMORY_SPACE_ID_PATTERN, MEMORY_SPACE_NAME_MAX_LENGTH,
-  MEMORY_SPACE_REGISTRY_FILE, MEMORY_SPACES_DIRECTORY, MNEMON_ACTIVE_STORE_FILE, NATIVE_PROVIDER_ID,
+  MEMORY_SPACE_REGISTRY_FILE, MEMORY_SPACE_SYNC_BASE_FILE, MEMORY_SPACES_DIRECTORY, MNEMON_ACTIVE_STORE_FILE, NATIVE_PROVIDER_ID,
 } from './contracts.ts'
 
 const NATIVE_REGISTRY_VERSION = 1
@@ -932,6 +932,7 @@ export class MemorySpaceRegistry {
   }
 
   private loadAndReconcile(): void {
+    let loadedNativeRegistry = false
     let migratedSyntheticDefault = false
     let migratedProviderRegistry = false
     if (this.persistent && existsSync(this.registryPath)) {
@@ -983,11 +984,13 @@ export class MemorySpaceRegistry {
               updatedAt: body.updatedAt,
             }
           })
+          loadedNativeRegistry = this.spaces.length === parsed.bodies.length
         }
       } catch {
         this.spaces = []
       }
     }
+    if (this.persistent && !loadedNativeRegistry) rmSync(join(this.directory, MEMORY_SPACE_SYNC_BASE_FILE), { force: true })
     if (this.persistent && existsSync(this.providerRegistryPath)) {
       try {
         const parsed = JSON.parse(readFileSync(this.providerRegistryPath, 'utf8')) as ProviderRegistryFile | LegacyProviderRegistryFileV3 | LegacyProviderRegistryFileOnDisk

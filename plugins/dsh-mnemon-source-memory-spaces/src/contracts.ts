@@ -599,6 +599,7 @@ export interface EntityRelatedView {
 
 export const MEMORY_SPACES_DIRECTORY = 'data'
 export const MEMORY_SPACE_REGISTRY_FILE = '.dsh-memory-bodies.json'
+export const MEMORY_SPACE_SYNC_BASE_FILE = '.dsh-spaces-base.json'
 export const MEMORY_SPACE_DATABASE_FILE = 'mnemon.db'
 export const MEMORY_SPACE_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/
 export const MEMORY_SPACE_NAME_MAX_LENGTH = 100

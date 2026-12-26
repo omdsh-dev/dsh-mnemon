@@ -24,6 +24,19 @@ function temporaryDirectory(): string {
 }
 
 describe('MemorySpaceRegistry', () => {
+  it.each(['missing', 'invalid'])('discards stale deletion evidence when the registry is %s', state => {
+    const dataDir = temporaryDirectory()
+    const data = join(dataDir, 'data')
+    mkdirSync(join(data, 'keep'), { recursive: true })
+    writeFileSync(join(data, 'keep', 'mnemon.db'), 'existing database')
+    const base = join(data, '.dsh-spaces-base.json')
+    writeFileSync(base, JSON.stringify({ version: 1, spaces: { keep: 'a', lost: 'b' } }))
+    if (state === 'invalid') writeFileSync(join(data, '.dsh-memory-bodies.json'), '{')
+    const runner = createRunner(resolveMemorySpacesConfig({ cliPath: FAKE_CLI, dataDir }), vi.fn<ProcessRunner>())
+    expect(createRegistry(runner, true).list().map(body => body.id)).toEqual(['keep'])
+    expect(existsSync(base)).toBe(false)
+  })
+
   it('preserves user-authored legacy names and database bytes when loading the renamed model', () => {
     const dataDir = temporaryDirectory()
     mkdirSync(join(dataDir, 'data', 'research'), { recursive: true })
