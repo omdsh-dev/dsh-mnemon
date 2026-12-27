@@ -162,7 +162,7 @@ async function fixture(provider: 'spawn' | 'fork' = 'spawn', persistWatermark = 
   const stopTools = registerTools(host, f.live, coordinator, f.extensions)
   const lifecycle = new MnemonLifecycle(host, coordinator, f.live.config, f.live)
   const stop = lifecycle.start()
-  const parent = await ctx.agentLoop.create(SessionId('parent-denied'), { provider: 'fixture', model: 'synthetic' }, { cwd: f.workspace })
+  const { agent: parent } = await ctx.agents.create({ sessionId: SessionId('parent-denied'), agentOptions: { provider: 'fixture', model: 'synthetic' }, meta: { cwd: f.workspace } })
   if (codeMode) await selectPtc(parent.ctx)
   const turn = async () => {
     parent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Please remember this project decision: ' + 'Checkpoints stay in SQLite. '.repeat(20) }] }))
@@ -762,7 +762,7 @@ describe('review evidence host', () => {
       const lifecycle = new MnemonLifecycle(host, coordinator, f.config, f.live)
       registerTools(host, f.live, coordinator, f.extensions)
       stop = lifecycle.start()
-      const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' }, { cwd: f.workspace })
+      const { agent: parent } = await ctx.agents.create({ sessionId: SessionId('parent'), agentOptions: { provider: 'mock', model: 'mock' }, meta: { cwd: f.workspace } })
       parent.followup(createUserMessage({ content: [{ type: 'text', text: 'Read the full synthetic overview once.' }], source: { kind: 'user' } }))
       await parent.whenIdle()
       await coordinator.review(parent as unknown as HostAgent, new AbortController().signal)

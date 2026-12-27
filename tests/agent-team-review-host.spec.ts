@@ -143,7 +143,7 @@ it('runs guarded Team review against the published DSH cohort (issue 275)', asyn
         const lifecycle = new MnemonLifecycle(host, coordinator, f.config, f.live)
         registerTools(host, f.live, coordinator, f.extensions)
         stop = lifecycle.start()
-        const parent = await ctx.agentLoop.create(session.SessionId('parent'), { provider: 'fixture', model: 'fixture' }, { cwd: f.workspace })
+        const { agent: parent } = await ctx.agents.create({ sessionId: session.SessionId('parent'), agentOptions: { provider: 'fixture', model: 'fixture' }, meta: { cwd: f.workspace } })
         if (currentTeam && teams === 'tools') await ctx.agentTeams.setEnabled(parent, true)
         parent.followup(llm.createUserMessage({ content: [{ type: 'text', text: memory }], source: { kind: 'user' } }))
         await parent.whenIdle()

@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import type { MessageSourceMap } from '@deepseek-ai/dsh-llm'
+import type { MessageSourceMap } from '@deepseek-ai/dsh-llm/types'
 import type { HostUserMessage } from './dsh.ts'
 import type { MemorySnapshotState, RuntimeSnapshotRange } from './memory-snapshot-state.ts'
 import type { Bm25RecallState } from './bm25-recall.ts'
 
 type MnemonUserMessageForm = 'recall' | 'instructions' | 'memory-snapshot' | 'bm25-recall' | 'bm25-invalidation'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'dsh-mnemon': {
       kind: 'dsh-mnemon'

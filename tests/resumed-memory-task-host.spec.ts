@@ -117,7 +117,7 @@ it.skipIf(!dsh021)('refuses memory tools to a USER.md compaction child its conve
     const lifecycle = new MnemonLifecycle(host, coordinator, f.config, f.live)
     registerTools(host, f.live, coordinator, f.extensions)
     stop = lifecycle.start()
-    const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' }, { cwd: f.workspace })
+    const { agent: parent } = await ctx.agents.create({ sessionId: SessionId('parent'), agentOptions: { provider: 'mock', model: 'mock' }, meta: { cwd: f.workspace } })
     parent.followup(createUserMessage({ content: [{ type: 'text', text: 'Remember how I like answers.' }], source: { kind: 'user' } }))
     await parent.whenIdle()
     // The third write found USER.md full; its compaction child ran as Mnemon's task and settled.

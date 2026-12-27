@@ -81,7 +81,7 @@ async function host(registry?: (fixture: { root: string; workspace: string }) =>
   registerTools(dsh, f.live, coordinator, f.extensions)
   stop = lifecycle.start()
   // An ordinary conversation supplies the task Agent's model route.
-  const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'scripted', model: 'fixture' }, { cwd: f.workspace })
+  const { agent: parent } = await ctx.agents.create({ sessionId: SessionId('parent'), agentOptions: { provider: 'scripted', model: 'fixture' }, meta: { cwd: f.workspace } })
   parent.followup(createUserMessage({ content: [{ type: 'text', text: 'Hello.' }], source: { kind: 'user' } }))
   await parent.whenIdle()
   const workingDirectory = dsh.get('workingDirectory') as { get(session: unknown): string }
