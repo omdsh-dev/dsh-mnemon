@@ -217,7 +217,7 @@ describe('skill evolution in the Host', () => {
       return { structured: value }
     })
     const runTask = vi.fn(async (_root: string | undefined, _signal: AbortSignal, operation: (task: HostAgent) => Promise<unknown>) => operation(agent))
-    const host = { settings: () => config, source: () => source, taskRoute: (): { provider: string; model: string; reasoningEffort?: string } | undefined => ({ provider: 'test-provider', model: 'test-model', reasoningEffort: 'high' }), runTask: runTask as never, skillTask, warn: vi.fn() }
+    const host = { settings: () => config, source: () => source, taskRoute: (): { provider: string; model: string; reasoningEffort?: string } | undefined => ({ provider: 'test-provider', model: 'test-model', reasoningEffort: 'high' }), runTask: runTask as never, skillTask, onAutomaticReviewRecorded: vi.fn(), warn: vi.fn() }
     return { skills: new SkillEvolution(host), skillTask, runTask, host }
   }
 
@@ -446,6 +446,23 @@ describe('skill evolution in the Host', () => {
     await endTurn(2, 'Group release notes by component.')
     await vi.advanceTimersByTimeAsync(20_000)
     await vi.waitFor(async () => expect(await source.read('suggestions')).toMatchObject([{ action: 'update' }]))
+    expect(skillTask).toHaveBeenCalledTimes(1)
+    stop()
+  })
+
+  it.each(['automatic', 'manual'] as const)('hands off only committed automatic review pairs for cleanup (%s)', async trigger => {
+    config = { ...config, evolution: true, reviewThreshold: 1, idleSeconds: 20 }
+    const { skills, host, skillTask } = evolution([])
+    skillTask.mockResolvedValueOnce({ runId: 'reviewer', structured: { outcome: 'nothing', summary: 'No changes.', suggestions: [] } })
+    const stop = skills.watch(agent)
+    await endTurn(1, 'Capture incident logs before changing the system.')
+    if (trigger === 'manual') {
+      await skills.reviewNow(agent)
+      expect(host.onAutomaticReviewRecorded).not.toHaveBeenCalled()
+    } else {
+      await vi.advanceTimersByTimeAsync(20_000)
+      await vi.waitFor(() => expect(host.onAutomaticReviewRecorded).toHaveBeenCalledExactlyOnceWith(agent.id, 'reviewer'))
+    }
     expect(skillTask).toHaveBeenCalledTimes(1)
     stop()
   })

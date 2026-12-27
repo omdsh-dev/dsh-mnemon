@@ -17,6 +17,7 @@ export interface WorkspaceRegistryArchiveHost {
   readonly archivedSessionIds?: readonly string[]
   readonly pinnedSessionIds?: readonly string[]
   list?(): ReadonlyArray<{ sessionIds?: readonly string[] }>
+  deleteSession?(sessionId: string): Promise<readonly string[]>
   archiveSession?(sessionId: string, options?: { stopActivity?: boolean }): Promise<void>
 }
 
@@ -91,6 +92,7 @@ export type SessionQueryObservation = {
 }
 
 export type SessionQueryReadHost = {
+  listSessions?(signal?: AbortSignal): Promise<Array<{ header: SessionHeader; live: boolean; persisted: boolean }>>
   observeSession?(id: string, options?: { signal?: AbortSignal; projectionMode?: 'all' | 'none' }): Promise<SessionQueryObservation>
   readSession?(id: string): Promise<SessionLog>
 }
@@ -262,6 +264,69 @@ function inspectRunLog(log: SessionLog, expectedId: string): { operation?: strin
   }
 }
 
+function reviewCleanupServices(host: TaskSessionArchiveHost) {
+  const registry = host.get?.('workspaceRegistry') as WorkspaceRegistryArchiveHost | undefined
+  if (typeof registry?.deleteSession !== 'function') return
+  const query = host.get?.('sessionQuery') as SessionQueryReadHost | undefined
+  const persistence = host.get?.('sessionPersistence') as { capabilities?(): { delete?: boolean } } | undefined
+  if (!query?.observeSession || !query.listSessions || !persistence?.capabilities?.().delete) return
+  return { registry, query, list: query.listSessions.bind(query), remove: registry.deleteSession.bind(registry) }
+}
+
+export function supportsReviewCleanup(host: TaskSessionArchiveHost): boolean {
+  return reviewCleanupServices(host) !== undefined
+}
+
+export async function cleanupAutomaticReview(
+  host: TaskSessionArchiveHost,
+  kind: 'review' | 'skill',
+  ownerId: string,
+  childId: string,
+  enabled: () => boolean,
+): Promise<void> {
+  try {
+    if (!enabled()) return
+    const idle = kind === 'review'
+    if (!(idle ? reviewOwner : taskSession).test(ownerId) || !(idle ? reviewSession : runSession).test(childId)) return
+    const services = reviewCleanupServices(host)
+    const agents = liveAgentLookup(host)
+    if (!services || !agents?.get) return
+    const { registry, query } = services
+    const eligible = () => enabled() && registry.archivedSessionIds?.includes(ownerId)
+      && (!idle || registry.archivedSessionIds.includes(childId))
+      && [ownerId, childId].every(id => registry.pinnedSessionIds?.includes(id) === false && !agents.get?.(id))
+    if (!eligible()) return
+    const sessions = await services.list()
+    let members = 0
+    for (const { header, live, persisted } of sessions) {
+      if (header.id === ownerId || header.id === childId) {
+        if (live || !persisted) return
+        members++
+      }
+      if (header.parentSession === childId || (header.parentSession === ownerId && header.id !== childId)) return
+    }
+    if (members !== 2) return
+    const owner = await withObservedSessionLog(query, ownerId, (log, source) => {
+      if (source !== 'prepared' || log.session.id !== ownerId || !isRootHeader(log.session) || log.inheritedEventCount !== 0) return false
+      const state = foldSessionEvents(log.events, 0, title => title === (idle ? IDLE_REVIEW_TITLE : 'Mnemon · Skills'),
+        runPromptMessage, id => id === childId, true)
+      return !state.customUserTitle && !state.foreignChild && state.childIds.includes(childId)
+        && !state.messageCount && !state.starts && !state.ends && !state.assistantMessage
+    })
+    if (!owner) return
+    const child = await withObservedSessionLog(query, childId, (log, source) => {
+      const header = log.session
+      if (source !== 'prepared' || header.id !== childId || header.origin !== 'subagent' || header.parentSession !== ownerId
+        || header.delegationDepth !== 1 || log.inheritedEventCount !== 0) return false
+      const state = foldSessionEvents(log.events, 0, title => title === (idle ? IDLE_REVIEW_TITLE : 'Mnemon skill review'),
+        runPromptMessage, () => false)
+      return !state.customUserTitle && !state.foreignChild && state.messageCount === 1
+        && state.soleMessage?.source?.kind === 'agent-message' && delegatedOperationOf(state.soleMessage) === kind
+    })
+    if (child && eligible()) await services.remove(ownerId)
+  } catch {}
+}
+
 interface EpochIdIndex {
   epoch: number
   source: readonly string[] | undefined
@@ -352,9 +417,7 @@ export async function archiveOrphanedIdleReviews(
   options: OrphanArchivalOptions = {},
 ): Promise<void> {
   const registry = host.get?.('workspaceRegistry') as WorkspaceRegistryArchiveHost | undefined
-  const query = host.get?.('sessionQuery') as (SessionQueryReadHost & {
-    listSessions?(signal: AbortSignal): Promise<Array<{ header: SessionHeader; live: boolean; persisted: boolean }>>
-  }) | undefined
+  const query = host.get?.('sessionQuery') as SessionQueryReadHost | undefined
   if (typeof registry?.archiveSession !== 'function' || typeof query?.listSessions !== 'function'
     || (typeof query.observeSession !== 'function' && typeof query.readSession !== 'function')) return
   const rawArchive = registry.archiveSession.bind(registry)

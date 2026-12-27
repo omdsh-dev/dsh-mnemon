@@ -177,6 +177,8 @@ export const zh = {
   'config.reviewEnabled': '启用空闲审查',
   'config.reviewRuntimeMemory': '写入运行时记忆',
   'config.reviewRuntimeMemoryHint': '只记你明确说过的偏好和规则；关闭后只建项目档案',
+  'config.reviewCleanup': '清理复盘临时会话',
+  'config.reviewCleanupHint': '在支持删除的 DSH 中，自动技能复盘或静默空闲审查成功后，永久删除本次临时会话。保留复盘结果和历史会话。',
   'config.reviewSilent': '静默运行空闲审查',
   'config.reviewSilentHint': '关闭后自动 Spawn 审查会显示在子 Agent 列表中。',
   'config.reviewLimits': '审查参数',

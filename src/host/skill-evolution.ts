@@ -29,7 +29,8 @@ export interface SkillEvolutionHost {
   settings(): ResolvedSkillsConfig
   source(agent: HostAgent): SkillsSourcePort | undefined
   runTask<T>(workspaceRoot: string | undefined, signal: AbortSignal, operation: (agent: HostAgent) => Promise<T>, route?: ModelRoute): Promise<T>
-  skillTask(parent: HostAgent, label: string, prompt: string, schema: Record<string, unknown>, persona: string, signal: AbortSignal, route?: ModelRoute, maxTokens?: number): Promise<{ structured: unknown }>
+  skillTask(parent: HostAgent, label: string, prompt: string, schema: Record<string, unknown>, persona: string, signal: AbortSignal, route?: ModelRoute, maxTokens?: number): Promise<{ structured: unknown; runId?: string }>
+  onAutomaticReviewRecorded?(ownerId: string, childId: string): void
   taskRoute?(workspaceRoot: string | undefined): (ModelRoute & { reasoningEffort?: string }) | undefined
   now?(): Date
   warn?(message: string, error?: unknown): void
@@ -309,10 +310,13 @@ export class SkillEvolution {
       })
       const paused = { structured: { outcome: 'nothing', summary: 'Skill review was paused by the current settings.', suggestions: [] } }
       const types = allowedTypes()
-      const answer = !types.allowCreate && !types.allowUpdate ? paused : await this.host.runTask(workspace, controller.signal, task => {
+      let pair: { ownerId: string; childId: string } | undefined
+      const answer = !types.allowCreate && !types.allowUpdate ? paused : await this.host.runTask(workspace, controller.signal, async task => {
         const current = allowedTypes()
-        return !current.allowCreate && !current.allowUpdate ? Promise.resolve(paused)
-          : this.host.skillTask(task, 'Mnemon skill review', prompt, SKILL_REVIEW_SCHEMA as unknown as Record<string, unknown>, this.persona(SKILL_REVIEW_PERSONA), controller.signal)
+        if (!current.allowCreate && !current.allowUpdate) return paused
+        const review = await this.host.skillTask(task, 'Mnemon skill review', prompt, SKILL_REVIEW_SCHEMA as unknown as Record<string, unknown>, this.persona(SKILL_REVIEW_PERSONA), controller.signal)
+        if (trigger === 'automatic' && review.runId) pair = { ownerId: task.id, childId: review.runId }
+        return review
       })
       const parsed = parseSkillReview(answer.structured)
       const current = this.host.settings()
@@ -328,6 +332,7 @@ export class SkillEvolution {
         suggestions: parsed.suggestions.map(suggestion => suggestion.action === 'create' && targetRoot !== undefined ? { ...suggestion, targetRoot } : suggestion),
         cases: parsed.cases, policy,
       } satisfies ReviewRecordInput)
+      if (pair && !controller.signal.aborted) this.host.onAutomaticReviewRecorded?.(pair.ownerId, pair.childId)
       state.failures = 0
       state.lastReviewAt = this.now().getTime()
       if (trigger === 'automatic' && result.createdSuggestionIds !== undefined) this.automatic.enqueue(source, workspace, result.createdSuggestionIds, () => this.host.source(agent) !== undefined)

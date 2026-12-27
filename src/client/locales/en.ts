@@ -179,6 +179,8 @@ export const coreEn: Record<CoreMnemonKey, string> = {
   'config.reviewEnabled': 'Enable idle review',
   'config.reviewRuntimeMemory': 'Write runtime memory',
   'config.reviewRuntimeMemoryHint': 'Only preferences and rules you stated; when off, review creates Documents only',
+  'config.reviewCleanup': 'Remove temporary review sessions',
+  'config.reviewCleanupHint': 'On supported DSH versions, permanently delete the temporary sessions after each successful automatic skill review or silent idle review. Review results and earlier sessions are kept.',
   'config.reviewSilent': 'Run idle reviews silently',
   'config.reviewSilentHint': 'When off, automatic spawn reviews appear in the conversation subagent list.',
   'config.reviewLimits': 'Review limits',

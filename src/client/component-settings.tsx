@@ -325,7 +325,7 @@ export function DocumentsSettings(props: ShippedSettingsServices & { page: Memor
   </section>
 }
 
-type ReviewChoice = Pick<ResolvedIdleReviewConfig, 'enabled' | 'silent' | 'runtimeMemory' | 'persistWatermark' | 'provider' | 'fallback' | 'agentTeams'>
+type ReviewChoice = Pick<ResolvedIdleReviewConfig, 'enabled' | 'silent' | 'cleanupSessions' | 'runtimeMemory' | 'persistWatermark' | 'provider' | 'fallback' | 'agentTeams'>
 type ReviewLimits = Pick<ResolvedIdleReviewConfig, 'minIntervalMs' | 'maxPerSession' | 'maxConcurrent' | 'globalMaxPerHour' | 'globalMaxPerDay' | 'maxContextChars' | 'maxTokens' | 'maxSteps' | 'timeoutMs'>
 type ReviewLimitKey = 'idleReviewMs' | keyof ReviewLimits
 type ReviewLimitValues = ReviewLimits & { idleReviewMs: number }
@@ -352,7 +352,7 @@ function idleReviewMsOf(value: Config | undefined): number {
   return typeof value?.idleReviewMs === 'number' ? value.idleReviewMs : DEFAULT_IDLE_REVIEW_MS
 }
 
-const choiceOf = (review: ResolvedIdleReviewConfig): ReviewChoice => ({ enabled: review.enabled, silent: review.silent, runtimeMemory: review.runtimeMemory, persistWatermark: review.persistWatermark, provider: review.provider, fallback: review.fallback, agentTeams: review.agentTeams })
+const choiceOf = (review: ResolvedIdleReviewConfig): ReviewChoice => ({ enabled: review.enabled, silent: review.silent, cleanupSessions: review.cleanupSessions, runtimeMemory: review.runtimeMemory, persistWatermark: review.persistWatermark, provider: review.provider, fallback: review.fallback, agentTeams: review.agentTeams })
 const limitsOf = (review: ResolvedIdleReviewConfig, idleReviewMs: number): Record<ReviewLimitKey, string> => {
   const values: ReviewLimitValues = {
     idleReviewMs,
@@ -414,13 +414,14 @@ export function ThreeTierSettings(props: ShippedSettingsServices & { page: Memor
       <TaskAgentModelRows mode={taskAgent.choosing ? 'fixed' : taskAgent.route.mode} route={taskAgent.route} settled={taskAgent.settled} choosing={taskAgent.choosing}
         catalog={taskAgent.catalog.value} state={taskAgent.catalog.state} error={taskAgent.catalog.error} retry={taskAgent.retry}
         disabled={disabled} onMode={taskAgent.setMode} onRoute={taskAgent.setRoute} t={t} />
-      <IdleReviewRows choice={choice.value} limits={limits} disabled={disabled} activeSection={page.section} onChoice={next => choice.set({ ...choice.value, ...next })} t={t} />
+      <IdleReviewRows supportsCleanup={taskAgent.catalog.value?.supportsReviewCleanup === true} choice={choice.value} limits={limits} disabled={disabled} activeSection={page.section} onChoice={next => choice.set({ ...choice.value, ...next })} t={t} />
     </div>
     <WriteFailure error={taskAgent.failed ?? choice.failed} t={t} />
   </section>
 }
 
 function IdleReviewRows(props: {
+  supportsCleanup: boolean
   choice: ReviewChoice
   limits: ReturnType<typeof useStaged<Record<ReviewLimitKey, string>>>
   disabled: boolean
@@ -439,6 +440,7 @@ function IdleReviewRows(props: {
   const limitsBadge = [`${limits.draft.idleReviewMs}s`, `${limits.draft.minIntervalMs}s`, `${limits.draft.maxPerSession}x`, ...globalBadgeParts].join(' · ')
   return <>
     <ToggleRow id="mnemon-idle-review" label={t('config.reviewTitle')} ariaLabel={t('config.reviewEnabled')} hint={t('config.reviewDescription')} checked={choice.enabled} disabled={props.disabled} onChange={enabled => props.onChoice({ enabled })} />
+    {props.supportsCleanup && <ToggleRow id="mnemon-review-cleanup" label={t('config.reviewCleanup')} hint={t('config.reviewCleanupHint')} checked={choice.cleanupSessions} disabled={props.disabled} onChange={cleanupSessions => props.onChoice({ cleanupSessions })} />}
     {choice.enabled && <div className={css.evolutionGroup}>
       <ToggleRow id="mnemon-review-silent" label={t('config.reviewSilent')} hint={t('config.reviewSilentHint')} checked={choice.silent} disabled={props.disabled} onChange={silent => props.onChoice({ silent })} />
       <ToggleRow id="mnemon-review-persist-watermark" label={t('config.reviewPersistWatermark')} hint={t('config.reviewPersistWatermarkHint')} checked={choice.persistWatermark} disabled={props.disabled} onChange={persistWatermark => props.onChoice({ persistWatermark })} />

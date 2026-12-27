@@ -179,6 +179,8 @@ export const coreFr: Record<CoreMnemonKey, string> = {
   'config.reviewEnabled': 'Activer la révision en veille',
   'config.reviewRuntimeMemory': 'Écrire dans la Mémoire d\'exécution',
   'config.reviewRuntimeMemoryHint': 'Uniquement les préférences et règles que vous avez exprimées ; lorsqu\'elle est désactivée, la révision ne crée que des Documents',
+  'config.reviewCleanup': 'Supprimer les sessions temporaires de révision',
+  'config.reviewCleanupHint': 'Sur les versions compatibles de DSH, supprime définitivement les sessions temporaires après chaque révision automatique de compétence ou révision silencieuse réussie. Les résultats et les sessions antérieures sont conservés.',
   'config.reviewSilent': 'Exécuter les révisions en veille silencieusement',
   'config.reviewSilentHint': 'Une fois désactivé, les révisions spawn automatiques apparaissent dans la liste des sous-agents de la conversation.',
   'config.reviewLimits': 'Limites de révision',

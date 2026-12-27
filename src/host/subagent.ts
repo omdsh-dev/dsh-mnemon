@@ -129,7 +129,13 @@ export interface IsolatedReviewRequest {
   attachChild?: (agentCtx: HostAgentContext | undefined, child: HostAgent) => () => void
 }
 
-export type IsolatedReviewRunner = (request: IsolatedReviewRequest) => Promise<{ stopReason: string; detail?: string }>
+export interface IsolatedReviewOutcome {
+  stopReason: string
+  detail?: string
+  afterSuccess?: () => void
+}
+
+export type IsolatedReviewRunner = (request: IsolatedReviewRequest) => Promise<IsolatedReviewOutcome>
 
 export class IdleReviewError extends Error {
   constructor(message: string, readonly review: IdleReviewFailure, options?: ErrorOptions) {
@@ -1169,6 +1175,7 @@ Pass result as a JSON object, never as a stringified JSON string. This is the on
         ...(outcome.detail === undefined ? {} : { diagnostic: outcome.detail }),
       }, maxTokens, provider)
       this.recordOperationCompletion('review', completed)
+      if (!signal.aborted && outcome.stopReason === 'completed' && optionalObject(completed.result.structured)?.action !== 'failed') outcome.afterSuccess?.()
       return completed
     } catch (error) {
       budget.dispose()

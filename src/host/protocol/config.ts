@@ -109,6 +109,7 @@ export const MAX_IDLE_REVIEW_MS = 86_400_000
 export const DEFAULT_IDLE_REVIEW = {
   enabled: true,
   silent: true,
+  cleanupSessions: false,
   runtimeMemory: true,
   persistWatermark: false,
   provider: 'spawn',
@@ -128,6 +129,7 @@ export const DEFAULT_IDLE_REVIEW = {
 export interface ResolvedIdleReviewConfig {
   enabled: boolean
   silent: boolean
+  cleanupSessions: boolean
   runtimeMemory: boolean
   persistWatermark: boolean
   provider: 'spawn' | 'fork'
