@@ -41,6 +41,7 @@ dsh-mnemon gives DeepSeek Harness three kinds of memory: **runtime memory** in e
 
 ## What is new
 
+- Adds DSH 0.4.0-rc.1 support, puts pinned runtime memories first and reduces duplicate ByteRover checks on Windows. Compatible hosts can remove new temporary sessions after successful automatic reviews. Cleanup is off by default. [v1.0.8](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.8)
 - After each machine syncs once on this version, deleting a native Memory Space from the Memory page also removes unchanged copies on the next sync. Copies with edits or local backups are kept. [v1.0.7](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.7)
 - In OPS PTC sessions, delegated writers can find the tools they need to save a memory to a specific Memory Space. ByteRover now reports connection failures even when its CLI exits successfully. [v1.0.6](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.6)
 - Skill reviews recognize valid results in a read-only subagent’s final reply. Reviews also see skills loaded through `tools.skill` in PTC mode and can use their `SKILL.md` files. [v1.0.5](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.5)
