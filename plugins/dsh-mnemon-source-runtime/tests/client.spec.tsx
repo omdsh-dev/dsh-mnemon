@@ -34,8 +34,8 @@ import { RuntimePage } from '../src/client/pages.tsx'
 import type { RuntimeMemorySnapshot } from '../src/contracts.ts'
 
 describe('independent Runtime Source client', () => {
-  it('browses newest creations before pagination and keeps edits in their original position', async () => {
-    const snapshot: RuntimeMemorySnapshot = {
+  function listSnapshot(): RuntimeMemorySnapshot {
+    return {
       directory: '/runtime', sourcePath: '/runtime/memories.json', revision: 'fixture', generatedAt: '2026-09-01T08:00:00Z',
       targets: {
         user: { target: 'user', entryCount: 6, used: 100, limit: 4096, markdownPath: '/runtime/USER.md' },
@@ -46,6 +46,10 @@ describe('independent Runtime Source client', () => {
         created_at: `2026-08-${String(day).padStart(2, '0')}T08:00:00.000Z`, updated_at: '2026-09-01T08:00:00.000Z',
       })),
     }
+  }
+
+  it('browses newest creations before pagination and keeps edits in their original position', async () => {
+    const snapshot = listSnapshot()
     Object.freeze(snapshot.entries)
     const client = { runtimeMemory: async () => snapshot, pinRuntimeMemory: vi.fn(), mutateRuntimeMemory: vi.fn() }
     const page = (writable: boolean) => <MemorySourcePageFrame locale="en"><RuntimePage client={client} revision={0} writeEnabled={writable} onMutate={() => {}} /></MemorySourcePageFrame>
@@ -67,6 +71,27 @@ describe('independent Runtime Source client', () => {
     expect(list.getAllByText(t('runtime.editAction'))).toHaveLength(2)
     expect(listElement.querySelectorAll('article footer')).toHaveLength(2)
     expect(client.mutateRuntimeMemory).not.toHaveBeenCalled()
+  })
+
+  it('shows recently updated pins first across both targets before paging and reorders on unpin', async () => {
+    const snapshot = listSnapshot()
+    for (const entry of snapshot.entries.slice(0, 3)) entry.pinned = true
+    const first = snapshot.entries.find(entry => entry.content === 'Entry 1')!
+    first.updated_at = '2026-09-02T08:00:00.000Z'
+    const unpinned = { ...snapshot, entries: snapshot.entries.map(entry => entry === first ? { ...entry, pinned: false } : entry) }
+    const pinRuntimeMemory = vi.fn().mockResolvedValueOnce(unpinned).mockResolvedValueOnce(snapshot)
+    const client = { runtimeMemory: async () => snapshot, pinRuntimeMemory, mutateRuntimeMemory: vi.fn() }
+    render(<MemorySourcePageFrame locale="en"><RuntimePage client={client} revision={0} writeEnabled /></MemorySourcePageFrame>)
+    const list = await screen.findByLabelText(t('runtime.entriesAria'))
+    const contents = () => Array.from(list.querySelectorAll('article > p'), item => item.textContent)
+    await waitFor(() => expect(contents()).toEqual(['Entry 1', 'Entry 3', 'Entry 2 edited', 'Entry 12', 'Entry 11', 'Entry 10', 'Entry 9', 'Entry 8', 'Entry 7', 'Entry 6']))
+    fireEvent.click(within(list).getAllByText(t('runtime.unpin'))[0]!)
+    await waitFor(() => expect(contents().slice(0, 3)).toEqual(['Entry 3', 'Entry 2 edited', 'Entry 12']))
+    fireEvent.click(within(list).getByText(t('common.showMore', { count: 2 })))
+    expect(contents().at(-1)).toBe('Entry 1')
+    fireEvent.click(within(list).getAllByText(t('runtime.pin')).at(-1)!)
+    await waitFor(() => expect(contents()[0]).toBe('Entry 1'))
+    expect(pinRuntimeMemory).toHaveBeenLastCalledWith({ target: 'user', content: 'Entry 1', pinned: true })
   })
 
   it('marks and reveals the entry a conversation turn wrote, beyond the first page too', async () => {

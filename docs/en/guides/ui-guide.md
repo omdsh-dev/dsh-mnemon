@@ -101,7 +101,7 @@ A notice with **Open settings** appears only when memory needs attention:
 
 Runtime memory is the compact context injected into every turn. **User profile** (`USER.md`) holds who you are, your preferences and collaboration rules. **Working memory** (`MEMORY.md`) holds project facts, environment, decisions and lessons. Each card shows its size against its limit. Opened from a turn, the entry that turn wrote carries a highlighted border; see [the correction above](#turn-memory-bar).
 
-- Entries are newest first, with filters for target and text. Editing an older entry keeps its place. **New** opens the dialog for a new runtime entry.
+- Pinned entries appear at the top, ordered by most recent edit. Newer entries come first when edits share a timestamp. Unpinned entries stay in reverse creation order. You can filter by target and text. **New** opens the dialog for a new runtime entry.
 - Keep entries short, independent and repeatedly useful; temporary progress and raw logs do not belong here.
 - A working-memory entry can be limited to git branches. It is then injected only while the session's workspace is on one of them; the page and the files on disk are unaffected.
 - When working memory reaches its limit, the Host archives its entries into a memory space, keeps the most important ones that fit in about 70% of the limit, and adds the new one. With no memory space that can take them, for example without the Mnemon CLI or another Provider, the entries it does not keep move to the local archive `runtime/archived/MEMORY.md` in the data directory instead.
