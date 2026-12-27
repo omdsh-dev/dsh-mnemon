@@ -271,7 +271,7 @@ describe('skill draft isolation host', () => {
   it('confines a direct skillTask child to read-only sandbox even under a danger-full-access live parent (#727)', async () => {
     const h = await hostFixture({ attachOwnWriteTool: true })
     const signal = new AbortController().signal
-    const liveParent = await h.ctx.agentLoop.create(SessionId('live-danger-parent'), { provider: 'scripted', model: 'fixture' }, { cwd: h.f.workspace })
+    const { agent: liveParent } = await h.ctx.agents.create({ sessionId: SessionId('live-danger-parent'), agentOptions: { provider: 'scripted', model: 'fixture' }, meta: { cwd: h.f.workspace } })
     ;(liveParent as unknown as HostAgent).session.append!('sandbox/mode', { mode: 'danger-full-access' })
 
     const result = await h.coordinator.skillTask(

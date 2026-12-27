@@ -88,7 +88,7 @@ async function harness(respond: Respond, configure?: (f: Awaited<ReturnType<type
     stopTools = registerTools(host, f.live, coordinator, f.extensions)
     stopApproval = registerMemoryWriteApproval(host, f.live)
     stop = new MnemonLifecycle(host, coordinator, f.config, f.live).start()
-    const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' }, { cwd: f.workspace })
+    const { agent: parent } = await ctx.agents.create({ sessionId: SessionId('parent'), agentOptions: { provider: 'mock', model: 'mock' }, meta: { cwd: f.workspace } })
     if (codeMode) await selectPtc(parent.ctx)
     const turn = async (text: string) => {
       parent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))

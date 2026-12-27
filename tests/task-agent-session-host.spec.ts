@@ -624,7 +624,9 @@ it.skipIf(!managedActivations).each([false, true])('isolates task completion not
   const h = await host(undefined, options => {
     if (options.sessionId === 'old-parent-notice') {
       parentCalls++
-      expect(options.messages.some(message => message.role === 'user' && message.source?.kind === 'subagent-settled')).toBe(false)
+      expect(options.messages).not.toContainEqual(expect.objectContaining({
+        role: 'user', source: expect.objectContaining({ kind: 'subagent-settled' }),
+      }))
       if (options.messages.some(message => message.role === 'user' && text(message).startsWith('PARENT_NEW_USER'))) return 'New parent request handled.'
       if (options.messages.some(message => message.role === 'tool')) return 'Old task corrected.'
       return { name: 'mnemon_runtime_memory', args: { action: 'remove', target: 'memory', old_text: 'CHILD_OWN_NEW_DECISION' } }
@@ -1096,7 +1098,7 @@ describe('agent ownership host', () => {
       return {}
     } })
     const host = ctx as unknown as HostContextShape
-    const parent = await ctx.agentLoop.create(SessionId('ownership-parent'), { provider: 'fixture', model: 'synthetic' }, { cwd: directory })
+    const { agent: parent } = await ctx.agents.create({ sessionId: SessionId('ownership-parent'), agentOptions: { provider: 'fixture', model: 'synthetic' }, meta: { cwd: directory } })
     const coordinator = new MnemonSubagentCoordinator(host.subagents, runtime, host)
     const lifecycle = new MnemonLifecycle(host, coordinator, memory.graph.config, runtime)
     let stop: (() => void) | undefined
@@ -1140,7 +1142,7 @@ describe('agent ownership host', () => {
     try {
       f.begin()
       expect(f.lifecycle.snapshot().activeAgents).toBe(1)
-      const fresh = await f.ctx.agentLoop.create(SessionId('ownership-new-root'), { provider: 'fixture', model: 'synthetic' })
+      const { agent: fresh } = await f.ctx.agents.create({ sessionId: SessionId('ownership-new-root'), agentOptions: { provider: 'fixture', model: 'synthetic' } })
       expect(f.lifecycle.snapshot().activeAgents).toBe(2)
       const run = await f.start()
       const result = await run.result
@@ -1358,7 +1360,7 @@ describe('asynchronous Recall with the real DSH host', () => {
         return { childId: activation.childId, messageId: activation.messageId }
       },
     })
-    const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' }, { cwd: root })
+    const { agent: parent } = await ctx.agents.create({ sessionId: SessionId('parent'), agentOptions: { provider: 'mock', model: 'mock' }, meta: { cwd: root } })
     const runParent = async () => {
       parent.followup(createUserMessage({ content: [{ type: 'text', text: 'Continue.' }], source: { kind: 'user' } }))
       await parent.whenIdle()
@@ -1513,7 +1515,7 @@ describe('remember target host (#387)', () => {
     registerTools(dshHost, f.live, coordinator, f.extensions)
     const stop = lifecycle.start()
     disposers.push(async () => { stop(); await ctx.fiber.dispose(); await f.dispose() })
-    const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'scripted', model: 'fixture' }, { cwd: f.workspace })
+    const { agent: parent } = await ctx.agents.create({ sessionId: SessionId('parent'), agentOptions: { provider: 'scripted', model: 'fixture' }, meta: { cwd: f.workspace } })
     parent.followup(createUserMessage({ content: [{ type: 'text', text: 'We just finished tool trial batch 3.' }], source: { kind: 'user' } }))
     await parent.whenIdle()
     const directory = async () => new Map((await spaces.read<MemorySpaceCatalog>('body-directory')).items.map(body => [body.id, body]))
@@ -1634,7 +1636,7 @@ describe('malformed completion result host (#772)', () => {
     registerTools(dshHost, f.live, coordinator, f.extensions)
     const stop = lifecycle.start()
     disposers.push(async () => { stop(); await ctx.fiber.dispose(); await f.dispose() })
-    const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'scripted', model: 'fixture' }, { cwd: f.workspace })
+    const { agent: parent } = await ctx.agents.create({ sessionId: SessionId('parent'), agentOptions: { provider: 'scripted', model: 'fixture' }, meta: { cwd: f.workspace } })
     return { coordinator, parent: parent as unknown as HostAgent, seen }
   }
 
