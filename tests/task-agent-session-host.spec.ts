@@ -23,12 +23,13 @@ import { startGuardedReview } from '../src/host/review-tools.ts'
 import { MnemonSubagentCoordinator } from '../src/host/subagent.ts'
 import { startSubagent } from '../src/host/subagent-start.ts'
 import { registerTools } from '../src/host/tools.ts'
+import { cleanupAutomaticReview } from '../src/host/task-session-cleanup.ts'
 import { createPluginMessage } from '../src/host/plugin-message.ts'
 import { createRuntimeGraph, LiveMnemonRuntime } from '../src/host/runtime.ts'
 import { resolveConfig } from '../src/host/config.ts'
 import { compositionFixture } from './fixtures/composition.ts'
 import { JsonlSessionPersistence } from './helpers/dsh-plugins.ts'
-import { executeTool, loadAgentLoop, loadSessionStore, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
+import { dshVersion, executeTool, loadAgentLoop, loadSessionStore, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
 import { memoryGraphFixture } from './helpers/memory-graph.ts'
 
 // The released Host hides detached task sessions (#435). Activation-owned master requires
@@ -169,7 +170,7 @@ async function host(reply?: (project: string) => Record<string, unknown>, follow
     stopTools = registerTools(dsh, f.live, coordinator, f.extensions)
     stop = lifecycle.start()
   }
-  return { f, ctx, dsh, get lifecycle() { return lifecycle }, project, sessions, listed, restartMnemon, completionRequests }
+  return { f, ctx, dsh, get coordinator() { return coordinator }, get lifecycle() { return lifecycle }, project, sessions, listed, restartMnemon, completionRequests }
 }
 
 it("preserves Save to memory and task visibility on the active Host without borrowing a conversation", async () => {
@@ -411,6 +412,53 @@ it.each(['cancel', 'prepare failure'] as const)('releases continuation authority
     expect(snapshot).not.toContain('RECOVER_AUTO_REQUEST')
     expect(snapshot).toContain('RECOVER_NEW_USER_REQUEST')
   } finally { release?.(); prepare?.mockRestore(); stop(); await task.dispose() }
+}, 30_000)
+
+async function installReviewRegistry(h: Awaited<ReturnType<typeof host>>) {
+  const plugin = async (name: string) => import(requireDsh.resolve('@deepseek-ai/dsh-' + name))
+  await h.ctx.plugin((await plugin('storage')).default)
+  await h.ctx.plugin(await plugin('storage-json'), { root: join(h.f.root, 'storage') })
+  await h.ctx.plugin(await plugin('storage-domain'), { backend: 'json' })
+  await h.ctx.plugin((await plugin('workspace')).default)
+  return h.ctx.get('workspaceRegistry') as { archivedSessionIds: string[] }
+}
+
+it.skipIf(!dshVersion.startsWith('0.4.0-rc.')).each([false, true])('preserves the parent and review result with temporary cleanup %s', async cleanupSessions => {
+  const h = await host(() => ({ action: 'skipped', summary: 'Nothing to retain.', documentIds: [], memoryBodyIds: [] }),
+    options => options.sessionId === 'parent' ? 'Ready.' : undefined)
+  const registry = await installReviewRegistry(h)
+  expect((await h.lifecycle.taskAgentModels(false)).supportsReviewCleanup).toBe(true)
+  h.f.config.idleReview.cleanupSessions = cleanupSessions
+  const { agent } = await h.ctx.agents.create({ sessionId: SessionId('parent'), meta: { cwd: h.f.workspace }, agentOptions: { provider: 'scripted', model: 'fixture' } })
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Record the test outcome.' }], source: { kind: 'user' } }))
+  await agent.whenIdle()
+  const result = await h.coordinator.review(agent as unknown as HostAgent, new AbortController().signal, () => {})
+  expect(result).toMatchObject({ delegated: true, action: 'skipped', summary: 'Nothing to retain.' })
+  if (cleanupSessions) {
+    await vi.waitFor(async () => expect([...(await h.sessions()).keys()].sort()).toEqual(['parent', 'plain']))
+    expect(registry.archivedSessionIds).toHaveLength(0)
+  } else {
+    expect(registry.archivedSessionIds).toHaveLength(2)
+    expect((await h.sessions()).size).toBe(4)
+  }
+}, 30_000)
+
+it.skipIf(!dshVersion.startsWith('0.4.0-rc.'))('removes only a newly completed review pair using the DSH workspace registry', async () => {
+  const h = await host()
+  const registry = await installReviewRegistry(h)
+  const signal = new AbortController().signal
+  const operation = async (task: HostAgent) => {
+    const run = await startSubagent(h.dsh.subagents, h.dsh.agents, 'spawn', { label: 'Mnemon skill review', prompt: [{ type: 'text', text: '[dsh-mnemon:delegated skill]\n' + CHILD_STEP }], parent: task, signal })
+    const result = await run.result
+    await run.dispose()
+    return { task: task.id, child: run.id, result }
+  }
+  const result = await h.lifecycle.runSkillTask(h.f.workspace, signal, operation)
+  expect(registry.archivedSessionIds).toContain(result.task)
+  expect((await h.sessions()).size).toBe(3)
+  await cleanupAutomaticReview(h.dsh, 'skill', result.task, result.child, () => true)
+  expect([...(await h.sessions()).keys()]).toEqual(['plain'])
+  expect(registry.archivedSessionIds).not.toContain(result.task)
 }, 30_000)
 
 it.each(['runtime', 'skills'] as const)("runs a standalone %s task and its owned child with the active Host session visibility", async kind => {

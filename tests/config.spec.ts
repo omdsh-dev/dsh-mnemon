@@ -106,6 +106,12 @@ describe('Mnemon config and resolution', () => {
     expect(() => resolveSkillsConfig({ allowCreate: 'false' } as never)).toThrow()
     expect(() => resolveSkillsConfig({ allowUpdate: 0 } as never)).toThrow()
   })
+  it('keeps automatic review cleanup off until explicitly enabled', () => {
+    expect(resolveConfig({}).idleReview.cleanupSessions).toBe(false)
+    expect(resolveConfig({ idleReview: { cleanupSessions: true } }).idleReview.cleanupSessions).toBe(true)
+    expect(() => resolveConfig({ idleReview: { cleanupSessions: 'true' } } as never)).toThrow()
+  })
+
   it('defaults persistent review watermarks off and accepts an explicit opt-in', () => {
     expect(resolveConfig({}).idleReview.persistWatermark).toBe(false)
     expect(resolveConfig({ idleReview: { persistWatermark: true } } as never).idleReview.persistWatermark).toBe(true)

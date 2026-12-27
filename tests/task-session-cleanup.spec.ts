@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { HostAgent, HostSession, HostSessionEvent } from '../src/host/dsh.ts'
 import { isLegacyMemoryTask } from '../src/host/task-continuation.ts'
-import { archiveOrphanedIdleReviews, archiveTaskSession } from '../src/host/task-session-cleanup.ts'
+import { archiveOrphanedIdleReviews, archiveTaskSession, cleanupAutomaticReview } from '../src/host/task-session-cleanup.ts'
 
 function fixture(messages: Array<{ id: string; source: { kind: string } }> = []) {
   const events: HostSessionEvent[] = messages.map((message, seq) => ({ type: 'user/message', seq, data: { message } }))
@@ -460,4 +460,54 @@ it('recognizes both DSH 0.2.x user prompts and DSH 0.3.0 agent-message relays in
       ],
     },
   }))).toBe(false)
+})
+
+describe('automatic review cleanup', () => {
+  const owner = 'mnemon-review-owner-v1-10000000-0000-4000-8000-000000000000'
+  const worker = 'mnemon-review-v1-20000000-0000-4000-8000-000000000000'
+
+  function review() {
+    const root = { id: owner }
+    const child = { id: worker, parentSession: owner, origin: 'subagent', delegationDepth: 1 }
+    const headers: Array<typeof root | typeof child> = [root, child]
+    const events: HostSessionEvent[] = [
+      { type: 'user/message', seq: 0, data: { source: { kind: 'agent-message' }, content: [{ type: 'text', text: '[dsh-mnemon:delegated review]\nCheckpoint' }] } },
+    ]
+    const registry = { archivedSessionIds: [owner, worker], pinnedSessionIds: [] as string[], deleteSession: vi.fn() }
+    const query = {
+      listSessions: vi.fn(async () => headers.map(header => ({ header, persisted: true, live: false }))),
+      observeSession: vi.fn(async (id: string) => ({
+        source: 'prepared', header: id === owner ? root : child, inheritedEventCount: 0,
+        events: id === owner ? [{ type: 'subagent/catalog', seq: 0, data: { childId: worker } }] : events,
+      })),
+    }
+    const agents = { get: vi.fn((): unknown => undefined) }
+    const sessionPersistence = { capabilities: () => ({ delete: true }) }
+    const host = { get: (key: string) => ({ workspaceRegistry: registry, sessionQuery: query, agents, sessionPersistence })[key] }
+    return { host, registry, agents, query, headers, child, events, sessionPersistence }
+  }
+
+  it('requires an explicit opt-in and asks DSH to remove one exact review tree', async () => {
+    const f = review()
+    await cleanupAutomaticReview(f.host, 'review', owner, worker, () => false)
+    expect(f.query.listSessions).not.toHaveBeenCalled()
+    await cleanupAutomaticReview(f.host, 'review', owner, worker, () => true)
+    expect(f.registry.deleteSession).toHaveBeenCalledExactlyOnceWith(owner)
+  })
+
+  it.each(['missing API', 'unsupported storage', 'pinned', 'unarchived', 'resumed', 'renamed', 'continued', 'wrong parent', 'side chat', 'revoked'] as const)('preserves the sessions if %s', async reason => {
+    const f = review()
+    const remove = f.registry.deleteSession
+    if (reason === 'missing API') Reflect.deleteProperty(f.registry, 'deleteSession')
+    if (reason === 'unsupported storage') f.sessionPersistence.capabilities = () => ({ delete: false })
+    if (reason === 'pinned') f.registry.pinnedSessionIds.push(worker)
+    if (reason === 'unarchived') f.registry.archivedSessionIds.length = 0
+    if (reason === 'resumed') f.agents.get.mockReturnValue({ id: owner })
+    if (reason === 'wrong parent') f.child.parentSession = 'other'
+    if (reason === 'renamed') f.events.push({ type: 'session/title', seq: 1, data: { title: 'My notes', source: { kind: 'user' } } })
+    if (reason === 'continued') f.events.push({ type: 'user/message', seq: 1, data: { source: { kind: 'user' } } })
+    if (reason === 'side chat') f.headers.push({ ...f.child, id: 'other', parentSession: worker, origin: 'side' })
+    await cleanupAutomaticReview(f.host, 'review', owner, worker, () => reason !== 'revoked' || !f.query.observeSession.mock.calls.length)
+    expect(remove).not.toHaveBeenCalled()
+  })
 })

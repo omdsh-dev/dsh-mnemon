@@ -245,11 +245,24 @@ describe('MnemonSettingsCard', () => {
     }
   })
 
+  it.each([false, true])('keeps automatic review cleanup opt-in and respects write access (read-only: %s)', async readOnly => {
+    const mutate = vi.fn(async () => {})
+    const scope = liveSettingsScope<Config>(readySnapshot({ idleReview: { maxPerSession: 3 } }, { writable: !readOnly }), mutate)
+    const call = vi.fn(async () => ({ ok: true, value: { ...conversationDirectory, supportsReviewCleanup: true } }))
+    render(threeTier(scope, { rpc: { call }, isLoopback: true } as ClientConnectionHandle, {}, translateEn))
+    const toggle = await screen.findByRole('switch', { name: 'Remove temporary review sessions' })
+    expect(checked(toggle)).toBe(false)
+    fireEvent.click(toggle)
+    if (readOnly) expect(mutate).not.toHaveBeenCalled()
+    else await waitFor(() => expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['idleReview'], value: { maxPerSession: 3, cleanupSessions: true } }]))
+  })
+
   it('disables silent reviews independently of the enabled setting and reloads the saved value', async () => {
     const mutate = vi.fn(async () => {})
     const scope = liveSettingsScope<Config>(readySnapshot({ idleReview: { maxPerSession: 3 } }), mutate)
     const name = 'Run idle reviews silently'
     const view = render(threeTier(scope, undefined, {}, translateEn))
+    expect(screen.queryByRole('switch', { name: 'Remove temporary review sessions' })).toBeNull()
     expect(checked(screen.getByRole('switch', { name }))).toBe(true)
     fireEvent.click(screen.getByRole('switch', { name }))
     await waitFor(() => expect(mutate).toHaveBeenCalledWith([{ op: 'set', path: ['idleReview'], value: { maxPerSession: 3, silent: false } }]))

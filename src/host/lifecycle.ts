@@ -19,9 +19,9 @@ import type {
 import type { Insight, RememberRequest, SearchRequest } from 'dsh-mnemon-source-memory-spaces/contracts'
 import type { RuntimeMemoryMutation } from 'dsh-mnemon-source-runtime/contracts'
 import type { DocumentMutation } from 'dsh-mnemon-source-documents/contracts'
-import { delegatedTaskLine, IdleReviewError, MnemonSubagentCoordinator, type IsolatedReviewRequest } from './subagent.ts'
+import { delegatedTaskLine, IdleReviewError, MnemonSubagentCoordinator, type IsolatedReviewOutcome, type IsolatedReviewRequest } from './subagent.ts'
 import { attachContinuationTurns } from './continuation-turn.ts'
-import { archiveOrphanedIdleReviews, archiveTaskSession, isIdleReviewOwner, withObservedSessionLog, type SessionQueryReadHost } from './task-session-cleanup.ts'
+import { archiveOrphanedIdleReviews, archiveTaskSession, cleanupAutomaticReview, isIdleReviewOwner, supportsReviewCleanup, withObservedSessionLog, type SessionQueryReadHost } from './task-session-cleanup.ts'
 import { scoreReviewActivity } from './review-activity.ts'
 import { confineReadOnlyPolicy, idleReviewBlockReason } from './review-tools.ts'
 import { TurnActivityProjection, type TurnMemoryActivity, type TurnMemoryActivitySnapshot } from './activity.ts'
@@ -1068,6 +1068,11 @@ export class MnemonLifecycle {
     return this.runTaskAgent('', workspaceRoot, signal, operation, route, 'Mnemon · Skills', { mountPreset: false, readOnly: true })
   }
 
+  cleanupReview(kind: 'skill' | 'review', ownerId: string, childId: string): void {
+    const enabled = () => this.config.idleReview.cleanupSessions && contextIsActive(this.ctx) && (kind === 'skill' || this.config.idleReview.silent)
+    void cleanupAutomaticReview(this.ctx, kind, ownerId, childId, enabled)
+  }
+
   async skillActivity(sessionId: string): Promise<SkillActivitySnapshot> {
     const id = sessionId.trim()
     const unavailable: SkillActivitySnapshot = { available: false, turns: [], reviews: [] }
@@ -1183,6 +1188,7 @@ export class MnemonLifecycle {
     } catch {}
 
     const base = {
+      ...(supportsReviewCleanup(this.ctx) ? { supportsReviewCleanup: true } : {}),
       ...(route === undefined ? {} : { effective: { provider: route.options.provider!, model: route.options.model!, source: route.source } }),
       ...(defaultSelection === undefined ? {} : { defaultSelection }),
       ...(conversation === undefined ? {} : { session: { provider: conversation.provider, model: conversation.model } }),
@@ -1775,7 +1781,7 @@ export class MnemonLifecycle {
     return dispose
   }
 
-  private async runIsolatedReview(request: IsolatedReviewRequest): Promise<{ stopReason: string; detail?: string }> {
+  private async runIsolatedReview(request: IsolatedReviewRequest): Promise<IsolatedReviewOutcome> {
     const runtime = this.runtimeSource
     if (runtime === undefined) throw new Error('dsh-mnemon runtime source is unavailable')
     const parent = request.parent
@@ -1938,7 +1944,7 @@ export class MnemonLifecycle {
   private async runManagedReview(request: IsolatedReviewRequest, meta: NonNullable<CreateHostAgentOptions['meta']>,
     agentOptions: NonNullable<CreateHostAgentOptions['agentOptions']>, cwd: string, prompt: Array<{ type: 'text'; text: string }>,
     mountPreset: (ctx: HostAgentContext) => Promise<void>, setup: (child: HostAgent) => void,
-  ): Promise<{ stopReason: string; detail?: string }> {
+  ): Promise<IsolatedReviewOutcome> {
     const ownerId = `mnemon-review-owner-v1-${randomUUID()}`
     const owner = await this.ctx.agents.create({ sessionId: ownerId, meta, agentOptions, signal: request.signal, setup: mountPreset })
     let run: HostSubagentRun | undefined
@@ -1949,7 +1955,11 @@ export class MnemonLifecycle {
       }, this.ctx, setup), true, request.sessionId)
       const result = await run.result
       const detail = result.stopReason === 'completed' ? result.diagnostic : subagentFailureDetail(run, result)
-      return { stopReason: result.stopReason, ...(detail === undefined ? {} : { detail }) }
+      return {
+        stopReason: result.stopReason,
+        ...(detail === undefined ? {} : { detail }),
+        ...(this.config.idleReview.cleanupSessions ? { afterSuccess: () => this.cleanupReview('review', ownerId, request.sessionId) } : {}),
+      }
     } finally {
       try {
         await run?.dispose()

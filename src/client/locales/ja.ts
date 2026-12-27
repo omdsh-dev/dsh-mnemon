@@ -179,6 +179,8 @@ export const coreJa: Record<CoreMnemonKey, string> = {
   'config.reviewEnabled': 'アイドルレビューを有効にする',
   'config.reviewRuntimeMemory': 'ランタイムメモリに書き込む',
   'config.reviewRuntimeMemoryHint': '明示された好みやルールのみ記録します。オフの場合はプロジェクトドキュメントのみ作成します',
+  'config.reviewCleanup': 'レビュー用の一時セッションを削除',
+  'config.reviewCleanupHint': '対応する DSH では、自動スキルレビューまたはサイレントアイドルレビューの成功後に、その一時セッションを完全に削除します。結果と過去のセッションは保持されます。',
   'config.reviewSilent': 'アイドルレビューをサイレント実行',
   'config.reviewSilentHint': 'オフにすると、自動 spawn レビューが会話のサブエージェント一覧に表示されます。',
   'config.reviewLimits': 'レビュー制限',

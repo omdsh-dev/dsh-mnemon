@@ -179,6 +179,8 @@ export const coreDe: Record<CoreMnemonKey, string> = {
   'config.reviewEnabled': 'Leerlaufprüfung aktivieren',
   'config.reviewRuntimeMemory': 'In Laufzeitspeicher schreiben',
   'config.reviewRuntimeMemoryHint': 'Nur ausdrücklich genannte Präferenzen und Regeln; bei Deaktivierung erstellt die Prüfung nur Dokumente',
+  'config.reviewCleanup': 'Temporäre Prüfsitzungen entfernen',
+  'config.reviewCleanupHint': 'Löscht in unterstützten DSH-Versionen die temporären Sitzungen nach jeder erfolgreichen automatischen Skill-Prüfung oder stillen Leerlaufprüfung dauerhaft. Ergebnisse und frühere Sitzungen bleiben erhalten.',
   'config.reviewSilent': 'Leerlaufprüfungen im Hintergrund ausführen',
   'config.reviewSilentHint': 'Wenn deaktiviert, erscheinen automatische Spawn-Prüfungen in der Subagent-Liste der Unterhaltung.',
   'config.reviewLimits': 'Prüflimits',

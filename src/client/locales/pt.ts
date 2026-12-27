@@ -179,6 +179,8 @@ export const corePt: Record<CoreMnemonKey, string> = {
   'config.reviewEnabled': 'Ativar revisão em inatividade',
   'config.reviewRuntimeMemory': 'Gravar na Memória de execução',
   'config.reviewRuntimeMemoryHint': 'Apenas preferências e regras que você declarou; quando desativada, a revisão cria apenas Documentos',
+  'config.reviewCleanup': 'Remover sessões temporárias de revisão',
+  'config.reviewCleanupHint': 'Em versões compatíveis do DSH, exclui permanentemente as sessões temporárias após cada revisão automática de habilidade ou revisão silenciosa bem-sucedida. Os resultados e as sessões anteriores são mantidos.',
   'config.reviewSilent': 'Executar revisões em inatividade silenciosamente',
   'config.reviewSilentHint': 'Quando desativada, as revisões automáticas por spawn aparecem na lista de subagentes da conversa.',
   'config.reviewLimits': 'Limites de revisão',

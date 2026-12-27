@@ -312,7 +312,7 @@ export interface HostCredentialsService {
   deleteRecord(key: string): Promise<void>
 }
 
-export interface HostContextShape {
+export interface HostContextShape extends Pick<HostAgentContext, 'fiber'> {
   tools: { register(definition: ToolDefinition): unknown }
   commands: CommandService
   settings: unknown

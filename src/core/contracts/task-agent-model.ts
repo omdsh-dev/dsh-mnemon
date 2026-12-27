@@ -18,6 +18,7 @@ export interface TaskAgentModelCatalogFailure {
 }
 
 export interface TaskAgentModelCatalog {
+  supportsReviewCleanup?: boolean
   effective?: { provider: string; model: string; source: 'fixed' | 'session' | 'dsh-default' | 'active-agent' }
   defaultSelection?: { provider: string; model: string }
   session?: { provider: string; model: string }
