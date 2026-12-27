@@ -63,7 +63,10 @@ try {
   const shadowedFromConfig = { PATH: nvmShimDir, PNPM_CONFIG_HOME: config, NPM_CONFIG_USERCONFIG: custom.NPM_CONFIG_USERCONFIG }
   assert.equal(findMnemonCommand({}, { env: shadowedFromConfig }), mnemon)
   assert.deepEqual(resolveByteRoverInvocation('brv', args, shadowedFromConfig, cwd).args, resolveByteRoverInvocation('brv', args, env, cwd).args)
-  for (const invocation of [resolveMnemonInvocation(mnemon, args, env), resolveByteRoverInvocation('brv', args, env, cwd)]) {
+  const brv = resolveByteRoverInvocation('brv', args, env, cwd)
+  assert.equal(brv.env.BRV_DISABLE_AUTOUPDATE, '1')
+  assert.equal(brv.env.NO_UPDATE_NOTIFIER, '1')
+  for (const invocation of [resolveMnemonInvocation(mnemon, args, env), brv]) {
     assert.equal(invocation.command, process.execPath)
     const output = execFileSync(invocation.command, invocation.args, { cwd, env: invocation.env, encoding: 'utf8', timeout: 10_000 })
     assert.deepEqual(JSON.parse(output.trim()), { args, cwd, electron: '1' })

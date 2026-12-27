@@ -95,9 +95,14 @@ export function resolveByteRoverInvocation(command: string, args: readonly strin
     if (found === undefined) throw new Error(`ByteRover brv was not found. ${INSTALL_GUIDANCE}`)
     command = found
   }
-  if (!/\.cmd$/i.test(command)) return { command, args: [...args], env }
+  const backgroundEnv = {
+    ...Object.fromEntries(Object.entries(env).filter(([key]) => !/^(BRV_DISABLE_AUTOUPDATE|NO_UPDATE_NOTIFIER)$/i.test(key))),
+    BRV_DISABLE_AUTOUPDATE: '1',
+    NO_UPDATE_NOTIFIER: '1',
+  }
+  if (!/\.cmd$/i.test(command)) return { command, args: [...args], env: backgroundEnv }
   launcher ??= byteRoverLauncher(resolve(cwd, command))
   if (launcher === undefined) throw new Error(`ByteRover cliPath is not a recognized npm/pnpm/yarn brv.cmd launcher. ${INSTALL_GUIDANCE}`)
-  const inherited = Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== 'ELECTRON_RUN_AS_NODE'))
+  const inherited = Object.fromEntries(Object.entries(backgroundEnv).filter(([key]) => key.toUpperCase() !== 'ELECTRON_RUN_AS_NODE'))
   return { command: process.execPath, args: [launcher, ...args], env: { ...inherited, ELECTRON_RUN_AS_NODE: '1' } }
 }
