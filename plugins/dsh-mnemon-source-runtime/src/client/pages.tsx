@@ -9,6 +9,13 @@ function fold(text: string): string {
   return text.replace(/\s+/gu, ' ').trim()
 }
 
+function compareRuntimeEntries(left: RuntimeMemoryEntry, right: RuntimeMemoryEntry): number {
+  if (left.pinned && !right.pinned) return -1
+  if (right.pinned && !left.pinned) return 1
+  const byUpdate = left.pinned ? Date.parse(right.updated_at) - Date.parse(left.updated_at) : 0
+  return byUpdate || Date.parse(right.created_at) - Date.parse(left.created_at)
+}
+
 function entrySelector(entry: RuntimeMemoryEntry) {
   return entry.target === 'memory' ? { matchBranches: entry.branches ?? [] } : {}
 }
@@ -145,7 +152,7 @@ export function RuntimePage(props: { client: RuntimePageClient; revision: number
   const normalizedQuery = filterQuery.trim().toLocaleLowerCase()
   const filteredEntries = (snapshot?.entries ?? [])
     .filter(entry => (filterTarget === 'all' || entry.target === filterTarget) && (normalizedQuery === '' || entry.content.toLocaleLowerCase().includes(normalizedQuery)))
-    .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at))
+    .sort(compareRuntimeEntries)
   const visibleEntries = filteredEntries.slice(0, visibleLimit)
 
   const closeComposer = () => {
