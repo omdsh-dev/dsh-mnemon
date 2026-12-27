@@ -2,6 +2,7 @@ import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, w
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ProcessError } from 'dsh-mnemon-source-memory-spaces/provider-sdk'
 import { createMemorySpaceProviderFixture } from 'dsh-mnemon-source-memory-spaces/testing'
 import { resolveByteRoverInvocation } from '../src/cli.ts'
 import { ByteRoverProvider, descriptor } from '../src/index.ts'
@@ -39,6 +40,29 @@ function provider(f: ReturnType<typeof fixture>, cliPath?: string) {
 // Changing the launch command or dropping the argument array breaks the real
 // child readback, including shell metacharacters, spaces, quotes and newlines.
 describe('Windows npm ByteRover launcher', () => {
+  it('suppresses background update processes only inside Windows CLI launches', () => {
+    const f = fixture()
+    const env = { Path: f.root, Brv_Disable_Autoupdate: '0', BRV_API_KEY: 'synthetic' }
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    for (const cmd of ['brv', join(f.root, 'brv.exe')]) {
+      const result = resolveByteRoverInvocation(cmd, ['status', '--format', 'json'], env)
+      expect(result.env).toMatchObject({ BRV_DISABLE_AUTOUPDATE: '1', NO_UPDATE_NOTIFIER: '1', BRV_API_KEY: 'synthetic' })
+      expect(result.env).not.toHaveProperty('Brv_Disable_Autoupdate')
+    }
+    expect(env.Brv_Disable_Autoupdate).toBe('0')
+    expect(env).not.toHaveProperty('NO_UPDATE_NOTIFIER')
+  })
+
+  it('allows a Windows status cold start and gives a diagnostic for a stalled daemon', async () => {
+    const f = fixture()
+    const { authority, body } = createMemorySpaceProviderFixture(descriptor, { cliPath: f.shim }, { dataDir: f.root })
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    const run = vi.fn().mockRejectedValue(new ProcessError('timeout', 'timeout'))
+    const adapter = new ByteRoverProvider(authority, { process: run })
+    await expect(adapter.status(body)).resolves.toMatchObject({ healthy: false, error: expect.stringContaining('brv status --format json') })
+    expect(run).toHaveBeenCalledWith(process.execPath, [f.launcher, 'status', '--format', 'json'], expect.objectContaining({ timeoutMs: 30_000 }))
+  })
+
   it.each(['global/5', 'global/6', '.tools/byterover-cli/3.7.1'])('discovers pnpm %s outside PATH and runs literal query/curate arguments', async prefix => {
     const f = fixture(false, prefix)
     vi.stubEnv('PATH', '')
@@ -207,7 +231,7 @@ describe('Windows npm ByteRover launcher', () => {
     Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
     const result = resolveByteRoverInvocation('brv', ['status'], { pAtH: `"${join(f.root, 'missing')}";"${f.root}"`, electron_run_as_node: '0' })
     expect({ command: result.command, args: result.args }).toEqual({ command: process.execPath, args: [f.launcher, 'status'] })
-    expect(result.env).toEqual({ pAtH: `"${join(f.root, 'missing')}";"${f.root}"`, ELECTRON_RUN_AS_NODE: '1' })
+    expect(result.env).toEqual({ pAtH: `"${join(f.root, 'missing')}";"${f.root}"`, ELECTRON_RUN_AS_NODE: '1', BRV_DISABLE_AUTOUPDATE: '1', NO_UPDATE_NOTIFIER: '1' })
   })
 
   it('prefers a native brv.exe in the same PATH directory', () => {
@@ -215,7 +239,7 @@ describe('Windows npm ByteRover launcher', () => {
     writeFileSync(join(f.root, 'brv.exe'), '')
     Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
     const result = resolveByteRoverInvocation('brv', ['status'], { PATH: f.root })
-    expect(result).toEqual({ command: join(f.root, 'brv.exe'), args: ['status'], env: { PATH: f.root } })
+    expect(result).toEqual({ command: join(f.root, 'brv.exe'), args: ['status'], env: { PATH: f.root, BRV_DISABLE_AUTOUPDATE: '1', NO_UPDATE_NOTIFIER: '1' } })
   })
 
   it('gives installation guidance when brv is missing from the Windows PATH', async () => {

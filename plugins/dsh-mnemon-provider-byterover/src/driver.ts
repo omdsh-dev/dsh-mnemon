@@ -3,10 +3,16 @@ import { mkdirSync } from 'node:fs'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import type { JsonValue } from 'dsh-mnemon-source-memory-spaces/provider-sdk'
 import type { MemorySpaceAuthority } from 'dsh-mnemon-source-memory-spaces/provider-sdk'
-import { runProcess, type ProcessRunner } from 'dsh-mnemon-source-memory-spaces/provider-sdk'
+import { ProcessError, runProcess, type ProcessRunner } from 'dsh-mnemon-source-memory-spaces/provider-sdk'
 import type { Insight, MemoryBody as MemorySpace, MemoryGraphSnapshot, MemoryListRequest, MemoryProviderConnection, RememberRequest, SearchRequest } from 'dsh-mnemon-source-memory-spaces/provider-sdk'
 import type { MemoryProviderAdapter, ProviderBodyStatus as ProviderSpaceStatus, ProviderMemorySpace, ProviderSearchResult } from 'dsh-mnemon-source-memory-spaces/provider-sdk'
 import { resolveByteRoverInvocation } from './cli.ts'
+
+interface StatusProbe {
+  controller: AbortController
+  result: Promise<ProviderSpaceStatus>
+  readers: number
+}
 
 interface ByteRoverProviderOptions {
   process?: ProcessRunner
@@ -68,7 +74,7 @@ export class ByteRoverProvider implements MemoryProviderAdapter {
   private readonly queryTimeoutMs: number
   private readonly curateTimeoutMs: number
   private readonly statusCache = new Map<string, { checkedAt: number; value: ProviderSpaceStatus }>()
-  private readonly statusInFlight = new Map<string, Promise<ProviderSpaceStatus>>()
+  private readonly statusInFlight = new Map<string, StatusProbe>()
 
   constructor(private readonly memorySpaces: MemorySpaceAuthority, options: ByteRoverProviderOptions = {}) {
     this.process = options.process ?? runProcess
@@ -94,32 +100,62 @@ export class ByteRoverProvider implements MemoryProviderAdapter {
   }
 
   async status(body: MemorySpace, signal?: AbortSignal): Promise<ProviderSpaceStatus> {
-    if (signal !== undefined) return this.checkStatus(body, signal)
+    const aborted = { healthy: false, error: 'ByteRover status check cancelled.' }
+    if (signal?.aborted) return aborted
     const cached = this.statusCache.get(body.id)
-    if (cached !== undefined && Date.now() - cached.checkedAt < 60_000) return cached.value
-    const running = this.statusInFlight.get(body.id)
-    if (running !== undefined) return running
-    const pending = this.checkStatus(body)
-    this.statusInFlight.set(body.id, pending)
-    try {
-      const value = await pending
-      this.statusCache.set(body.id, { checkedAt: Date.now(), value })
+    if (!signal && cached && Date.now() - cached.checkedAt < 60_000) return cached.value
+    const probe = this.statusInFlight.get(body.id) ?? this.startProbe(body)
+    probe.readers++
+    if (!signal) return probe.result
+    return new Promise(resolve => {
+      const cancel = () => {
+        resolve(aborted)
+        if (--probe.readers === 0) {
+          if (this.statusInFlight.get(body.id) === probe) this.statusInFlight.delete(body.id)
+          probe.controller.abort(signal.reason)
+        }
+      }
+      signal.addEventListener('abort', cancel, { once: true })
+      void probe.result.then(value => {
+        signal.removeEventListener('abort', cancel)
+        resolve(value)
+      })
+    })
+  }
+
+  private startProbe(body: MemorySpace): StatusProbe {
+    const controller = new AbortController()
+    const result = this.checkStatus(body, controller.signal).then(value => {
+      if (this.statusInFlight.get(body.id) === probe) {
+        this.statusInFlight.delete(body.id)
+        if (value.healthy) this.statusCache.set(body.id, { checkedAt: Date.now(), value })
+        else this.statusCache.delete(body.id)
+      }
       return value
-    } finally {
-      if (this.statusInFlight.get(body.id) === pending) this.statusInFlight.delete(body.id)
-    }
+    })
+    const probe = { controller, result, readers: 0 }
+    this.statusInFlight.set(body.id, probe)
+    return probe
   }
 
   invalidateStatus(memoryBodyId?: string): void {
-    if (memoryBodyId === undefined) this.statusCache.clear()
-    else this.statusCache.delete(memoryBodyId)
+    if (memoryBodyId === undefined) {
+      this.statusCache.clear()
+      this.statusInFlight.clear()
+    } else {
+      this.statusCache.delete(memoryBodyId)
+      this.statusInFlight.delete(memoryBodyId)
+    }
   }
 
   private async checkStatus(body: MemorySpace, signal?: AbortSignal): Promise<ProviderSpaceStatus> {
     try {
-      const output = await this.run(body, ['status', '--format', 'json'], 15_000, signal)
+      const output = await this.run(body, ['status', '--format', 'json'], process.platform === 'win32' ? 30_000 : 15_000, signal)
       return parseByteRoverStatus(output)
     } catch (error) {
+      if (process.platform === 'win32' && error instanceof ProcessError && error.reason === 'timeout') {
+        return { healthy: false, error: 'ByteRover status timed out after 30s. Run brv status --format json in the configured working directory to check the local daemon, then reconnect.' }
+      }
       return { healthy: false, error: error instanceof Error ? error.message : String(error) }
     }
   }
