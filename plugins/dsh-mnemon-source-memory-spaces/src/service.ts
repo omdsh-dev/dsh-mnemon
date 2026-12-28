@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, statSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,6 +8,7 @@ import type { MemoryMutationCompletion } from 'dsh-mnemon/contracts'
 import { memoryInputInteger as integer } from 'dsh-mnemon/extension-sdk'
 import type { ResolvedMemorySpacesConfig as ResolvedConfig } from './config.ts'
 import { MemorySpaceRegistry, validateMemorySpaceId } from './memory-spaces.ts'
+import { ProcessError } from './providers/process.ts'
 import { MnemonCliError, type MnemonRunner } from './runner.ts'
 import { finalizeLlmPlacement, prepareMemoryPlacement, rulesOnlyPlacement } from './provider-placement.ts'
 import { EMPTY_MEMORY_PROVIDER_CATALOG, MemoryProviderCatalog } from './providers/catalog.ts'
@@ -346,6 +348,38 @@ function embeddingCounts(value: JsonValue, requireModelProbe = false): MnemonEmb
 
 const EMBED_FILL_BUDGET_MS = 60_000
 const EMBED_FILL_STEP_MS = 10_000
+const SCRATCH_CLEANUP_RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY'])
+const SCRATCH_RM_OPTIONS = { recursive: true, force: true, maxRetries: 10, retryDelay: 50 } as const
+const SCRATCH_DEFERRED_RM_OPTIONS = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 } as const
+const SCRATCH_DEFERRED_DELAY_MS = 500
+
+function processExitOf(error: unknown): Promise<void> | undefined {
+  let current: unknown = error
+  for (let depth = 0; depth < 6 && current !== null && typeof current === 'object'; depth += 1) {
+    if (current instanceof ProcessError) return current.exited
+    current = (current as { cause?: unknown }).cause
+  }
+  return undefined
+}
+
+export async function removeScratchDirectory(
+  directory: string,
+  remove: (path: string, options: { recursive: true; force: true; maxRetries: number; retryDelay: number }) => Promise<void> = rm,
+): Promise<boolean> {
+  try {
+    await remove(directory, SCRATCH_RM_OPTIONS)
+    return true
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    if (code !== undefined && SCRATCH_CLEANUP_RETRY_CODES.has(code)) {
+      const timer = setTimeout(() => {
+        void remove(directory, SCRATCH_DEFERRED_RM_OPTIONS).catch(() => {})
+      }, SCRATCH_DEFERRED_DELAY_MS)
+      timer.unref?.()
+    }
+    return false
+  }
+}
 
 function coveragePercent(embedded: number, total: number): string {
   return total === 0 ? '0%' : `${Math.floor(embedded * 100 / total)}%`
@@ -620,12 +654,15 @@ export class MemorySpacesService {
 
   private async embeddingRuntime(signal?: AbortSignal): Promise<MnemonEmbeddingStatus> {
     const directory = mkdtempSync(join(tmpdir(), 'dsh-mnemon-embedding-'))
+    let processExit: Promise<void> | undefined
     try {
       return embeddingCounts(await this.runner.runJson(['--data-dir', directory, 'embed', '--status'], { globalFlags: false, ...(signal === undefined ? {} : { signal }) }), true)
     } catch (error) {
+      processExit = processExitOf(error)
       throw new Error(cliReason(error), { cause: error })
     } finally {
-      rmSync(directory, { recursive: true, force: true })
+      if (processExit !== undefined) await processExit
+      await removeScratchDirectory(directory)
     }
   }
 
@@ -1523,6 +1560,7 @@ export class MemorySpacesService {
     }
     const temporary = mkdtempSync(join(tmpdir(), 'dsh-mnemon-merge-'))
     const draftPath = join(temporary, 'memory-draft.json')
+    let processExit: Promise<void> | undefined
     try {
       writeFileSync(draftPath, JSON.stringify({ schema_version: '1', source: 'dsh-mnemon-merge', insights, edges }), { encoding: 'utf8', mode: 0o600 })
       const result = await this.runner.runJson(['import', draftPath], { ...(signal === undefined ? {} : { signal }), store: target.id })
@@ -1538,8 +1576,12 @@ export class MemorySpacesService {
 
       const completion = mutationResultCompletion(result)
       return this.annotateResult({ ...summary, status: complete ? 'committed' : completion === 'committed' ? 'partial' : completion }, target)
+    } catch (error) {
+      processExit = processExitOf(error)
+      throw error
     } finally {
-      rmSync(temporary, { recursive: true, force: true })
+      if (processExit !== undefined) await processExit
+      await removeScratchDirectory(temporary)
     }
   }
 

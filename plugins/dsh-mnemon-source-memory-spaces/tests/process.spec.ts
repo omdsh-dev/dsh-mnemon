@@ -141,4 +141,42 @@ describe('subprocess failure reasons', () => {
       vi.useRealTimers()
     }
   })
+
+  it('exposes a bounded exited promise on ProcessError that settles on close or after the grace window (#918)', async () => {
+    vi.useFakeTimers()
+    try {
+      const child = subprocess()
+      child.kill.mockImplementation(() => true)
+      const running = runProcess('mnemon', ['embed', '--status'], { timeoutMs: 100 })
+      const caught = running.then(() => undefined, error => error as ProcessError)
+      await vi.advanceTimersByTimeAsync(100)
+      const error = await caught
+      expect(error).toBeInstanceOf(ProcessError)
+      expect(error!.reason).toBe('timeout')
+      expect(error!.exited).toBeInstanceOf(Promise)
+      let settled = false
+      void error!.exited!.then(() => { settled = true })
+      await Promise.resolve()
+      expect(settled).toBe(false)
+      child.emit('close', null, 'SIGTERM')
+      await error!.exited
+      expect(settled).toBe(true)
+
+      const zombie = subprocess()
+      zombie.kill.mockImplementation(() => true)
+      const hung = runProcess('mnemon', ['embed', '--status'], { timeoutMs: 100 })
+      const hungCaught = hung.then(() => undefined, err => err as ProcessError)
+      await vi.advanceTimersByTimeAsync(100)
+      const hungError = await hungCaught
+      let zombieSettled = false
+      void hungError!.exited!.then(() => { zombieSettled = true })
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(zombieSettled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await hungError!.exited
+      expect(zombieSettled).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

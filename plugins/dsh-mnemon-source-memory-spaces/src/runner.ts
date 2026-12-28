@@ -10,8 +10,8 @@ import { findMnemonCommand, invalidateMnemonCommandCache, isMnemonExecutable, mn
 export type MnemonCliFailure = ProcessFailureReason | 'no-database' | 'crash'
 
 export class MnemonCliError extends Error {
-  constructor(message: string, readonly reason?: MnemonCliFailure) {
-    super(message)
+  constructor(message: string, readonly reason?: MnemonCliFailure, options?: ErrorOptions) {
+    super(message, options)
     this.name = 'MnemonCliError'
   }
 }
@@ -107,10 +107,24 @@ function formatCliIdentity(command: string, version?: string): string {
   return version === undefined ? `CLI: ${JSON.stringify(command)}` : `CLI: ${JSON.stringify(command)}, version ${version}`
 }
 
+const VALUE_FLAGS = new Set(['--data-dir', '--store'])
+
+function cliCommandName(args: readonly string[]): string | undefined {
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]!
+    if (VALUE_FLAGS.has(arg)) {
+      index += 1
+      continue
+    }
+    if (!arg.startsWith('-')) return arg
+  }
+  return undefined
+}
+
 function processFailureMessage(error: unknown, args: readonly string[]): string {
   const detail = error instanceof Error ? error.message : String(error)
   const reason = error instanceof ProcessError ? error.reason : 'launch'
-  const command = args.find(arg => !arg.startsWith('-'))
+  const command = cliCommandName(args)
   if (reason === 'output-limit') return `mnemon ${command ?? 'command'} stopped: ${detail.replace(/^mnemon /u, '')}`
   if (reason === 'timeout' && command !== undefined) return detail.replace(/^mnemon /u, `mnemon ${command} `)
   if (reason !== 'launch') return detail
@@ -165,7 +179,7 @@ export function createRunner(config: ResolvedConfig, processRunner: ProcessRunne
     options: MnemonRunOptions = {},
   ): Promise<string> => {
     throwIfAborted(options.signal)
-    if (options.database !== undefined && !existsSync(options.database)) throw new MnemonCliError(`mnemon ${args.find(arg => !arg.startsWith('-')) ?? 'command'}: no database at ${options.database}`, 'no-database')
+    if (options.database !== undefined && !existsSync(options.database)) throw new MnemonCliError(`mnemon ${cliCommandName(args) ?? 'command'}: no database at ${options.database}`, 'no-database')
     const argv = options.globalFlags === false ? [...args] : [...globalArgs(options.store), ...args]
     const environment = await processEnvironment(config, readCredential)
     const embeddingKey = (environment ?? process.env).MNEMON_EMBED_API_KEY
@@ -211,7 +225,8 @@ export function createRunner(config: ResolvedConfig, processRunner: ProcessRunne
     } catch (error) {
       const reason = error instanceof ProcessError ? error.reason : 'launch'
       if (reason === 'launch') invalidateMnemonCommandCache()
-      throw new MnemonCliError(safeError(processFailureMessage(error, args)), reason)
+      if (error instanceof ProcessError && error.exited !== undefined) await error.exited
+      throw new MnemonCliError(safeError(processFailureMessage(error, args)), reason, { cause: error })
     }
     if (result.exitCode !== 0) {
       throwIfAborted(options.signal)
@@ -226,7 +241,7 @@ export function createRunner(config: ResolvedConfig, processRunner: ProcessRunne
       throwIfAborted(options.signal)
       const version = probe.version ?? parseCliVersion(mnemonNpmPackageVersion(resolvedCommand) ?? '')
       const identity = formatCliIdentity(resolvedCommand, version)
-      const command = args[0] === 'store' ? args.join(' ') : args.find(arg => !arg.startsWith('-')) ?? args[0]
+      const command = args[0] === 'store' ? args.join(' ') : cliCommandName(args) ?? args[0]
       if (crashed) {
         const detail = output === '' ? '' : `: ${singleLineExcerpt(output)}`
         const message = !probe.ok

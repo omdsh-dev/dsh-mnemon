@@ -9,7 +9,7 @@ import { MemoryProviderCatalog } from '../src/providers/catalog.ts'
 import { ProcessError, type ProcessRunner } from '../src/providers/process.ts'
 import { withMemoryStorageLock } from 'dsh-mnemon/extension-sdk'
 import { createRunner } from '../src/runner.ts'
-import { mutationResultCompletion, mutationResultCommitted, type MemorySpacesService } from '../src/service.ts'
+import { mutationResultCompletion, mutationResultCommitted, removeScratchDirectory, type MemorySpacesService } from '../src/service.ts'
 import type { RecallQualityConfig } from '../src/contracts.ts'
 import type { MnemonRunner } from '../src/runner.ts'
 import { createService } from './providers.ts'
@@ -499,6 +499,81 @@ describe('MemorySpacesService', () => {
     expect(scratch[0]!.startsWith(dataDir)).toBe(false)
     expect(existsSync(scratch[0]!)).toBe(false)
     expect(existsSync(join(dataDir, 'data', 'ghost'))).toBe(false)
+  })
+
+  it('waits for timed-out embedding probe child exit before removing the scratch directory and preserves the timeout reason (#918)', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'dsh-mnemon-service-'))
+    temporaryDirectories.push(dataDir)
+    let scratchDir = ''
+    let releaseChild!: () => void
+    const childExited = new Promise<void>(resolve => { releaseChild = resolve })
+    const processRunner = vi.fn<ProcessRunner>(async (_command, args) => {
+      if (args.includes('--version')) return { stdout: 'mnemon version 0.2.15', stderr: '', exitCode: 0 }
+      scratchDir = args[1]!
+      mkdirSync(join(scratchDir, 'data', 'default'), { recursive: true })
+      writeFileSync(join(scratchDir, 'data', 'default', 'mnemon.db'), 'sqlite-fixture')
+      throw new ProcessError('mnemon did not respond within 10000ms', 'timeout', childExited)
+    })
+    const config = resolveMemorySpacesConfig({ cliPath: FAKE_CLI, dataDir, timeoutMs: 10_000 })
+    const runner = createRunner(config, processRunner)
+    const service = createService(runner, config, createRegistry(runner, true))
+
+    const pending = service.embeddingStatus()
+    await vi.waitFor(() => { expect(scratchDir).not.toBe('') })
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(existsSync(scratchDir)).toBe(true)
+    releaseChild()
+    await expect(pending).rejects.toThrow(/^mnemon embed did not respond within 10000ms$/u)
+    expect(existsSync(scratchDir)).toBe(false)
+  })
+
+  it('retries locked scratch cleanup and falls back to deferred removal without throwing (#918)', async () => {
+    vi.useFakeTimers()
+    try {
+      const eperm = Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' })
+      const remove = vi.fn<NonNullable<Parameters<typeof removeScratchDirectory>[1]>>()
+        .mockRejectedValueOnce(eperm)
+        .mockResolvedValueOnce(undefined)
+      await expect(removeScratchDirectory('/tmp/dsh-mnemon-embedding-locked', remove)).resolves.toBe(false)
+      expect(remove).toHaveBeenCalledTimes(1)
+      expect(remove).toHaveBeenCalledWith('/tmp/dsh-mnemon-embedding-locked', { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(remove).toHaveBeenCalledTimes(2)
+      expect(remove).toHaveBeenLastCalledWith('/tmp/dsh-mnemon-embedding-locked', { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('preserves the real timeout error when embeddingRuntime times out with a real child holding database files (#918)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-mnemon-embed-timeout-'))
+    temporaryDirectories.push(root)
+    const packageRoot = join(root, 'node_modules', '@mnemon-dev', 'mnemon')
+    const launcher = join(packageRoot, 'bin', 'mnemon.js')
+    mkdirSync(join(packageRoot, 'bin'), { recursive: true })
+    writeFileSync(join(packageRoot, 'package.json'), JSON.stringify({ name: '@mnemon-dev/mnemon', version: '0.2.15' }))
+    const recordedPath = join(root, 'scratch-path.txt')
+    writeFileSync(launcher, `
+      const { mkdirSync, openSync, writeFileSync, writeSync } = require('node:fs')
+      const { join } = require('node:path')
+      if (process.argv.includes('--version')) {
+        console.log('mnemon version 0.2.15')
+        process.exit(0)
+      }
+      const dir = process.argv[process.argv.indexOf('--data-dir') + 1]
+      writeFileSync(${JSON.stringify(recordedPath)}, dir)
+      const dbDir = join(dir, 'data', 'default')
+      mkdirSync(dbDir, { recursive: true })
+      const fd = openSync(join(dbDir, 'mnemon.db'), 'w')
+      writeSync(fd, 'sqlite-fixture')
+      setInterval(() => {}, 1000)
+    `)
+    const config = resolveMemorySpacesConfig({ cliPath: launcher, dataDir: join(root, 'data-dir'), timeoutMs: 250 })
+    const runner = createRunner(config)
+    const service = createService(runner, config, createRegistry(runner, true))
+    await expect(service.embeddingStatus()).rejects.toThrow(/^mnemon embed did not respond within 250ms$/u)
+    const scratch = readFileSync(recordedPath, 'utf8').trim()
+    expect(existsSync(scratch)).toBe(false)
   })
 
   it('neither counts nor fills a space removed while its call waited, and never creates its Store again (#392)', async () => {
