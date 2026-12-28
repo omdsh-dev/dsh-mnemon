@@ -891,4 +891,57 @@ describe('Source-owned CLI configuration and serialization', () => {
     await Promise.all([creating, waitingRecall])
     expect(events).toEqual(['store-create:start', 'store-create:end', 'after-store-create'])
   })
+
+  it('waits for timed-out child exit before rejecting with a safe diagnostic (#918)', async () => {
+    const dataDir = temporaryDirectory()
+    let releaseExit!: () => void
+    const exited = new Promise<void>(resolve => { releaseExit = resolve })
+    const processError = new ProcessError('mnemon did not respond within 10000ms', 'timeout', exited)
+    const runner = createRunner(resolveMemorySpacesConfig({ cliPath: '/fake/mnemon', dataDir }), async () => {
+      throw processError
+    })
+    let rejected = false
+    const pending = runner.runJson(['--data-dir', dataDir, 'embed', '--status'], { globalFlags: false }).catch(error => {
+      rejected = true
+      return error as Error & { reason?: string }
+    })
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(rejected).toBe(false)
+    releaseExit()
+    const error = await pending
+    expect(rejected).toBe(true)
+    expect(error).toMatchObject({ name: 'MnemonCliError', reason: 'timeout', message: 'mnemon embed did not respond within 10000ms' })
+  })
+
+  it('keeps the original process failure out of diagnostics after credential redaction', async () => {
+    vi.stubEnv('MNEMON_EMBED_API_KEY', 'private-fixture')
+    const run = vi.fn<ProcessRunner>().mockRejectedValue(new ProcessError('embedding failed for private-fixture', 'aborted'))
+    const error = await createRunner(resolveConfig({ cliPath: '/fake/mnemon', dataDir: temporaryDirectory() }), run).runText(['embed', '--status']).catch((e: Error) => e)
+    expect(error).toMatchObject({ reason: 'aborted', message: 'embedding failed for [redacted]' })
+    expect(error).not.toHaveProperty('cause')
+  })
+
+  it('terminates a real timed-out child and releases open database files before returning (#918)', async () => {
+    const root = temporaryDirectory()
+    const scratch = join(root, 'scratch')
+    const packageRoot = join(root, 'node_modules', '@mnemon-dev', 'mnemon')
+    const launcher = join(packageRoot, 'bin', 'mnemon.js')
+    mkdirSync(join(packageRoot, 'bin'), { recursive: true })
+    mkdirSync(scratch, { recursive: true })
+    writeFileSync(join(packageRoot, 'package.json'), JSON.stringify({ name: '@mnemon-dev/mnemon', version: '0.2.15' }))
+    writeFileSync(launcher, `
+      const { mkdirSync, openSync, writeSync } = require('node:fs')
+      const { join } = require('node:path')
+      const dir = process.argv[process.argv.indexOf('--data-dir') + 1]
+      const dbDir = join(dir, 'data', 'default')
+      mkdirSync(dbDir, { recursive: true })
+      const fd = openSync(join(dbDir, 'mnemon.db'), 'w')
+      writeSync(fd, 'locked-sqlite-fixture')
+      setInterval(() => {}, 1000)
+    `)
+    const runner = createRunner(resolveConfig({ cliPath: launcher, dataDir: root, timeoutMs: 250 }))
+    await expect(runner.runJson(['--data-dir', scratch, 'embed', '--status'], { globalFlags: false }))
+      .rejects.toMatchObject({ name: 'MnemonCliError', reason: 'timeout', message: 'mnemon embed did not respond within 250ms' })
+    rmSync(scratch, { recursive: true, force: true })
+  })
 })

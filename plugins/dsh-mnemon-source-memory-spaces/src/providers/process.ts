@@ -28,13 +28,19 @@ export type ProcessRunner = (
 export type ProcessFailureReason = 'launch' | 'timeout' | 'aborted' | 'output-limit'
 
 export class ProcessError extends Error {
-  constructor(message: string, readonly reason: ProcessFailureReason) {
+  constructor(
+    message: string,
+    readonly reason: ProcessFailureReason,
+    readonly exited?: Promise<void>,
+  ) {
     super(message)
     this.name = 'ProcessError'
   }
 }
 
 export const DEFAULT_MAX_OUTPUT_BYTES = 2 * 1024 * 1024
+const KILL_GRACE_MS = 1_500
+const EXIT_WAIT_GRACE_MS = 500
 
 export const runProcess: ProcessRunner = (command, args, options) => new Promise((resolve, reject) => {
   const label = options.label ?? 'mnemon'
@@ -53,13 +59,42 @@ export const runProcess: ProcessRunner = (command, args, options) => new Promise
   let outputBytes = 0
   let settled = false
   let killTimer: NodeJS.Timeout | undefined
+  let exitTimer: NodeJS.Timeout | undefined
+  let markClosed!: () => void
+  const closed = new Promise<void>(resolve => { markClosed = resolve })
 
-  const stop = (): void => {
-    if (child.exitCode !== null || child.signalCode !== null) return
-    child.kill('SIGTERM')
-    killTimer = setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-    }, 1500)
+  const clearStopTimers = (): void => {
+    if (killTimer !== undefined) {
+      clearTimeout(killTimer)
+      killTimer = undefined
+    }
+    if (exitTimer !== undefined) {
+      clearTimeout(exitTimer)
+      exitTimer = undefined
+    }
+  }
+  const stop = (): Promise<void> => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      clearStopTimers()
+      markClosed()
+      return closed
+    }
+    if (killTimer === undefined) {
+      try { child.kill('SIGTERM') } catch {}
+      killTimer = setTimeout(() => {
+        killTimer = undefined
+        if (child.exitCode === null && child.signalCode === null) {
+          try { child.kill('SIGKILL') } catch {}
+        }
+      }, KILL_GRACE_MS)
+      killTimer.unref?.()
+      exitTimer = setTimeout(() => {
+        exitTimer = undefined
+        markClosed()
+      }, KILL_GRACE_MS + EXIT_WAIT_GRACE_MS)
+      exitTimer.unref?.()
+    }
+    return closed
   }
   const finish = (error: Error | null, result?: ProcessResult): void => {
     if (settled) return
@@ -70,15 +105,15 @@ export const runProcess: ProcessRunner = (command, args, options) => new Promise
     else reject(error)
   }
   const abort = (): void => {
-    stop()
-    finish(new ProcessError(`${label} command aborted: ${String(options.signal?.reason ?? 'cancelled')}`, 'aborted'))
+    const exited = stop()
+    finish(new ProcessError(`${label} command aborted: ${String(options.signal?.reason ?? 'cancelled')}`, 'aborted', exited))
   }
   const append = (target: 'stdout' | 'stderr', chunk: Buffer): void => {
     if (settled) return
     outputBytes += chunk.byteLength
     if (outputBytes > maxOutputBytes) {
-      stop()
-      finish(new ProcessError(`${label} output exceeded ${maxOutputBytes} bytes`, 'output-limit'))
+      const exited = stop()
+      finish(new ProcessError(`${label} output exceeded ${maxOutputBytes} bytes`, 'output-limit', exited))
       return
     }
     if (target === 'stdout') stdout += stdoutDecoder.write(chunk)
@@ -88,18 +123,21 @@ export const runProcess: ProcessRunner = (command, args, options) => new Promise
   child.stdout.on('data', (chunk: Buffer) => { append('stdout', chunk) })
   child.stderr.on('data', (chunk: Buffer) => { append('stderr', chunk) })
   child.on('error', (error) => {
+    clearStopTimers()
+    markClosed()
     finish(new ProcessError(`failed to launch ${label} (${JSON.stringify(command)}): ${error.message}`, 'launch'))
   })
   child.on('close', (exitCode, signal) => {
-    if (killTimer !== undefined) clearTimeout(killTimer)
+    clearStopTimers()
+    markClosed()
     stdout += stdoutDecoder.end()
     stderr += stderrDecoder.end()
     finish(null, { stdout, stderr, exitCode, ...(signal === null || signal === undefined ? {} : { signal }) })
   })
 
   const timeout = setTimeout(() => {
-    stop()
-    finish(new ProcessError(`${label} did not respond within ${options.timeoutMs}ms`, 'timeout'))
+    const exited = stop()
+    finish(new ProcessError(`${label} did not respond within ${options.timeoutMs}ms`, 'timeout', exited))
   }, options.timeoutMs)
   if (options.signal?.aborted === true) abort()
   else options.signal?.addEventListener('abort', abort, { once: true })
