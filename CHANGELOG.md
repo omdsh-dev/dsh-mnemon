@@ -6,6 +6,7 @@ This file summarizes each release. Full release notes and published artifacts ar
 
 ## v1.0
 
+- [v1.0.9 · Idle review sessions and Memory Spaces](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.9) · Silent idle reviews archive temporary sessions after a thread digest arrives. Windows embedding checks show the original timeout. If you activate your first Memory Space mid-turn, you can retry the search on the next turn in the same conversation.
 - [v1.0.8 · DSH 0.4.0-rc.1 and optional review cleanup](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.8) · Adds DSH 0.4.0-rc.1 support, puts pinned runtime memories first and reduces duplicate ByteRover checks on Windows. Compatible hosts can remove new temporary sessions after successful automatic reviews. Cleanup is off by default.
 - [v1.0.7 · Memory Space deletions in Git sync](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.7) · After each machine syncs once on this version, deleting a native Memory Space from the Memory page also removes unchanged copies on the next sync. Copies with edits or local backups are kept.
 - [v1.0.6 · Delegated memory writes and ByteRover status](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.6) · In OPS PTC sessions, delegated writers can find the tools they need to save a memory to a specific Memory Space. ByteRover now reports connection failures even when its CLI exits successfully.

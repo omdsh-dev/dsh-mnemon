@@ -6,6 +6,7 @@
 
 ## v1.0
 
+- [v1.0.9 · 修复空闲复盘会话归档和记忆空间检索提示](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.9) · 静默空闲复盘收到线程摘要后，临时会话也能正常归档。Windows 上的嵌入状态检查会保留原始超时提示。在对话中首次启用记忆空间后，可在同一会话的下一轮重试检索。
 - [v1.0.8 · 兼容 DSH 0.4.0-rc.1，可选清理复盘临时会话](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.8) · 新增对 DSH 0.4.0-rc.1 的支持，运行时记忆列表优先显示置顶条目，减少 Windows 上 ByteRover 的重复探活。支持删除会话的宿主可在自动复盘成功后清理本次临时会话，默认关闭。
 - [v1.0.7 · Git 同步支持删除整个记忆空间](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.7) · 各设备升级并完成首次同步后，在记忆页删除原生记忆空间，其他设备下次同步时也会删除未改动的副本。如果副本的记忆、名称或描述有改动，或目录中留有本地备份，副本会保留。
 - [v1.0.6 · 修复委派写入与 ByteRover 状态误报](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.6) · 启用 OPS 按需工具目录后，PTC 会话中的子智能体也能找到已获授权的工具，将记忆写入指定的记忆空间。即使 ByteRover 命令正常退出，连接失败时也会显示异常。
