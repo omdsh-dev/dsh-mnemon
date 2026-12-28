@@ -6,7 +6,7 @@ import type { RuntimeMemoryMutation, RuntimeMemoryMutationResult, RuntimeMemoryS
 import type { ModelRoute } from 'dsh-mnemon-source-skills/contracts'
 import type { EdgeType, Insight, MemorySpaceCatalog, MemorySpaceMetadataSample, PreparedMemoryPlacement, RememberRequest, SearchRequest } from 'dsh-mnemon-source-memory-spaces/contracts'
 import { mutationResultCommitted } from './receipts.ts'
-import { SourceSession } from './source-session.ts'
+import { SourceSession, viewDispatchLookup } from './source-session.ts'
 import { runtimeCapacityWrite, strategyDrives, viewStrategy } from './strategy-workflows.ts'
 import { receipt as mutationReceipt } from '../sdk/input.ts'
 import { allowsParticipation, assertParticipation } from './access.ts'
@@ -142,6 +142,16 @@ export class IdleReviewError extends Error {
     super(message, options)
     this.name = 'IdleReviewError'
   }
+}
+
+function hasEmptyRecallScope(view: ComposableMemoryView): boolean {
+  const grants = view.readGrants.filter(grant => grant.schema === 'dsh-mnemon.memory-spaces/v1')
+  if (grants.length !== 1) return false
+  const { sourceInstanceKey, value } = grants[0]!
+  const ids = optionalObject(value)?.memoryBodyIds
+  if (!Array.isArray(ids) || ids.length !== 0) return false
+  const routes = viewDispatchLookup(view)
+  return routes.route(sourceInstanceKey, 'inspect') !== undefined && routes.route(sourceInstanceKey, 'recall') === undefined
 }
 
 interface RecallAuthority {
@@ -443,6 +453,17 @@ export class MnemonSubagentCoordinator {
   }
 
   async recall(parent: HostAgent, request: SearchRequest, signal: AbortSignal, options: { requirePinnedView?: boolean } = {}): Promise<RecallResult> {
+    if (options.requirePinnedView) {
+      signal.throwIfAborted()
+      const turn = this.runtimeSource.forAgent(parent).composableTurns.activeTurn(parent.id)
+      if (turn && hasEmptyRecallScope(turn.view)) {
+        assertAgentMemoryIncluded(this.runtimeSource, parent)
+        return {
+          query: request.query, mode: request.mode ?? 'smart', results: [], notRun: true,
+          hint: 'Recall did not run. No Memory Space was active for this turn. If you just activated one, retry on the next turn in this conversation. Otherwise check Memory Spaces in settings.',
+        }
+      }
+    }
     const evidence = await this.readRoute(parent, 'memory-spaces', 'recall', request, signal, options.requirePinnedView === true)
     return (evidence.output ?? { query: request.query, mode: request.mode ?? 'smart', results: evidenceInsights(evidence),
       ...(evidence.unavailable === undefined ? {} : { unavailable: evidence.unavailable }) }) as unknown as RecallResult

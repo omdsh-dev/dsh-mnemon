@@ -204,6 +204,34 @@ describe('default three-tier Host presentation and shared execution', () => {
     expect(read).toHaveBeenCalledOnce()
   })
 
+  it('defers Recall until the next turn of the same session when its first space is activated mid-turn (#917)', async () => {
+    const f = await fixture()
+    const agent = { id: 'root', session: { header: { cwd: f.workspace }, ...sessionLog() } } as unknown as HostAgent
+    const coordinator = new MnemonSubagentCoordinator({} as never, f.live)
+    const registered = new Map<string, ToolDefinition>()
+    registerTools({ tools: { register: (tool: ToolDefinition) => { registered.set(tool.name, tool); return () => { registered.delete(tool.name) } } } } as unknown as HostContextShape, f.live, coordinator, f.extensions)
+    const turns = f.graph.composableTurns
+    const first = await turns.beginTurn('root:1', agentScope(agent, f.config))
+    const grant = first.view.readGrants.find(entry => entry.schema === 'dsh-mnemon.memory-spaces/v1')!
+    expect(grant?.value).toMatchObject({ memoryBodyIds: [] })
+    const read = vi.spyOn(f.graph.memoryComposition.current()!.sourceRuntime(grant.sourceInstanceKey)!, 'query')
+    const body = await f.memorySpace()
+    await f.graph.source('memory-spaces').mutate('remember', { memoryBodyId: body.id, content: 'The azure-marker is a durable fact.', category: 'fact', source: 'external' })
+    const recall = (signal = new AbortController().signal) => registered.get('mnemon_recall')!.execute({ query: 'azure-marker' } as never, { agent, signal })
+    await expect(recall(AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
+    const deferred = await recall()
+    expect(deferred).toMatchObject({ query: 'azure-marker', mode: 'smart', notRun: true, results: [], hint: expect.stringContaining('next turn') })
+    expect(deferred).not.toHaveProperty('budgetExhausted')
+    expect(read).not.toHaveBeenCalled()
+    expect(coordinator.snapshot()).toMatchObject({ recalls: 0, failures: 0 })
+    await turns.endTurn(first.turnId)
+    await expect(recall()).rejects.toThrow('View pinned')
+    const second = await turns.beginTurn('root:2', agentScope(agent, f.config))
+    await expect(recall()).resolves.toMatchObject({ results: [expect.objectContaining({ memoryBodyId: body.id })] })
+    expect(coordinator.snapshot().recalls).toBe(1)
+    await turns.endTurn(second.turnId)
+  })
+
   it.each(['named-first', 'generic-first'])('shares Recall replay and refinement across real tool entries (%s)', async order => {
     const f = await fixture()
     const body = await f.memorySpace()
