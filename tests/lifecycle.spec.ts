@@ -8,6 +8,7 @@ import { namedToolPresentation } from '../src/host/activity-presentation.ts'
 import type {
   HostAgent,
   HostPreStepDecision,
+  HostSessionEvent,
   HostUserMessage,
 } from '../src/host/dsh.ts'
 import { MnemonLifecycle, taskRoute } from '../src/host/lifecycle.ts'
@@ -2319,6 +2320,145 @@ describe('Mnemon DSH lifecycle integration', () => {
         { sessionId: expect.stringMatching(/^mnemon-review-owner-v1-/u), title: 'Mnemon · Idle review' },
         { sessionId: managedChildId, title: 'Mnemon · Idle review' },
       ]))
+    } finally {
+      stop()
+      value.stop()
+    }
+  })
+
+  it('blocks model steps on managed review owners and still archives owners that receive digest user messages (#920)', async () => {
+    const config = resolveConfig()
+    const value = fixture(config)
+    ;(value.composableTurns as unknown as { retainView?: () => () => void }).retainView = () => () => undefined
+    let runner: IsolatedReviewRunner | undefined
+    const coordinator = {
+      ...value.coordinator,
+      setIsolatedReviewRunner: vi.fn((callback: IsolatedReviewRunner | undefined) => { runner = callback }),
+    }
+    const rootListeners = new Map<string, (...args: never[]) => unknown>()
+    const createdAgents = new Map<string, HostAgent>([[value.agent.id, value.agent]])
+    const archived: string[] = []
+    let ownerPreStep: ((step: { agent: HostAgent; messages: HostUserMessage[] }, next: () => Promise<HostPreStepDecision>) => Promise<HostPreStepDecision>) | undefined
+    let ownerId = ''
+    const managedChildId = 'mnemon-review-v1-digest-owner'
+    const managedChild = {
+      id: managedChildId,
+      status: 'idle' as const,
+      session: {
+        header: { origin: 'subagent' as const },
+        snapshotEvents: () => [],
+        eventAt: () => undefined,
+        surface: { nodes: [] },
+      },
+      ctx: {
+        on: vi.fn(() => () => undefined),
+        get: vi.fn(() => undefined),
+        effect: vi.fn((callback: () => (() => unknown) | void) => {
+          const cleanup = callback()
+          return () => cleanup?.()
+        }),
+        systemPrompt: { section: vi.fn(() => () => undefined), getSectionOrder: () => 0 },
+        tools: { restrict: vi.fn(() => () => undefined), guard: vi.fn(() => () => undefined) },
+      },
+      followup: vi.fn(),
+      steer: vi.fn(),
+      inject: vi.fn(),
+      cancel: vi.fn(),
+    } as unknown as HostAgent
+    const digestEvent: HostSessionEvent = {
+      type: 'user/message',
+      seq: 10,
+      data: {
+        id: 'digest-msg-1',
+        source: { kind: 'user' },
+        content: [{ type: 'text', text: '[Thread digest: grouped by who must act; synthetic]' }],
+      },
+    }
+    const registry = {
+      archivedSessionIds: archived,
+      pinnedSessionIds: [] as string[],
+      archiveSession: vi.fn(async (id: string) => { archived.push(id) }),
+    }
+    const ctx = {
+      agents: {
+        get: (id: string) => createdAgents.get(id),
+        isOwnedBy: () => true,
+        roots: () => [value.agent],
+        create: vi.fn(async (taskOptions: { sessionId: string; setup?: (agentCtx: unknown, child: unknown) => Promise<void> | void }) => {
+          ownerId = taskOptions.sessionId
+          const ownerCtx = {
+            on: vi.fn((name: string, listener: (...args: never[]) => unknown) => {
+              if (name === 'agent/pre-step') ownerPreStep = listener as unknown as typeof ownerPreStep
+              return () => undefined
+            }),
+            get: vi.fn(() => undefined),
+            effect: vi.fn(() => () => undefined),
+          }
+          const owner = {
+            id: ownerId,
+            status: 'idle' as const,
+            session: {
+              header: {},
+              seq: 1,
+              snapshotEvents: () => [digestEvent],
+              eventAt: (seq: number) => seq === 0 ? digestEvent : undefined,
+              surface: { nodes: [] },
+            },
+            ctx: ownerCtx,
+            followup: vi.fn(),
+            steer: vi.fn(),
+            inject: vi.fn(),
+            cancel: vi.fn(),
+          } as unknown as HostAgent
+          await taskOptions.setup?.(ownerCtx, owner)
+          createdAgents.set(owner.id, owner)
+          return { agent: owner, dispose: vi.fn(async () => { createdAgents.delete(owner.id) }) }
+        }),
+      },
+      subagents: {
+        rootOf: (agent: HostAgent) => agent,
+        getProvider: () => ({ capabilities: { outputSchema: true, depthLimit: true }, prepareContinuable: () => undefined }),
+        startActivation: vi.fn(async (spec: { childId: string }) => {
+          createdAgents.set(spec.childId, managedChild)
+          const listener = rootListeners.get('agent/created') as ((payload: { agent: HostAgent }) => void) | undefined
+          listener?.({ agent: managedChild })
+          return {
+            childId: spec.childId,
+            result: Promise.resolve({ output: [], stopReason: 'completed' }),
+            dispose: vi.fn(async () => { createdAgents.delete(spec.childId) }),
+          }
+        }),
+      },
+      get: vi.fn((name: string) => name === 'workspaceRegistry' ? registry : name === 'agentDefaultModel' ? value.defaultModel : name === 'agentPresets' ? value.agentPresets : undefined),
+      on: vi.fn((name: string, listener: (...args: never[]) => unknown) => {
+        rootListeners.set(name, listener)
+        return () => rootListeners.delete(name)
+      }),
+    }
+    const lifecycle = new MnemonLifecycle(ctx as never, coordinator as never, config, { ...value.runtimeSource, config } as never)
+    const stop = lifecycle.start()
+    try {
+      await value.preStep([userMessage()], 1)
+      await runner!({
+        parent: value.agent,
+        provider: 'spawn',
+        sessionId: managedChildId,
+        prompt: 'Review checkpoint.',
+        persona: 'Reviewer.',
+        allowedTools: ['mnemon_subagent_result'],
+        maxTokens: 1_024,
+        signal: new AbortController().signal,
+        guardTools: () => undefined,
+      })
+      expect(ownerPreStep).toBeDefined()
+      const next = vi.fn(async (): Promise<HostPreStepDecision> => ({ kind: 'enter', messages: [] }))
+      await expect(ownerPreStep!({ agent: { id: ownerId } as HostAgent, messages: [userMessage('[Thread digest: grouped by who must act; synthetic]')] }, next)).resolves.toEqual({ kind: 'reject' })
+      expect(next).not.toHaveBeenCalled()
+      await expect(ownerPreStep!({ agent: { id: managedChildId } as HostAgent, messages: [] }, next)).resolves.toEqual({ kind: 'enter', messages: [] })
+      expect(next).toHaveBeenCalledOnce()
+      await expect(ownerPreStep!({ agent: { id: ownerId } as HostAgent, messages: [userMessage('Continue here.')] }, next)).resolves.toEqual({ kind: 'enter', messages: [] })
+      expect(archived).toContain(managedChildId)
+      expect(archived).toContain(ownerId)
     } finally {
       stop()
       value.stop()

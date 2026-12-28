@@ -21,7 +21,7 @@ import type { RuntimeMemoryMutation } from 'dsh-mnemon-source-runtime/contracts'
 import type { DocumentMutation } from 'dsh-mnemon-source-documents/contracts'
 import { delegatedTaskLine, IdleReviewError, MnemonSubagentCoordinator, type IsolatedReviewOutcome, type IsolatedReviewRequest } from './subagent.ts'
 import { attachContinuationTurns } from './continuation-turn.ts'
-import { archiveOrphanedIdleReviews, archiveTaskSession, cleanupAutomaticReview, isIdleReviewOwner, supportsReviewCleanup, withObservedSessionLog, type SessionQueryReadHost } from './task-session-cleanup.ts'
+import { archiveOrphanedIdleReviews, archiveTaskSession, cleanupAutomaticReview, isIdleReviewOwner, isReviewOwnerDigest, supportsReviewCleanup, withObservedSessionLog, type SessionQueryReadHost } from './task-session-cleanup.ts'
 import { scoreReviewActivity } from './review-activity.ts'
 import { confineReadOnlyPolicy, idleReviewBlockReason } from './review-tools.ts'
 import { TurnActivityProjection, type TurnMemoryActivity, type TurnMemoryActivitySnapshot } from './activity.ts'
@@ -1946,7 +1946,21 @@ export class MnemonLifecycle {
     mountPreset: (ctx: HostAgentContext) => Promise<void>, setup: (child: HostAgent) => void,
   ): Promise<IsolatedReviewOutcome> {
     const ownerId = `mnemon-review-owner-v1-${randomUUID()}`
-    const owner = await this.ctx.agents.create({ sessionId: ownerId, meta, agentOptions, signal: request.signal, setup: mountPreset })
+    let takenOver = false
+    const owner = await this.ctx.agents.create({
+      sessionId: ownerId,
+      meta,
+      agentOptions,
+      signal: request.signal,
+      setup: async agentCtx => {
+        await mountPreset(agentCtx)
+        agentCtx.on?.('agent/pre-step', ((step: PreStepPayload, next: () => Promise<HostPreStepDecision>) => {
+          if (step.agent !== undefined && step.agent.id !== ownerId) return next()
+          if (step.messages.some(message => message.source.kind === 'user' && !isReviewOwnerDigest(message))) takenOver = true
+          return takenOver ? next() : Promise.resolve({ kind: 'reject' as const })
+        }) as never, { prepend: true })
+      },
+    })
     let run: HostSubagentRun | undefined
     try {
       titleTask(owner.agent, 'Mnemon · Idle review')
@@ -1965,7 +1979,9 @@ export class MnemonLifecycle {
         await run?.dispose()
         await archiveTaskSession(this.ctx, request.sessionId, run?.localAgent?.session, run?.messageId)
       } finally {
-        try { await owner.dispose() } finally { await archiveTaskSession(this.ctx, ownerId, owner.agent.session) }
+        try { await owner.dispose() } finally {
+          if (!takenOver) await archiveTaskSession(this.ctx, ownerId, owner.agent.session)
+        }
       }
     }
   }

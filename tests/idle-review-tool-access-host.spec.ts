@@ -623,6 +623,50 @@ it('hides automatic spawn idle review during execution and keeps it out of the c
   } finally { await f.close() }
 }, 20_000)
 
+it('blocks digest turns on managed review owners and still archives them when user-kind digest messages arrive (issue 920)', async () => {
+  const f = await fixture('spawn')
+  try {
+    const modern = typeof (f.ctx.subagents as { rootOf?: unknown }).rootOf === 'function'
+    if (!modern) return
+    const archived: string[] = []
+    f.ctx.provide('workspaceRegistry', {
+      get: (id: string) => id === 'ws-1' ? { id: 'ws-1', path: f.workspace, title: 'Workspace' } : undefined,
+      list: () => [{ id: 'ws-1', path: f.workspace, title: 'Workspace', sessionIds: ['parent-denied'] }],
+      get archivedSessionIds() { return archived },
+      archiveSession: vi.fn(async (sessionId: string) => { if (!archived.includes(sessionId)) archived.push(sessionId) }),
+    })
+    let ownerAttempt = 0
+    f.ctx.on('agent/created', ({ agent }) => {
+      if (!isIdleReviewOwner(agent.id)) return undefined
+      ownerAttempt += 1
+      const digest = createUserMessage({
+        source: { kind: 'user' },
+        content: [{ type: 'text', text: '[Thread digest: grouped by who must act; synthetic fixture]' }],
+      })
+      if (ownerAttempt === 1) agent.followup(digest)
+      else agent.session.append('user/message', digest, { surfaceOp: 'append' })
+      return undefined
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    await f.turn()
+    await f.turn()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.waitFor(() => expect(f.lifecycle.snapshot('parent-denied').current).toMatchObject({ reviewRunning: false, idleReviewAttempts: 1 }), { timeout: 10_000 })
+    await f.turn()
+    await f.turn()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.waitFor(() => expect(f.lifecycle.snapshot('parent-denied').current).toMatchObject({ reviewRunning: false, idleReviewAttempts: 2 }), { timeout: 10_000 })
+    expect(f.reviewOwners).toHaveLength(2)
+    expect(f.modelCalls).not.toContain(f.reviewOwners[0]!.id)
+    expect(f.reviewOwners[0]!.session.snapshotEvents().some(event => event.type === 'step/start')).toBe(false)
+    expect(f.reviewOwners[0]!.session.snapshotEvents().some(event => event.type === 'user/message')).toBe(false)
+    expect(archived).toContain(f.reviewOwners[0]!.id)
+    expect(archived).toContain(f.reviewOwners[1]!.id)
+    expect(archived).toEqual(expect.arrayContaining(f.children))
+    await assertReloadable(f)
+  } finally { await f.close() }
+}, 20_000)
+
 it('runs visible spawn idle reviews and skips orphan archival when silent mode is off', async () => {
   const f = await fixture('spawn', false, false, false, true, { silent: false })
   try {
