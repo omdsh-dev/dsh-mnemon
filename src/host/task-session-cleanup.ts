@@ -57,8 +57,10 @@ function liveAgentLookup(host: TaskSessionArchiveHost | undefined): { get?(id: s
   }
 }
 
-export interface ArchiveTaskSessionOptions {
-  ignoreUserMessages?: boolean
+export function isReviewOwnerDigest(message: UserMessageRecord): boolean {
+  const block = message.content?.[0]
+  return message.content?.length === 1 && block?.type === 'text'
+    && typeof block.text === 'string' && block.text.startsWith('[Thread digest: grouped by who must act;')
 }
 
 export async function archiveTaskSession(
@@ -66,18 +68,16 @@ export async function archiveTaskSession(
   sessionId: string,
   session: HostSession | undefined,
   taskMessageId?: string,
-  options: ArchiveTaskSessionOptions = {},
 ): Promise<boolean> {
   const id = sessionId.trim()
   if (id === '' || session === undefined) return false
   const registry = host?.get?.('workspaceRegistry') as WorkspaceRegistryArchiveHost | undefined
   if (typeof registry?.archiveSession !== 'function') return false
   if (registry.archivedSessionIds?.includes(id) || registry.pinnedSessionIds?.includes(id)) return false
-  if (options.ignoreUserMessages !== true) {
-    for (const event of sessionEvents(session)) {
-      const message = userMessage(event)
-      if (message !== undefined && (taskMessageId === undefined || message.id !== taskMessageId)) return false
-    }
+  for (const event of sessionEvents(session)) {
+    const message = userMessage(event)
+    if (message === undefined || (taskMessageId !== undefined && message.id === taskMessageId)) continue
+    if (!isIdleReviewOwner(id) || !isReviewOwnerDigest(message)) return false
   }
   if (liveAgentLookup(host)?.get?.(id) !== undefined) return false
   try {

@@ -2338,7 +2338,7 @@ describe('Mnemon DSH lifecycle integration', () => {
     const rootListeners = new Map<string, (...args: never[]) => unknown>()
     const createdAgents = new Map<string, HostAgent>([[value.agent.id, value.agent]])
     const archived: string[] = []
-    let ownerPreStep: ((step: { agent?: HostAgent }, next: () => Promise<HostPreStepDecision>) => Promise<HostPreStepDecision>) | undefined
+    let ownerPreStep: ((step: { agent: HostAgent; messages: HostUserMessage[] }, next: () => Promise<HostPreStepDecision>) => Promise<HostPreStepDecision>) | undefined
     let ownerId = ''
     const managedChildId = 'mnemon-review-v1-digest-owner'
     const managedChild = {
@@ -2452,10 +2452,11 @@ describe('Mnemon DSH lifecycle integration', () => {
       })
       expect(ownerPreStep).toBeDefined()
       const next = vi.fn(async (): Promise<HostPreStepDecision> => ({ kind: 'enter', messages: [] }))
-      await expect(ownerPreStep!({ agent: { id: ownerId } as HostAgent }, next)).resolves.toEqual({ kind: 'reject' })
+      await expect(ownerPreStep!({ agent: { id: ownerId } as HostAgent, messages: [userMessage('[Thread digest: grouped by who must act; synthetic]')] }, next)).resolves.toEqual({ kind: 'reject' })
       expect(next).not.toHaveBeenCalled()
-      await expect(ownerPreStep!({ agent: { id: managedChildId } as HostAgent }, next)).resolves.toEqual({ kind: 'enter', messages: [] })
+      await expect(ownerPreStep!({ agent: { id: managedChildId } as HostAgent, messages: [] }, next)).resolves.toEqual({ kind: 'enter', messages: [] })
       expect(next).toHaveBeenCalledOnce()
+      await expect(ownerPreStep!({ agent: { id: ownerId } as HostAgent, messages: [userMessage('Continue here.')] }, next)).resolves.toEqual({ kind: 'enter', messages: [] })
       expect(archived).toContain(managedChildId)
       expect(archived).toContain(ownerId)
     } finally {

@@ -3,7 +3,7 @@ import type { HostAgent, HostSession, HostSessionEvent } from '../src/host/dsh.t
 import { isLegacyMemoryTask } from '../src/host/task-continuation.ts'
 import { archiveOrphanedIdleReviews, archiveTaskSession, cleanupAutomaticReview } from '../src/host/task-session-cleanup.ts'
 
-function fixture(messages: Array<{ id: string; source: { kind: string } }> = []) {
+function fixture(messages: Array<{ id: string; source: { kind: string }; content?: { type: string; text: string }[] }> = []) {
   const events: HostSessionEvent[] = messages.map((message, seq) => ({ type: 'user/message', seq, data: { message } }))
   const session: HostSession = {
     seq: events.length, snapshotEvents: (from, to) => events.slice(from, to),
@@ -47,23 +47,28 @@ describe('archival of an owned completed task', () => {
     await expect(archiveTaskSession(f.host, 'task', undefined)).resolves.toBe(false)
   })
 
-  it('archives a review owner with injected user-kind digest messages only when explicitly allowed, while keeping pinned and live owners (#920)', async () => {
-    const digest = [{ id: 'digest-1', source: { kind: 'user' } }]
+  it('exempts only a standalone thread digest on a fresh idle-review owner (#920)', async () => {
+    const owner = 'mnemon-review-owner-v1-10000000-0000-4000-8000-000000000000'
+    const digest = [{ id: 'digest-1', source: { kind: 'user' }, content: [{ type: 'text', text: '[Thread digest: grouped by who must act; synthetic]' }] }]
     const guarded = fixture(digest)
-    await expect(archiveTaskSession(guarded.host, 'mnemon-review-owner-v1-10000000-0000-4000-8000-000000000000', guarded.session)).resolves.toBe(false)
+    await expect(archiveTaskSession(guarded.host, 'mnemon-review-v1-10000000-0000-4000-8000-000000000000', guarded.session)).resolves.toBe(false)
     expect(guarded.archiveSession).not.toHaveBeenCalled()
 
     const allowed = fixture(digest)
-    await expect(archiveTaskSession(allowed.host, 'mnemon-review-owner-v1-10000000-0000-4000-8000-000000000000', allowed.session, undefined, { ignoreUserMessages: true })).resolves.toBe(true)
-    expect(allowed.archiveSession).toHaveBeenCalledExactlyOnceWith('mnemon-review-owner-v1-10000000-0000-4000-8000-000000000000')
+    await expect(archiveTaskSession(allowed.host, owner, allowed.session)).resolves.toBe(true)
+    expect(allowed.archiveSession).toHaveBeenCalledExactlyOnceWith(owner)
+
+    const continued = fixture([...digest, { id: 'human', source: { kind: 'user' }, content: [{ type: 'text', text: 'Please continue.' }] }])
+    await expect(archiveTaskSession(continued.host, owner, continued.session)).resolves.toBe(false)
+    expect(continued.archiveSession).not.toHaveBeenCalled()
 
     const pinned = fixture(digest)
-    pinned.registry.pinnedSessionIds.push('mnemon-review-owner-v1-10000000-0000-4000-8000-000000000000')
-    await expect(archiveTaskSession(pinned.host, 'mnemon-review-owner-v1-10000000-0000-4000-8000-000000000000', pinned.session, undefined, { ignoreUserMessages: true })).resolves.toBe(false)
+    pinned.registry.pinnedSessionIds.push(owner)
+    await expect(archiveTaskSession(pinned.host, owner, pinned.session)).resolves.toBe(false)
 
     const live = fixture(digest)
-    live.host.agents.get.mockReturnValue({ id: 'mnemon-review-owner-v1-10000000-0000-4000-8000-000000000000' })
-    await expect(archiveTaskSession(live.host, 'mnemon-review-owner-v1-10000000-0000-4000-8000-000000000000', live.session, undefined, { ignoreUserMessages: true })).resolves.toBe(false)
+    live.host.agents.get.mockReturnValue({ id: owner })
+    await expect(archiveTaskSession(live.host, owner, live.session)).resolves.toBe(false)
     expect(pinned.archiveSession).not.toHaveBeenCalled()
     expect(live.archiveSession).not.toHaveBeenCalled()
   })
