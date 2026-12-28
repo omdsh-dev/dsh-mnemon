@@ -46,6 +46,27 @@ describe('archival of an owned completed task', () => {
     await expect(archiveTaskSession(f.host, 'task', f.session)).resolves.toBe(false)
     await expect(archiveTaskSession(f.host, 'task', undefined)).resolves.toBe(false)
   })
+
+  it('archives a review owner with injected user-kind digest messages only when explicitly allowed, while keeping pinned and live owners (#920)', async () => {
+    const digest = [{ id: 'digest-1', source: { kind: 'user' } }]
+    const guarded = fixture(digest)
+    await expect(archiveTaskSession(guarded.host, 'mnemon-review-owner-v1-10000000-0000-4000-8000-000000000000', guarded.session)).resolves.toBe(false)
+    expect(guarded.archiveSession).not.toHaveBeenCalled()
+
+    const allowed = fixture(digest)
+    await expect(archiveTaskSession(allowed.host, 'mnemon-review-owner-v1-10000000-0000-4000-8000-000000000000', allowed.session, undefined, { ignoreUserMessages: true })).resolves.toBe(true)
+    expect(allowed.archiveSession).toHaveBeenCalledExactlyOnceWith('mnemon-review-owner-v1-10000000-0000-4000-8000-000000000000')
+
+    const pinned = fixture(digest)
+    pinned.registry.pinnedSessionIds.push('mnemon-review-owner-v1-10000000-0000-4000-8000-000000000000')
+    await expect(archiveTaskSession(pinned.host, 'mnemon-review-owner-v1-10000000-0000-4000-8000-000000000000', pinned.session, undefined, { ignoreUserMessages: true })).resolves.toBe(false)
+
+    const live = fixture(digest)
+    live.host.agents.get.mockReturnValue({ id: 'mnemon-review-owner-v1-10000000-0000-4000-8000-000000000000' })
+    await expect(archiveTaskSession(live.host, 'mnemon-review-owner-v1-10000000-0000-4000-8000-000000000000', live.session, undefined, { ignoreUserMessages: true })).resolves.toBe(false)
+    expect(pinned.archiveSession).not.toHaveBeenCalled()
+    expect(live.archiveSession).not.toHaveBeenCalled()
+  })
 })
 
 it('repairs only proven leftover idle-review records and their blank owners', async () => {
@@ -509,5 +530,45 @@ describe('automatic review cleanup', () => {
     if (reason === 'side chat') f.headers.push({ ...f.child, id: 'other', parentSession: worker, origin: 'side' })
     await cleanupAutomaticReview(f.host, 'review', owner, worker, () => reason !== 'revoked' || !f.query.observeSession.mock.calls.length)
     expect(remove).not.toHaveBeenCalled()
+  })
+
+  it('cleans up and orphan-archives an idle-review owner whose only turns were blocked without steps or messages (#920)', async () => {
+    const f = review()
+    const blockedOwnerEvents: HostSessionEvent[] = [
+      { type: 'session/title', seq: 0, data: { source: { kind: 'user' }, title: 'Mnemon · Idle review' } },
+      { type: 'subagent/catalog', seq: 1, data: { childId: worker } },
+      { type: 'turn/start', seq: 2, data: { turn: 1 } },
+      { type: 'turn/end', seq: 3, data: { turn: 1, reason: { kind: 'blocked' } } },
+    ]
+    f.query.observeSession.mockImplementation(async (id: string) => ({
+      source: 'prepared',
+      header: id === owner ? f.headers[0]! : f.child,
+      inheritedEventCount: 0,
+      events: id === owner ? blockedOwnerEvents : f.events,
+    }))
+    await cleanupAutomaticReview(f.host, 'review', owner, worker, () => true)
+    expect(f.registry.deleteSession).toHaveBeenCalledExactlyOnceWith(owner)
+
+    const archiveSession = vi.fn(async () => {})
+    const activeOwner = 'mnemon-review-owner-v1-10000000-0000-4000-8000-000000000009'
+    const activeEvents: HostSessionEvent[] = [
+      ...blockedOwnerEvents,
+      { type: 'turn/start', seq: 4, data: { turn: 2 } },
+      { type: 'step/start', seq: 5, data: { turn: 2, step: 1 } },
+      { type: 'turn/end', seq: 6, data: { turn: 2, reason: { kind: 'blocked' } } },
+    ]
+    const orphanQuery = {
+      listSessions: async () => [owner, activeOwner].map(id => ({ header: { id }, persisted: true, live: false })),
+      observeSession: async (id: string) => ({
+        source: 'prepared' as const,
+        header: { id },
+        inheritedEventCount: 0,
+        events: id === owner ? blockedOwnerEvents : activeEvents,
+        [Symbol.dispose]() {},
+      }),
+    }
+    const orphanRegistry = { archivedSessionIds: [] as string[], pinnedSessionIds: [] as string[], archiveSession, list: () => [] }
+    await archiveOrphanedIdleReviews({ get: name => name === 'sessionQuery' ? orphanQuery : orphanRegistry }, new AbortController().signal)
+    expect(archiveSession.mock.calls).toEqual([[owner]])
   })
 })

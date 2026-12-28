@@ -1946,7 +1946,18 @@ export class MnemonLifecycle {
     mountPreset: (ctx: HostAgentContext) => Promise<void>, setup: (child: HostAgent) => void,
   ): Promise<IsolatedReviewOutcome> {
     const ownerId = `mnemon-review-owner-v1-${randomUUID()}`
-    const owner = await this.ctx.agents.create({ sessionId: ownerId, meta, agentOptions, signal: request.signal, setup: mountPreset })
+    const owner = await this.ctx.agents.create({
+      sessionId: ownerId,
+      meta,
+      agentOptions,
+      signal: request.signal,
+      setup: async agentCtx => {
+        await mountPreset(agentCtx)
+        agentCtx.on?.('agent/pre-step', ((step: { agent?: HostAgent }, next: () => Promise<HostPreStepDecision>) => (
+          step?.agent !== undefined && step.agent.id !== ownerId ? next() : Promise.resolve({ kind: 'reject' as const })
+        )) as never, { prepend: true })
+      },
+    })
     let run: HostSubagentRun | undefined
     try {
       titleTask(owner.agent, 'Mnemon · Idle review')
@@ -1965,7 +1976,9 @@ export class MnemonLifecycle {
         await run?.dispose()
         await archiveTaskSession(this.ctx, request.sessionId, run?.localAgent?.session, run?.messageId)
       } finally {
-        try { await owner.dispose() } finally { await archiveTaskSession(this.ctx, ownerId, owner.agent.session) }
+        try { await owner.dispose() } finally {
+          await archiveTaskSession(this.ctx, ownerId, owner.agent.session, undefined, { ignoreUserMessages: true })
+        }
       }
     }
   }

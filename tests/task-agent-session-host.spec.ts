@@ -443,6 +443,43 @@ it.skipIf(!dshVersion.startsWith('0.4.0-rc.')).each([false, true])('preserves th
   }
 }, 30_000)
 
+it.skipIf(!dshVersion.startsWith('0.4.0-rc.')).each([false, true])('archives and cleans up managed idle-review owners hit by user-kind digest followups (cleanup=%s, issue 920)', async cleanupSessions => {
+  const ownerModelCalls: string[] = []
+  const h = await host(() => ({ action: 'skipped', summary: 'Nothing to retain.', documentIds: [], memoryBodyIds: [] }),
+    options => {
+      if (String(options.sessionId).startsWith('mnemon-review-owner-v1-')) {
+        ownerModelCalls.push(String(options.sessionId))
+        return 'Unexpected owner reply.'
+      }
+      return options.sessionId === 'parent' ? 'Ready.' : undefined
+    })
+  const registry = await installReviewRegistry(h)
+  h.f.config.idleReview.cleanupSessions = cleanupSessions
+  h.ctx.on('agent/created', ({ agent }) => {
+    if (String(agent.id).startsWith('mnemon-review-owner-v1-')) {
+      agent.followup(createUserMessage({
+        content: [{ type: 'text', text: '[Thread digest: grouped by who must act; synthetic]' }],
+        source: { kind: 'user' },
+      }))
+    }
+    return undefined
+  })
+  const { agent } = await h.ctx.agents.create({ sessionId: SessionId('parent'), meta: { cwd: h.f.workspace }, agentOptions: { provider: 'scripted', model: 'fixture' } })
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Record the test outcome.' }], source: { kind: 'user' } }))
+  await agent.whenIdle()
+  const result = await h.coordinator.review(agent as unknown as HostAgent, new AbortController().signal, () => {})
+  expect(result).toMatchObject({ delegated: true, action: 'skipped', summary: 'Nothing to retain.' })
+  expect(ownerModelCalls).toEqual([])
+  if (cleanupSessions) {
+    await vi.waitFor(async () => expect([...(await h.sessions()).keys()].sort()).toEqual(['parent', 'plain']))
+    expect(registry.archivedSessionIds).toHaveLength(0)
+  } else {
+    expect(registry.archivedSessionIds).toHaveLength(2)
+    expect(registry.archivedSessionIds.some(id => id.startsWith('mnemon-review-owner-v1-'))).toBe(true)
+    expect((await h.sessions()).size).toBe(4)
+  }
+}, 30_000)
+
 it.skipIf(!dshVersion.startsWith('0.4.0-rc.'))('removes only a newly completed review pair using the DSH workspace registry', async () => {
   const h = await host()
   const registry = await installReviewRegistry(h)

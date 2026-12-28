@@ -57,20 +57,27 @@ function liveAgentLookup(host: TaskSessionArchiveHost | undefined): { get?(id: s
   }
 }
 
+export interface ArchiveTaskSessionOptions {
+  ignoreUserMessages?: boolean
+}
+
 export async function archiveTaskSession(
   host: TaskSessionArchiveHost | undefined,
   sessionId: string,
   session: HostSession | undefined,
   taskMessageId?: string,
+  options: ArchiveTaskSessionOptions = {},
 ): Promise<boolean> {
   const id = sessionId.trim()
   if (id === '' || session === undefined) return false
   const registry = host?.get?.('workspaceRegistry') as WorkspaceRegistryArchiveHost | undefined
   if (typeof registry?.archiveSession !== 'function') return false
   if (registry.archivedSessionIds?.includes(id) || registry.pinnedSessionIds?.includes(id)) return false
-  for (const event of sessionEvents(session)) {
-    const message = userMessage(event)
-    if (message !== undefined && (taskMessageId === undefined || message.id !== taskMessageId)) return false
+  if (options.ignoreUserMessages !== true) {
+    for (const event of sessionEvents(session)) {
+      const message = userMessage(event)
+      if (message !== undefined && (taskMessageId === undefined || message.id !== taskMessageId)) return false
+    }
   }
   if (liveAgentLookup(host)?.get?.(id) !== undefined) return false
   try {
@@ -128,6 +135,13 @@ function interruptedTurnReason(lastReason: unknown): boolean {
   return reason?.kind === 'interrupted' || abortKind === 'disposed' || abortKind === 'parent'
 }
 
+function blockedOrDisposedTurnReason(value: unknown): boolean {
+  const reason = typeof value === 'object' && value !== null
+    ? value as { kind?: unknown; reason?: { kind?: unknown } }
+    : undefined
+  return reason?.kind === 'blocked' || (reason?.kind === 'aborted' && reason.reason?.kind === 'disposed')
+}
+
 function delegatedOperationOf(message: UserMessageRecord | undefined): string | undefined {
   const first = message?.content?.[0]
   if (first?.type !== 'text' || typeof first.text !== 'string') return undefined
@@ -145,10 +159,16 @@ interface FoldedLogSummary {
   soleMessage: UserMessageRecord | undefined
   starts: number
   ends: number
+  steps: number
+  emptyEnds: number
   interruptedTurn: boolean
   assistantMessage: boolean
   foreignChild: boolean
   childIds: string[]
+}
+
+function hasOnlyEmptyOwnerTurns(summary: Pick<FoldedLogSummary, 'starts' | 'ends' | 'steps' | 'emptyEnds'>): boolean {
+  return summary.steps === 0 && summary.starts === summary.ends && summary.emptyEnds === summary.ends
 }
 
 function foldSessionEvents(
@@ -165,6 +185,8 @@ function foldSessionEvents(
   let soleMessage: UserMessageRecord | undefined
   let starts = 0
   let ends = 0
+  let steps = 0
+  let emptyEnds = 0
   let lastReason: unknown
   let assistantMessage = false
   let foreignChild = false
@@ -176,7 +198,7 @@ function foldSessionEvents(
       case 'session/title': {
         if ((event.data.source as { kind?: string } | undefined)?.kind === 'user' && (titled || !allowedTitle(event.data.title))) {
           customUserTitle = true
-          return { customUserTitle, messageCount, soleMessage, starts, ends, interruptedTurn: false, assistantMessage, foreignChild, childIds }
+          return { customUserTitle, messageCount, soleMessage, starts, ends, steps, emptyEnds, interruptedTurn: false, assistantMessage, foreignChild, childIds }
         }
         titled = true
         break
@@ -192,9 +214,13 @@ function foldSessionEvents(
       case 'turn/start':
         starts += 1
         break
+      case 'step/start':
+        steps += 1
+        break
       case 'turn/end':
         ends += 1
         lastReason = event.data.reason
+        if (blockedOrDisposedTurnReason(lastReason)) emptyEnds += 1
         break
       case 'assistant/message':
         assistantMessage = true
@@ -216,6 +242,8 @@ function foldSessionEvents(
     soleMessage,
     starts,
     ends,
+    steps,
+    emptyEnds,
     interruptedTurn: interruptedTurnReason(lastReason),
     assistantMessage,
     foreignChild,
@@ -311,7 +339,8 @@ export async function cleanupAutomaticReview(
       const state = foldSessionEvents(log.events, 0, title => title === (idle ? IDLE_REVIEW_TITLE : 'Mnemon · Skills'),
         runPromptMessage, id => id === childId, true)
       return !state.customUserTitle && !state.foreignChild && state.childIds.includes(childId)
-        && !state.messageCount && !state.starts && !state.ends && !state.assistantMessage
+        && !state.messageCount && !state.assistantMessage
+        && (idle ? hasOnlyEmptyOwnerTurns(state) : !state.starts && !state.ends)
     })
     if (!owner) return
     const child = await withObservedSessionLog(query, childId, (log, source) => {
@@ -479,8 +508,9 @@ export async function archiveOrphanedIdleReviews(
           )
           if (folded.customUserTitle) return false
           const blankStub = folded.messageCount === 0 && folded.starts === 0 && folded.ends === 0 && !folded.assistantMessage
+          const blankOwner = folded.messageCount === 0 && !folded.assistantMessage && hasOnlyEmptyOwnerTurns(folded)
           return ownerMode
-            ? blankStub && !folded.foreignChild
+            ? blankOwner && !folded.foreignChild
             : blankStub || (folded.messageCount === 1 && delegatedOperationOf(folded.soleMessage) === 'review'
               && (isManagedReviewHeader(log.session) || reviewPrompt.test(folded.soleMessage?.id ?? '')))
         })
