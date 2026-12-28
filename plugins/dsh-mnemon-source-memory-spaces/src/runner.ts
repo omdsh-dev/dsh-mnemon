@@ -10,8 +10,8 @@ import { findMnemonCommand, invalidateMnemonCommandCache, isMnemonExecutable, mn
 export type MnemonCliFailure = ProcessFailureReason | 'no-database' | 'crash'
 
 export class MnemonCliError extends Error {
-  constructor(message: string, readonly reason?: MnemonCliFailure, options?: ErrorOptions) {
-    super(message, options)
+  constructor(message: string, readonly reason?: MnemonCliFailure) {
+    super(message)
     this.name = 'MnemonCliError'
   }
 }
@@ -226,7 +226,7 @@ export function createRunner(config: ResolvedConfig, processRunner: ProcessRunne
       const reason = error instanceof ProcessError ? error.reason : 'launch'
       if (reason === 'launch') invalidateMnemonCommandCache()
       if (error instanceof ProcessError && error.exited !== undefined) await error.exited
-      throw new MnemonCliError(safeError(processFailureMessage(error, args)), reason, { cause: error })
+      throw new MnemonCliError(safeError(processFailureMessage(error, args)), reason)
     }
     if (result.exitCode !== 0) {
       throwIfAborted(options.signal)

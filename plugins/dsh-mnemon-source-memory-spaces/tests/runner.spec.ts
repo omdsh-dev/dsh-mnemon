@@ -892,7 +892,7 @@ describe('Source-owned CLI configuration and serialization', () => {
     expect(events).toEqual(['store-create:start', 'store-create:end', 'after-store-create'])
   })
 
-  it('waits for timed-out child exit before rejecting and preserves ProcessError as cause (#918)', async () => {
+  it('waits for timed-out child exit before rejecting with a safe diagnostic (#918)', async () => {
     const dataDir = temporaryDirectory()
     let releaseExit!: () => void
     const exited = new Promise<void>(resolve => { releaseExit = resolve })
@@ -903,14 +903,22 @@ describe('Source-owned CLI configuration and serialization', () => {
     let rejected = false
     const pending = runner.runJson(['--data-dir', dataDir, 'embed', '--status'], { globalFlags: false }).catch(error => {
       rejected = true
-      return error as Error & { reason?: string; cause?: unknown }
+      return error as Error & { reason?: string }
     })
     await new Promise<void>(resolve => setImmediate(resolve))
     expect(rejected).toBe(false)
     releaseExit()
     const error = await pending
     expect(rejected).toBe(true)
-    expect(error).toMatchObject({ name: 'MnemonCliError', reason: 'timeout', message: 'mnemon embed did not respond within 10000ms', cause: processError })
+    expect(error).toMatchObject({ name: 'MnemonCliError', reason: 'timeout', message: 'mnemon embed did not respond within 10000ms' })
+  })
+
+  it('keeps the original process failure out of diagnostics after credential redaction', async () => {
+    vi.stubEnv('MNEMON_EMBED_API_KEY', 'private-fixture')
+    const run = vi.fn<ProcessRunner>().mockRejectedValue(new ProcessError('embedding failed for private-fixture', 'aborted'))
+    const error = await createRunner(resolveConfig({ cliPath: '/fake/mnemon', dataDir: temporaryDirectory() }), run).runText(['embed', '--status']).catch((e: Error) => e)
+    expect(error).toMatchObject({ reason: 'aborted', message: 'embedding failed for [redacted]' })
+    expect(error).not.toHaveProperty('cause')
   })
 
   it('terminates a real timed-out child and releases open database files before returning (#918)', async () => {
