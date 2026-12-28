@@ -89,6 +89,8 @@ both attempts share at most 6 results, 1,200 characters each,
 and 4,800 total content characters for this executing Agent turn
 ```
 
+If you activate your first Memory Space during a turn, ask again in the same conversation on the next turn. The current turn keeps its original read permissions. With no active space in that view, `mnemon_recall` returns `notRun: true` and a retry hint without querying a Provider or spending a search attempt.
+
 This admission envelope is the Layered strategy's per-turn policy; the General strategy applies only each route's own limits and call budget.
 
 The model-facing tool deliberately exposes no `category`, `source`, or `intent` filter: a guessed filter must not hide exact evidence. Recall is not forced: a root turn normally issues zero Provider queries. If the LLM calls it, the Host permits one initial query and at most one LLM-chosen, materially different refinement after evidence inspection. Same-query and concurrent repeats join or replay; a third distinct query runs nothing and says so, without reaching a Provider. One Related traversal may follow, but only from a `memoryBodyId + id` admitted by either Recall attempt; the same traversal again replays its result, and a different one runs nothing.
