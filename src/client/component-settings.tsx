@@ -150,6 +150,9 @@ export function RuntimeSettings(props: ShippedSettingsServices & { page: MemoryC
   const profile = useLive(saved, async value => { await scope.mutate([{ op: 'set', path: ['runtimeUserScope'], value }]) })
   const disabled = !page.writable || snapshot.status === 'loading' || !snapshot.writable
   const configured = snapshot.value?.runtimeMemory
+  const compact = useLive(configured?.compactGuidance === true, async value => {
+    await scope.mutate([{ op: 'set', path: ['runtimeMemory', 'compactGuidance'], value }])
+  })
   const deferred = useLive(configured?.deferLowPriority === true, async value => {
     await scope.mutate([{ op: 'set', path: ['runtimeMemory', 'deferLowPriority'], value }])
   })
@@ -212,6 +215,8 @@ export function RuntimeSettings(props: ShippedSettingsServices & { page: MemoryC
             hint={t('config.runtimeInheritanceHint')} checked={inheritance.value} disabled={disabled} onChange={inheritance.set} />
         </div>
         <div data-settings-section="deferred-runtime">
+          <ToggleRow id="mnemon-runtime-compact-guidance" label={t('config.runtimeCompactGuidance')}
+            hint={t('config.runtimeCompactGuidanceHint')} checked={compact.value} disabled={disabled} onChange={compact.set} />
           <ToggleRow id="mnemon-runtime-defer-low" label={t('config.runtimeDeferred')}
             hint={t('config.runtimeDeferredHint')} checked={deferred.value} disabled={disabled} onChange={deferred.set} />
           <ToggleRow id="mnemon-runtime-bm25" label={t('config.runtimeBm25RecallLabel')} ariaLabel={t('config.runtimeBm25Recall')}
@@ -225,7 +230,7 @@ export function RuntimeSettings(props: ShippedSettingsServices & { page: MemoryC
             hint={t('config.runtimeContentPrefetchHint')} checked={prefetch.value} disabled={disabled} onChange={prefetch.set} />
         </div>
       </div>
-      <WriteFailure error={profile.failed ?? snapshotRefresh.failed ?? inheritance.failed ?? deferred.failed ?? bm25.failed ?? indexPush.failed ?? prefetch.failed} t={t} />
+      <WriteFailure error={profile.failed ?? snapshotRefresh.failed ?? inheritance.failed ?? compact.failed ?? deferred.failed ?? bm25.failed ?? indexPush.failed ?? prefetch.failed} t={t} />
     </section>
     <RuntimeCaptureSettings scope={scope} saved={configured?.capture} disabled={disabled} t={t} />
     <section className={css.panelSection} data-settings-section="limits" aria-labelledby="mnemon-runtime-limits">

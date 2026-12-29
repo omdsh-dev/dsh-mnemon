@@ -396,6 +396,8 @@ export const zh = {
   'config.workspaceScopeHint': '每个工作区自己的 .mnemon 目录',
   'config.dataDirectory': '数据目录',
   'config.runtimeSectionScope': '范围与检索',
+  'config.runtimeCompactGuidance': '精简记忆提示词',
+  'config.runtimeCompactGuidanceHint': '分层策略使用更短的记忆说明，记忆条目、工具和权限保持不变。',
   'config.runtimeDeferred': '低优先级记忆按需读取',
   'config.runtimeDeferredHint': '不直接注入未置顶的低优先级条目，由模型按需检索。',
   'config.runtimeBm25Recall': '工作记忆按需检索（实验）',

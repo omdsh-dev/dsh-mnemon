@@ -398,6 +398,8 @@ export const coreRu: Record<CoreMnemonKey, string> = {
   'config.workspaceScopeHint': 'Каждая рабочая область хранит собственный каталог .mnemon',
   'config.dataDirectory': 'Каталог данных',
   'config.runtimeSectionScope': 'Область и извлечение',
+  'config.runtimeCompactGuidance': 'Сократить инструкции для памяти',
+  'config.runtimeCompactGuidanceHint': 'Многоуровневая стратегия использует более краткие инструкции. Записи, инструменты и права доступа сохраняются.',
   'config.runtimeDeferred': 'Читать память низкого приоритета по запросу',
   'config.runtimeDeferredHint': 'Не включать незакреплённые записи низкого приоритета в промпт; модели запрашивают их по мере необходимости.',
   'config.runtimeBm25Recall': 'Поиск по рабочей памяти по запросу (экспериментально)',

@@ -1159,6 +1159,20 @@ describe('MnemonSettingsCard', () => {
     expect((screen.getByRole('spinbutton', { name: 'Working memory limit (bytes)' }) as HTMLInputElement).value).toBe('20480')
   })
 
+  it('toggles shorter instructions without changing Runtime recall or capture settings', async () => {
+    const mutate = vi.fn(async () => {})
+    const runtimeMemory = { bm25Recall: true, capture: { mode: 'concise' as const } }
+    const scope = liveSettingsScope<Config>(readySnapshot({ runtimeMemory }), mutate)
+    render(runtime(scope))
+    const toggle = screen.getByRole('switch', { name: '精简记忆提示词' })
+    expect(checked(toggle)).toBe(false)
+    for (const value of [true, false]) {
+      fireEvent.click(toggle)
+      await waitFor(() => expect(scope.snapshot.value?.runtimeMemory).toEqual({ ...runtimeMemory, compactGuidance: value }))
+      expect(checked(toggle)).toBe(value)
+    }
+  })
+
   it.each([false, true])('saves or rejects Runtime deferral without losing staged capacities (reject=%s, #364)', async rejected => {
     const mutate = rejected ? vi.fn(async () => { throw new Error('Synthetic rejection') }) : vi.fn(async () => {})
     const scope = liveSettingsScope<Config>(readySnapshot({ runtimeMemory: { maintenanceMaxTokens: 32768 } }), mutate)

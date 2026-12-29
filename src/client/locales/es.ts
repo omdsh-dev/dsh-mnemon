@@ -398,6 +398,8 @@ export const coreEs: Record<CoreMnemonKey, string> = {
   'config.workspaceScopeHint': 'Cada espacio de trabajo mantiene su propio directorio .mnemon',
   'config.dataDirectory': 'Directorio de datos',
   'config.runtimeSectionScope': 'Ámbito y recuperación',
+  'config.runtimeCompactGuidance': 'Acortar las instrucciones de memoria',
+  'config.runtimeCompactGuidanceHint': 'La estrategia por capas usa instrucciones más breves. Las entradas, herramientas y permisos se mantienen.',
   'config.runtimeDeferred': 'Leer memoria de baja prioridad bajo demanda',
   'config.runtimeDeferredHint': 'Omite en los prompts las entradas de baja prioridad no fijadas; los modelos las consultan bajo demanda.',
   'config.runtimeBm25Recall': 'Buscar en memoria de trabajo bajo demanda (experimental)',

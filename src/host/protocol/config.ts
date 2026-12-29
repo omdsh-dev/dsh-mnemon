@@ -77,6 +77,7 @@ export interface RuntimeMemoryConfig {
   bm25Recall?: boolean
   indexPush?: boolean
   contentPrefetch?: boolean
+  compactGuidance?: boolean
   deferLowPriority?: boolean
   inheritToSubagents?: boolean
   snapshotRefresh?: RuntimeSnapshotRefreshMode
@@ -90,6 +91,7 @@ export interface ResolvedRuntimeMemoryConfig {
   bm25Recall: boolean
   indexPush: boolean
   contentPrefetch: boolean
+  compactGuidance: boolean
   deferLowPriority: boolean
   inheritToSubagents: boolean
   snapshotRefresh: RuntimeSnapshotRefreshMode

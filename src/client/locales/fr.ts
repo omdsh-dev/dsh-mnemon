@@ -398,6 +398,8 @@ export const coreFr: Record<CoreMnemonKey, string> = {
   'config.workspaceScopeHint': 'Chaque espace de travail conserve son propre répertoire .mnemon',
   'config.dataDirectory': 'Répertoire de données',
   'config.runtimeSectionScope': 'Portée et rappel',
+  'config.runtimeCompactGuidance': 'Raccourcir les consignes de mémoire',
+  'config.runtimeCompactGuidanceHint': 'La stratégie en couches utilise des consignes plus courtes. Les entrées, les outils et les autorisations restent identiques.',
   'config.runtimeDeferred': 'Lire la mémoire basse priorité à la demande',
   'config.runtimeDeferredHint': 'Omet des prompts les entrées non épinglées de basse priorité ; les modèles les récupèrent à la demande.',
   'config.runtimeBm25Recall': 'Rechercher la mémoire de travail à la demande (expérimental)',
