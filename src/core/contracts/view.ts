@@ -190,6 +190,7 @@ export const DEFAULT_MEMORY_VIEW_BUDGET: Readonly<MemoryViewBudget> = Object.fre
 })
 
 export interface MemoryViewRequest {
+  compactGuidance?: boolean
   scope: MemoryOperationScope
   scenario: string
   budget: MemoryViewBudget

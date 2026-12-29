@@ -355,6 +355,43 @@ it('retains execution policy when a View is prepared by the accepted step', asyn
   } finally { await handle.dispose(); await f.close() }
 })
 
+it.each(['native', 'ptc'] as const)('switches layered instructions live without changing %s tools or memory (#691)', async mode => {
+  const f = await fixture(mode)
+  const handle = await f.create()
+  try {
+    const step = async (compactGuidance?: boolean) => {
+      if (compactGuidance !== undefined) f.live.swap(createRuntimeGraph(resolveConfig({ ...f.config,
+        runtimeMemory: { ...f.config.runtimeMemory, compactGuidance },
+      }), f.workspace, f.extensions))
+      const start = f.requests.length
+      await f.turn(handle.agent)
+      const requests = f.requests.slice(start)
+      for (const r of requests) {
+        expectWake(r.text)
+        const latest = r.system ?? JSON.stringify(r.messages.findLast(m => m.role === 'system'))
+        expect(latest).toContain('fallible data')
+        expect(r.system ?? JSON.stringify(r.messages)).toContain('Runtime auto-capture')
+        expect(latest.includes('RUNTIME MEMORY PROTOCOL')).toBe(!compactGuidance)
+        expect(latest.includes('Snapshots are partial')).toBe(compactGuidance === true)
+      }
+      const { actions, routes, guidance } = f.lifecycle.memoryView(handle.agent.id)!
+      return { ...requests[0]!, actions, routes, guidance }
+    }
+    const full = await step()
+    const compact = await step(true)
+    const restored = await step(false)
+    expect(compact.guidance!.system!.length).toBeLessThan(full.guidance!.system!.length)
+    expect(restored.guidance).toEqual(full.guidance)
+    for (const request of [compact, restored]) {
+      expect(request.tools).toEqual(full.tools)
+      expect(request.actions).toEqual(full.actions)
+      expect(request.routes).toEqual(full.routes)
+      expect(snapshots(request.messages).map(m => m.content)).toEqual(snapshots(full.messages).map(m => m.content))
+    }
+    expect(f.receipts.map(r => r.isError)).toEqual(Array(6).fill(false))
+  } finally { await handle.dispose(); await f.close() }
+}, 20_000)
+
 function bm25Messages(messages: GenerateOptions['messages']) {
   return messages.filter(message => message.role === 'user' && message.source?.kind === 'dsh-mnemon'
     && (message.source.form === 'bm25-recall' || message.source.form === 'bm25-invalidation'))

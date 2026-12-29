@@ -10,6 +10,12 @@ import { mainStrategyTypeId, withMainStrategy } from '../src/host/main-strategy.
 afterEach(() => vi.unstubAllEnvs())
 
 describe('Mnemon config and resolution', () => {
+  it('keeps detailed guidance by default and requires a boolean to shorten it', () => {
+    expect(Config({}).runtimeMemory?.compactGuidance).toBe(false)
+    expect(resolveConfig({ runtimeMemory: { compactGuidance: true } }).runtimeMemory.compactGuidance).toBe(true)
+    expect(() => resolveConfig({ runtimeMemory: { compactGuidance: 'yes' } } as never)).toThrow('compactGuidance')
+  })
+
   it('starts with concise capture and validates the selected mode and rules together', () => {
     for (const config of [{}, { runtimeMemory: { userLimitBytes: 8192 } }]) {
       expect(resolveConfig(config).runtimeMemory.capture).toEqual({ mode: 'concise' })
@@ -282,6 +288,7 @@ describe('Mnemon config and resolution', () => {
       bm25Recall: false,
       indexPush: false,
       contentPrefetch: false,
+      compactGuidance: false,
       deferLowPriority: false,
       inheritToSubagents: false,
       snapshotRefresh: 'on-change',

@@ -398,6 +398,8 @@ export const coreJa: Record<CoreMnemonKey, string> = {
   'config.workspaceScopeHint': '各ワークスペースが独自の .mnemon ディレクトリを保持します',
   'config.dataDirectory': 'データディレクトリ',
   'config.runtimeSectionScope': '範囲と検索',
+  'config.runtimeCompactGuidance': 'メモリの指示を短縮',
+  'config.runtimeCompactGuidanceHint': '階層戦略で指示を短くします。メモリの項目、ツール、権限は変わりません。',
   'config.runtimeDeferred': '低優先度メモリをオンデマンドで読み込む',
   'config.runtimeDeferredHint': 'ピン留めされていない低優先度エントリをプロンプトから省き、モデルが必要に応じて取得します。',
   'config.runtimeBm25Recall': '作業メモリをオンデマンド検索（実験的）',

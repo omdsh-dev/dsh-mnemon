@@ -5,6 +5,15 @@ const READ_RULES = 'Apply relevant entries silently. Current user instructions w
 const WRITE_RULES = `${RUNTIME_CAPTURE_GUIDANCE}
 Route eligible identity/preferences to target=user and standing rules to target=memory. Skip duplicates, guesses, assistant claims, progress, logs, secrets and rediscoverable or skill-covered facts. Respect no-write requests.`
 
+export function compactRuntimeGuidance(writable: boolean, scoped: boolean): string {
+  const read = `${READ_RULES} Snapshots are partial and Source-specific. Omission does not mean deletion.`
+  if (!writable) return `${read} ${READ_ONLY_RUNTIME_NOTICE}`
+  const tool = scoped ? "the intended Source's offered mnemon_view_action" : 'mnemon_runtime_memory'
+  return `${read}
+
+Use only ${tool} for Runtime writes. Never edit files directly. Respect read-only Sources and no-write requests. Capture only eligible new durable user facts (target=user) or rules (target=memory). Skip secrets, guesses and duplicates. Save retrieved evidence only on explicit request. Keep project records in Documents unless the user chooses Runtime. Correct or remove only a unique verified match. Require a receipt.`
+}
+
 function runtimeProtocol(bounded: boolean, recall: boolean, archive: boolean, runtimeWrite: boolean): string {
   const snapshot = bounded
     ? 'a budget-limited projection, so absence is not evidence that an entry was deleted.'

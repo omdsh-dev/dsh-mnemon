@@ -157,7 +157,7 @@ export class ComposableMemoryTurnManager {
   private readonly beginnings = new Map<string, { scope: MemoryOperationScope; controller: AbortController; promise: Promise<ComposableMemoryTurn> }>()
   private closed = false
 
-  constructor(private readonly generations: MemoryGenerationHost) {}
+  constructor(private readonly generations: MemoryGenerationHost, private readonly compactGuidance = false) {}
 
   private registerStoredTurn(id: string, context: ComposableMemoryTurn, lease: MemoryGenerationLease): void {
     const agentKey = context.scope.agentId
@@ -217,7 +217,10 @@ export class ComposableMemoryTurnManager {
     this.beginnings.set(id, pending)
     pending.promise = (async () => {
       try {
-        const view = await lease.generation.compose({ scope: pending.scope, scenario, budget: DEFAULT_MEMORY_VIEW_BUDGET }, pending.controller.signal)
+        const view = await lease.generation.compose({
+          scope: pending.scope, scenario, budget: DEFAULT_MEMORY_VIEW_BUDGET,
+          ...(this.compactGuidance && { compactGuidance: true }),
+        }, pending.controller.signal)
         pending.controller.signal.throwIfAborted()
         const context = Object.freeze({ turnId: id, view, scope: Object.freeze(pending.scope), startedAt: new Date().toISOString() })
         this.registerStoredTurn(id, context, lease)

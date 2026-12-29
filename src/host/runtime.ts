@@ -118,7 +118,7 @@ export function createRuntimeGraph(
     void attachment.dispose()
     throw new Error(evaluation.diagnostics.map(value => value.message).join('; '))
   }
-  const composableTurns = new ComposableMemoryTurnManager(attachment.host)
+  const composableTurns = new ComposableMemoryTurnManager(attachment.host, config.runtimeMemory.compactGuidance)
   const packs = new MnemonPackManager(root, config, () => {}, () => new Date())
   let disposed = false
   return {

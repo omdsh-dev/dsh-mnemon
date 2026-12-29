@@ -228,6 +228,8 @@ No memory data or session log format is changed. Switch back to `on-change` or r
 
 ### Deferred low-priority Runtime entries
 
+**Shorten memory instructions** in Runtime memory settings maps to `runtimeMemory.compactGuidance` and defaults to off. When enabled, the layered strategy uses shorter instructions on new turns. It keeps the rules for treating memory as data, respecting read-only access and requiring write receipts. Snapshots, tools, permissions, routing and capture preferences stay the same. The model gets less detail about editing and archiving. Switch it off to restore the full instructions.
+
 The **Read low-priority memory on demand** switch on Runtime memory's settings page sets `runtimeMemory.deferLowPriority`. It is off by default. When enabled, unpinned entries explicitly marked `low` stay out of the eager prompt; normal, critical and pinned entries retain their usual projection. A short count points the model to a bounded Runtime search Route, which can read the full entry and metadata from that turn's snapshot. Literal query, target, limit and offset support precise retrieval and browsing. Search respects the same Source, workspace, shared USER scope and Git branch as the projection.
 
 This changes prompt delivery only: files, capacity accounting, management lists, writes and backups stay complete. No text classifier changes importance or deletes entries. Disable the switch to restore full projection on subsequent turns. Explicitly recalled content follows ordinary conversation-history retention. Standalone Runtime Sources use `deferLowPriority: true` in their own configuration; custom Strategies must retain the offered `search` Route to make deferred details accessible.

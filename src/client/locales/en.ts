@@ -398,6 +398,8 @@ export const coreEn: Record<CoreMnemonKey, string> = {
   'config.workspaceScopeHint': 'Each workspace keeps its own .mnemon directory',
   'config.dataDirectory': 'Data directory',
   'config.runtimeSectionScope': 'Scope & recall',
+  'config.runtimeCompactGuidance': 'Shorten memory instructions',
+  'config.runtimeCompactGuidanceHint': 'The layered strategy uses a shorter prompt. Memory entries, tools and permissions stay the same.',
   'config.runtimeDeferred': 'Read low-priority memory on demand',
   'config.runtimeDeferredHint': 'Omit unpinned low-priority entries from prompts; models fetch them on demand.',
   'config.runtimeBm25Recall': 'Search working memory on demand (experimental)',

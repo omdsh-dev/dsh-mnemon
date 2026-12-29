@@ -398,6 +398,8 @@ export const coreDe: Record<CoreMnemonKey, string> = {
   'config.workspaceScopeHint': 'Jeder Arbeitsbereich führt sein eigenes .mnemon-Verzeichnis',
   'config.dataDirectory': 'Datenverzeichnis',
   'config.runtimeSectionScope': 'Umfang & Abruf',
+  'config.runtimeCompactGuidance': 'Speicherhinweise kürzen',
+  'config.runtimeCompactGuidanceHint': 'Die Schichtstrategie verwendet kürzere Hinweise. Einträge, Werkzeuge und Berechtigungen bleiben gleich.',
   'config.runtimeDeferred': 'Einträge mit niedriger Priorität bei Bedarf lesen',
   'config.runtimeDeferredHint': 'Nicht angeheftete Einträge mit niedriger Priorität aus Prompts auslassen; Modelle rufen sie bei Bedarf ab.',
   'config.runtimeBm25Recall': 'Arbeitsgedächtnis bei Bedarf durchsuchen (experimentell)',

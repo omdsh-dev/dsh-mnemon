@@ -154,7 +154,9 @@ function resolveRuntimeMemory(value: RuntimeMemoryConfig | undefined): SharedRes
   if (typeof contentPrefetch !== 'boolean') throw new Error('dsh-mnemon: Runtime contentPrefetch must be a boolean')
   const indexPush = value?.indexPush ?? false
   if (typeof indexPush !== 'boolean') throw new Error('dsh-mnemon: Runtime indexPush must be a boolean')
+  const compactGuidance = value?.compactGuidance ?? false
   const deferLowPriority = value?.deferLowPriority ?? false
+  if (typeof compactGuidance !== 'boolean') throw new Error('dsh-mnemon: Runtime compactGuidance must be a boolean')
   if (typeof deferLowPriority !== 'boolean') throw new Error('dsh-mnemon: Runtime deferLowPriority must be a boolean')
   const inheritToSubagents = value?.inheritToSubagents ?? false
   if (typeof inheritToSubagents !== 'boolean') throw new Error('dsh-mnemon: Runtime inheritToSubagents must be a boolean')
@@ -167,6 +169,7 @@ function resolveRuntimeMemory(value: RuntimeMemoryConfig | undefined): SharedRes
     bm25Recall,
     indexPush,
     contentPrefetch,
+    compactGuidance,
     deferLowPriority,
     inheritToSubagents,
     snapshotRefresh,

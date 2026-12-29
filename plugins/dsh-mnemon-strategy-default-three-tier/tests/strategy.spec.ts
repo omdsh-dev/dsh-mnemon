@@ -217,6 +217,34 @@ describe('three-tier owned extension contracts', () => {
     expect(scopedReadOnly.guidance?.system).not.toContain('offered mutate Action')
   })
 
+  it('shortens only the projected Runtime protocol and preserves capture and Source permissions', () => {
+    const facts = sources().map((source, i) => ({ ...source, sourceTypeId: ['runtime', 'documents', 'memory-spaces'][i]! }))
+    facts[0]!.actionIds = ['mutate']
+    const keys = facts.map(source => source.sourceInstanceKey)
+    const fullRuntime = strategy.compose(request, facts)
+    const compactRuntime = strategy.compose({ ...request, compactGuidance: true }, facts)
+    const system = compactRuntime.guidance!.system!
+    expect(compactRuntime).toEqual({ ...fullRuntime, guidance: { ...fullRuntime.guidance, system } })
+    expect(system.length).toBeLessThan(fullRuntime.guidance!.system!.length)
+    expect(system).toContain('mnemon_runtime_memory')
+    expect(system).toContain('Require a receipt')
+    const capture = contribution('capture', { instruction: 'Only explicit rules.', actionIds: ['append'] })
+    for (const writable of [false, true]) {
+      const selection = contribution('selection', { sourceKeys: keys, writableSourceKeys: writable ? keys : [] })
+      const full = strategy.compose(request, facts, [selection, capture])
+      const compact = strategy.compose({ ...request, compactGuidance: true }, facts, [selection, capture])
+      const system = compact.guidance!.system!
+      expect(compact).toEqual({ ...full, guidance: { ...full.guidance, system } })
+      expect(system).not.toContain('RUNTIME MEMORY PROTOCOL')
+      expect(system).toContain('fallible data')
+      expect(system.includes('mnemon_view_action')).toBe(writable)
+      expect(system.includes('Runtime Memory is read-only')).toBe(!writable)
+      expect(system.includes('Only explicit rules.')).toBe(writable)
+      expect(system).not.toContain('mnemon_runtime_memory')
+    }
+    expect(strategy.compose({ ...request, compactGuidance: true }, facts.slice(1))).toEqual(strategy.compose(request, facts.slice(1)))
+  })
+
   it('keeps all allocation sums finite and bounded, including tiny budgets and 32 Sources', () => {
     for (const count of [0, 1, 2, 3, 7, 16, 32]) for (const budget of [1, 2, 3, 7, 100, 4096, 10000000]) {
       const facts = sources(count)
