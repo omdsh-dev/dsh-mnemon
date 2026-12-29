@@ -145,7 +145,7 @@ mnemon:
 | `idleReviewMs` | `30000` | 5000–86400000 ms | 达标后需要连续空闲的时间（5 秒至 24 小时；也可在分层策略页面的**审查参数**中修改） |
 | `idleReview.enabled` | `true` | boolean | 自动审查独立开关 |
 | `idleReview.runtimeMemory` | `true` | boolean | 允许审查修改运行时记忆（USER.md 与 MEMORY.md）；`false` 时只创建项目档案 |
-| `idleReview.cleanupSessions` | `false` | boolean | 支持工作区会话删除的宿主（已验证 DSH 0.4.0-rc.1）可在静默 Spawn 审查或自动技能复盘成功后，永久删除本次新建的两个临时会话。保留复盘结果、手动或可见审查、历史会话及用户已续聊或置顶的会话。旧宿主仍按原方式归档。 |
+| `idleReview.cleanupSessions` | `false` | boolean | 支持工作区会话删除的宿主（已验证 DSH 0.4.0-rc.1 和 0.4.0-rc.2）可在静默 Spawn 审查或自动技能复盘成功后，永久删除本次新建的两个临时会话。保留复盘结果、手动或可见审查、历史会话及用户已续聊或置顶的会话。旧宿主仍按原方式归档。 |
 | `idleReview.silent` | `true` | boolean | 隐藏当前对话的自动 Spawn 审查会话 |
 | `idleReview.persistWatermark` | `false` | boolean | 在实际运行时存储根目录中，为同一持久父会话保留尝试限额和冷却时间 |
 | `idleReview.provider` | `spawn` | `spawn` / `fork` | 有界检查点或继承父上下文 |

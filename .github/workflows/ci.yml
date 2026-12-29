@@ -62,7 +62,7 @@ jobs:
       - name: Check DSH 0.4 previews on Windows
         if: matrix.node == '24'
         run: |
-          foreach ($version in '0.4.0-alpha.1', '0.4.0-rc.1') {
+          foreach ($version in '0.4.0-alpha.1', '0.4.0-rc.1', '0.4.0-rc.2') {
             $prefix = "$env:RUNNER_TEMP/dsh-$version"
             $env:DSH_HOME = "$env:RUNNER_TEMP/mnemon-dsh-home-$version"
             $env:DSH_HOST_ROOT = "$prefix/node_modules/@deepseek-ai/dsh"
@@ -162,6 +162,7 @@ jobs:
           - { dsh: '0.3.0-rc.5', node: '24' }
           - { dsh: '0.4.0-alpha.1', node: '24' }
           - { dsh: '0.4.0-rc.1', node: '24' }
+          - { dsh: '0.4.0-rc.2', node: '24' }
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
@@ -210,7 +211,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dsh: ['baseline', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.5', '0.3.0-alpha.1', '0.3.0-rc.4', '0.4.0-alpha.1', '0.4.0-rc.1']
+        dsh: ['baseline', '0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.5', '0.3.0-alpha.1', '0.3.0-rc.4', '0.4.0-alpha.1', '0.4.0-rc.1', '0.4.0-rc.2']
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
@@ -239,6 +240,6 @@ jobs:
       - name: Verify packed and independently installed plugins
         env:
           MNEMON_PLUGIN_VERIFY_CONCURRENCY: '2'
-          MNEMON_PLUGIN_UPGRADE_BASE: ${{ matrix.dsh == '0.3.0-rc.4' && '0.5.72' || (matrix.dsh == '0.3.0-alpha.1' || matrix.dsh == '0.4.0-alpha.1' || matrix.dsh == '0.4.0-rc.1') && 'none' || ((matrix.dsh == '0.2.2-rc.2' || matrix.dsh == '0.2.2-rc.5') && '0.5.43' || '0.5.29') }}
+          MNEMON_PLUGIN_UPGRADE_BASE: ${{ matrix.dsh == '0.3.0-rc.4' && '0.5.72' || (matrix.dsh == '0.3.0-alpha.1' || matrix.dsh == '0.4.0-alpha.1' || matrix.dsh == '0.4.0-rc.1' || matrix.dsh == '0.4.0-rc.2') && 'none' || ((matrix.dsh == '0.2.2-rc.2' || matrix.dsh == '0.2.2-rc.5') && '0.5.43' || '0.5.29') }}
           MNEMON_E2E_DSH: ${{ steps.installed_dsh.outputs.binary }}
         run: pnpm run verify:plugins
