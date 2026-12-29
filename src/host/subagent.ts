@@ -1256,15 +1256,23 @@ Pass result as a JSON object, never as a stringified JSON string. This is the on
         signal = execution.signal
       }
       if (this.disposed) throw new Error('dsh-mnemon subagent coordinator is disposed')
-      const discover = operation === 'write' && recovery?.terminalTools.includes('mnemon_remember') && hasPtcDiscovery(parent)
+      const writeTool = operation === 'write' ? recovery?.terminalTools[0] : undefined
+      const discover = writeTool !== undefined && hasPtcDiscovery(parent)
       if (this.resultToolBlocked(parent, discover)) {
-        const hint = discover ? ' In the parent run_code, use tools.ops_discover_tool to select mnemon_subagent_result and, for target lookup, mnemon_memory_bodies. Retry mnemon_remember on the next step.' : ''
+        const hint = discover ? ` In the parent run_code, use tools.ops_discover_tool to select mnemon_subagent_result and, for target lookup, mnemon_memory_bodies. Retry ${writeTool} on the next step.` : ''
         throw new Error(`dsh-mnemon: delegated ${operation} cannot start because mnemon_subagent_result is not exposed in the current PTC session tool bindings.${hint}`)
       }
       const available = this.availableTools(parent, tools)
       requireDelegatedTools(operation, tools, available, recovery?.terminalTools)
       const allowedTools = [...available, resultToolName]
-      const discovery = discover ? createPtcWriteDiscovery(allowedTools) : undefined
+      const allowed = new Set(allowedTools)
+      const canUse = (name: string) => {
+        if (!allowed.has(name)) return false
+        if (!discover) return true
+        if (this.resultToolBlocked(parent, true)) return false
+        return name === resultToolName || this.availableTools(parent, [name]).length > 0
+      }
+      const discovery = discover ? createPtcWriteDiscovery(parent, writeTool, canUse) : undefined
       const ptc = tools.length > 0 || typeof parent.ctx?.tools?.presentAs !== 'function'
         ? ptcGuidance(parent.ctx?.tools, parent, allowedTools)
         : undefined
@@ -1310,13 +1318,12 @@ Pass result as a JSON object, never as a stringified JSON string. This is the on
       if (operation === 'review') {
         run = await startGuardedReview(this.resultRuntime, parent, allowedTools, start, child => { capture!.setRunId(child.id) }, reviewLayerPolicy(), reviewBudget)
       } else {
-        const allowed = new Set(allowedTools)
         const textOnly = tools.length === 0
         const ptcTransportAllowed = new WeakSet<HostAgent>()
         const childGuard = (execution: ToolExecution): string | undefined => {
           const name = execution.name
           const allowRunCode = name === 'run_code' && (!textOnly || (execution.agent !== undefined && ptcTransportAllowed.has(execution.agent)))
-          if (!allowRunCode && (name === undefined || !allowed.has(name)) && !discovery?.allows(execution)) {
+          if (!allowRunCode && (name === undefined || !canUse(name)) && !discovery?.allows(execution)) {
             return `Mnemon ${operation} cannot execute ${JSON.stringify(name)}; only ${allowedTools.join(', ')} ${allowedTools.length === 1 ? 'is' : 'are'} permitted.`
           }
           return guard?.(execution)

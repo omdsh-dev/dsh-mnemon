@@ -2428,62 +2428,94 @@ describe('What delegated children read', () => {
     expect(reviewHost.start).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['setRoot', 'setExecutor'])('limits OPS discovery to the PTC writer, program and parent bindings with %s (#898)', async registry => {
-    const signal = new AbortController().signal
-    const visible = new Set(['mnemon_remember', 'ops_discover_tool'])
-    const lookup = (name: string) => visible.has(name) ? { name } : undefined
-    const tools = registry === 'setRoot' ? {
-      setRoot: () => () => {},
-      get: (name: string) => name === 'run_code' ? { name } : undefined,
-      registered: lookup,
-    } : { setExecutor: () => () => {}, get: lookup }
-    const owner = { ...parent(), ctx: {
-      tools,
-      get: (name: string) => name === 'agentPresets' ? { composedPreset: () => 'ops-ptc' } : undefined,
-    } } as unknown as HostAgent
-    const resultTools = toolRegistry()
-    const structured = { action: 'skipped', summary: 'No write required.' }
-    const host = subagents(structured)
-    const coordinator = new MnemonSubagentCoordinator(host.value, runtimeSource(), resultTools.value)
-    coordinator.trackRegisteredTools(new Map([['mnemon_remember', true], ['mnemon_memory_bodies', true]]))
-    const remember = () => coordinator.remember(owner, { content: 'Project practice.', memoryBodyId: 'project' }, signal)
-    await expect(remember()).rejects.toThrow(/ops_discover_tool.*mnemon_subagent_result/)
-    expect(host.start).not.toHaveBeenCalled()
+  const delegatedWrites = [
+    ['remember', 'mnemon_remember'],
+    ['supervised-writeback', 'mnemon_remember'],
+    ['forget', 'mnemon_forget'],
+    ['link', 'mnemon_link'],
+    ['create-memory-body', 'mnemon_memory_body_create'],
+    ['update-memory-body', 'mnemon_memory_body_update'],
+    ['merge-memory-bodies', 'mnemon_memory_body_merge'],
+  ] as const
 
-    visible.add('mnemon_subagent_result')
-    host.start.mockImplementationOnce(async (_provider, request) => {
-      expect(request?.toolFilter?.allow).toEqual(['mnemon_remember', 'mnemon_subagent_result'])
-      const query = 'mnemon_remember mnemon_subagent_result'
-      expect(request?.persona).toContain(query)
-      let guard!: (exec: ToolExecution) => string | undefined
-      const child = { ...parent('subagent'), ctx: { tools: {
-        guard: (check: typeof guard) => { guard = check; return () => {} },
-      } } } as unknown as HostAgent
-      resultTools.publish(child, owner)
-      const token = Symbol('run_code')
-      const search = { name: 'ops_discover_tool', arguments: { query }, parent: registry === 'setRoot' ? { token } : token, agent: child, signal }
-      const select = (id: string) => guard({ ...search, arguments: { query: 'id:' + id } })
-      expect(guard(search)).toBeUndefined()
-      expect(guard({ name: search.name, arguments: { query }, agent: child, signal })).toContain('cannot execute')
-      expect(guard({ ...search, arguments: { query: 'ops_shell' } })).toContain('cannot execute')
-      const value = { status: 'completed', data: { status: 'completed', matches: [
-        { id: 'save', executor: 'mnemon_remember' }, { id: 'finish', executor: 'mnemon_subagent_result' },
-        { id: 'hidden', executor: 'mnemon_memory_bodies' }, { id: 'other', executor: 'ops_shell' },
-      ] } }
-      resultTools.emit('tools/result', { ...search, agent: owner }, { isError: false, value })
-      expect(select('save')).toContain('cannot execute')
-      resultTools.emit('tools/result', search, { isError: true, value })
-      expect(select('save')).toContain('cannot execute')
-      resultTools.emit('tools/result', search, { isError: false, value })
-      expect(select('save')).toBeUndefined()
-      expect(select('finish')).toBeUndefined()
-      expect(select('hidden')).toContain('cannot execute')
-      expect(select('other')).toContain('cannot execute')
-      expect(guard({ ...search, parent: Symbol('later'), arguments: { query: 'id:save' } })).toContain('cannot execute')
-      expect(guard({ ...search, name: 'mnemon_remember', arguments: { memoryBodyId: 'other' } })).toContain('project')
-      return { id: child.id, localAgent: child, result: Promise.resolve({ output: [], structured, stopReason: 'completed' }), dispose: host.dispose }
+  describe.each(['setRoot', 'setExecutor'])('OPS PTC delegated writes with %s (#898, #925)', registry => {
+    it.each(delegatedWrites)('discovers %s bindings across steps within the authorized child', async (operation, terminal) => {
+      const signal = new AbortController().signal
+      const visible = new Set(['mnemon_related', terminal, 'ops_discover_tool'])
+      if (terminal === 'mnemon_remember') visible.add('mnemon_forget')
+      const lookup = (name: string) => visible.has(name) ? { name } : undefined
+      const tools = registry === 'setRoot' ? {
+        setRoot: () => () => {},
+        get: (name: string) => name === 'run_code' ? { name } : undefined,
+        getRegistration: lookup,
+      } : { setExecutor: () => () => {}, get: lookup }
+      const owner = { ...parent(), ctx: {
+        tools,
+        get: (name: string) => name === 'agentPresets' ? { composedPreset: () => 'ops-ptc' } : undefined,
+      } } as unknown as HostAgent
+      const resultTools = toolRegistry()
+      const structured = { action: 'skipped', summary: 'No write required.' }
+      const host = subagents(structured)
+      const coordinator = new MnemonSubagentCoordinator(host.value, runtimeSource(), resultTools.value)
+      coordinator.trackRegisteredTools(new Map([[terminal, true], ['mnemon_memory_bodies', true], ['mnemon_related', true], ['mnemon_forget', true]]))
+      const write = () => coordinator.write(owner, operation, { memoryBodyId: 'project' }, signal)
+      await expect(write()).rejects.toThrow(new RegExp('ops_discover_tool.*mnemon_subagent_result.*' + terminal))
+      expect(host.start).not.toHaveBeenCalled()
+
+      visible.add('mnemon_subagent_result')
+      host.start.mockImplementation(async (_provider, request) => {
+        expect(request?.toolFilter?.allow).toEqual(['mnemon_related', terminal, 'mnemon_subagent_result'])
+        expect(request?.persona).toContain('ops_discover_tool')
+        let guard!: (exec: ToolExecution) => string | undefined
+        const child = { ...parent('subagent'), ctx: { tools: {
+          guard: (check: typeof guard) => { guard = check; return () => {} },
+        } } } as unknown as HostAgent
+        resultTools.publish(child, owner)
+        const discover = (query: string, token = Symbol('run_code')) => ({
+          name: 'ops_discover_tool', arguments: { query }, parent: registry === 'setRoot' ? { token } : token, agent: child, signal,
+        })
+        const search = discover(terminal)
+        const call = { ...search, name: terminal, arguments: { memoryBodyId: 'project' } }
+        expect(guard(call)).toBeUndefined()
+        expect(guard(search)).toBeUndefined()
+        expect(guard(discover('mnemon_subagent_result\t' + terminal + '  mnemon_related'))).toBeUndefined()
+        expect(guard({ name: search.name, arguments: search.arguments, agent: child, signal })).toContain('cannot execute')
+        for (const query of ['', '  ', 'ops_shell', terminal + ' mnemon_memory_bodies', 'id:write']) {
+          expect(guard(discover(query))).toContain('cannot execute')
+        }
+        const matches = (...items: { id: string; executor: string }[]) => ({ status: 'completed', data: { status: 'completed', matches: items } })
+        const value = matches({ id: 'write', executor: terminal }, { id: 'hidden', executor: 'mnemon_memory_bodies' }, { id: 'other', executor: 'ops_shell' })
+        resultTools.emit('tools/result', { ...search, agent: owner }, { isError: false, value })
+        resultTools.emit('tools/result', search, { isError: true, value })
+        resultTools.emit('tools/result', search, { isError: false, value: { ...value, status: 'failed' } })
+        expect(guard(discover('id:write'))).toContain('cannot execute')
+        resultTools.emit('tools/result', search, { isError: false, value })
+        expect(guard({ ...search, arguments: { query: 'id:write' } })).toBeUndefined()
+        resultTools.emit('tools/result', discover('mnemon_subagent_result'), { isError: false, value: matches({ id: 'finish', executor: 'mnemon_subagent_result' }) })
+        expect(guard(discover('id:write'))).toBeUndefined()
+        expect(guard(discover('id:finish'))).toBeUndefined()
+        resultTools.emit('tools/result', search, { isError: false, value: matches({ id: 'finish', executor: 'ops_shell' }) })
+        expect(guard(discover('id:finish'))).toContain('cannot execute')
+        expect(guard(discover('id:hidden'))).toContain('cannot execute')
+        expect(guard(discover('id:other'))).toContain('cannot execute')
+        expect(guard({ ...call, name: 'ops_shell' })).toContain('cannot execute')
+        if (terminal === 'mnemon_remember') {
+          expect(guard({ ...call, arguments: { memoryBodyId: 'other' } })).toContain('project')
+          expect(guard(discover('mnemon_forget'))).toContain('cannot execute')
+        }
+        visible.delete('mnemon_subagent_result')
+        expect(guard(call)).toContain('cannot execute')
+        visible.add('mnemon_subagent_result')
+        visible.delete(terminal)
+        expect(guard(search)).toContain('cannot execute')
+        expect(guard(discover('id:write'))).toContain('cannot execute')
+        expect(guard(call)).toContain('cannot execute')
+        visible.add(terminal)
+        return { id: child.id, localAgent: child, result: Promise.resolve({ output: [], structured, stopReason: 'completed' }), dispose: host.dispose }
+      })
+      await expect(write()).resolves.toMatchObject({ action: 'skipped' })
+      await expect(write()).resolves.toMatchObject({ action: 'skipped' })
     })
-    await expect(remember()).resolves.toMatchObject({ action: 'skipped' })
   })
 
   it('restricts PTC-root delegated tools to live registerTools families when optional Sources are absent (#777)', async () => {
