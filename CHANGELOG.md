@@ -6,6 +6,7 @@ This file summarizes each release. Full release notes and published artifacts ar
 
 ## v1.0
 
+- [v1.0.11 · DSH 0.4.1-alpha.1 and runtime memory recovery](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.11) · Mnemon now loads on DSH 0.4.1-alpha.1. After an interrupted write, Mnemon can recover a zero-filled or truncated memory file when it can verify the data. The damaged file is kept.
 - [v1.0.10 · DSH 0.4.0-rc.2, delegated writes and shorter memory instructions](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.10) · Install Mnemon on DSH 0.4.0-rc.2. Delegated memory writes can find authorized tools across OPS steps. Runtime memory settings now offer shorter instructions while keeping all tools available.
 - [v1.0.9 · Idle review sessions and Memory Spaces](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.9) · Silent idle reviews archive temporary sessions after a thread digest arrives. Windows embedding checks show the original timeout. If you activate your first Memory Space mid-turn, you can retry the search on the next turn in the same conversation.
 - [v1.0.8 · DSH 0.4.0-rc.1 and optional review cleanup](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.8) · Adds DSH 0.4.0-rc.1 support, puts pinned runtime memories first and reduces duplicate ByteRover checks on Windows. Compatible hosts can remove new temporary sessions after successful automatic reviews. Cleanup is off by default.

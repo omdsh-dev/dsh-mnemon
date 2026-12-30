@@ -41,6 +41,7 @@ dsh-mnemon gives DeepSeek Harness three kinds of memory: **runtime memory** in e
 
 ## What is new
 
+- Mnemon now loads on DSH 0.4.1-alpha.1. After an interrupted write, Mnemon can recover a zero-filled or truncated memory file when it can verify the data. The damaged file is kept. [v1.0.11](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.11)
 - Install Mnemon on DSH 0.4.0-rc.2. Delegated memory writes can find authorized tools across OPS steps. Runtime memory settings now offer shorter instructions while keeping all tools available. [v1.0.10](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.10)
 - Silent idle reviews archive temporary sessions after a thread digest arrives. Windows embedding checks show the original timeout. If you activate your first Memory Space mid-turn, you can retry the search on the next turn in the same conversation. [v1.0.9](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.9)
 - Adds DSH 0.4.0-rc.1 support, puts pinned runtime memories first and reduces duplicate ByteRover checks on Windows. Compatible hosts can remove new temporary sessions after successful automatic reviews. Cleanup is off by default. [v1.0.8](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.8)
