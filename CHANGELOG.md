@@ -6,6 +6,7 @@ This file summarizes each release. Full release notes and published artifacts ar
 
 ## v1.0
 
+- [v1.0.12 · Cordis 4.0.0-rc.17 compatibility](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.12) · Mnemon now handles the new Cordis service registration and cleanup rules. Memory Spaces waits for all providers to start and cleans up partial registrations after a failure so you can retry. Supported DSH versions and defaults are unchanged.
 - [v1.0.11 · DSH 0.4.1-alpha.1 and runtime memory recovery](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.11) · Mnemon now loads on DSH 0.4.1-alpha.1. After an interrupted write, Mnemon can recover a zero-filled or truncated memory file when it can verify the data. The damaged file is kept.
 - [v1.0.10 · DSH 0.4.0-rc.2, delegated writes and shorter memory instructions](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.10) · Install Mnemon on DSH 0.4.0-rc.2. Delegated memory writes can find authorized tools across OPS steps. Runtime memory settings now offer shorter instructions while keeping all tools available.
 - [v1.0.9 · Idle review sessions and Memory Spaces](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.9) · Silent idle reviews archive temporary sessions after a thread digest arrives. Windows embedding checks show the original timeout. If you activate your first Memory Space mid-turn, you can retry the search on the next turn in the same conversation.
