@@ -6,6 +6,7 @@ Product screenshots, recordings, and architecture diagrams referenced by `README
 
 | Directory / 目录 | Purpose / 用途 |
 |---|---|
+| [community](./community/) | Mnemon group invitations for [QQ](./community/qq-group.jpg) and [WeChat](./community/wechat-group.jpg) / Mnemon QQ 群和微信群邀请卡 |
 | [diagrams](./diagrams/README.md) | Editable bilingual SVG architecture diagrams and 2x PNG fallbacks / 双语可编辑 SVG 架构图及 2 倍 PNG 兼容图 |
 | [install](./install/README.md) | First-time installation and onboarding walkthroughs / 首次安装与上手引导图集 |
 | [webui](./webui/README.md) | Memory System, conversation flows, and Plugins page walkthroughs / 记忆系统、对话交互与插件配置图集 |

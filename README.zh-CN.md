@@ -26,7 +26,9 @@
   <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/zh-CN/guides/installation.md"><strong>安装与启动</strong></a> ·
   <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/assets/webui/README.md">观看演示</a> ·
   <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/zh-CN/README.md">文档中心</a> ·
-  <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/zh-CN/development/extensions.md">制作插件</a>
+  <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/zh-CN/development/extensions.md">制作插件</a> ·
+  <a href="#社区">QQ 群与微信群</a> ·
+  <a href="https://x.com/i/chat/group_join/g2138118548749000862/sSMlJ0mpX8">X 群聊</a>
 </p>
 
 ## 为什么需要 dsh-mnemon
@@ -169,6 +171,27 @@ pnpm verify:plugins
 ```
 
 需要 Node.js `^22.19.0 || >=24.0.0` 与 pnpm。`node scripts/serve-e2e.mjs` 会启动一个用后即弃的真实 WebUI；加上 `--docs-demo` 即可得到这些截图背后的示例项目，再加 `--live-model` 则由 DeepSeek API（读取 `DEEPSEEK_API_KEY`）真实作答。机制测试不代表模型准确率，也不代表云端 Provider 的实际表现。详见[开发与验证](https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/zh-CN/development/README.md)。
+
+## 社区
+
+欢迎加入 Mnemon 的 QQ 群、微信群或 X 群聊，分享使用经验，交流 AI 和开源项目。我们也会在群里邀请大家试用候选版（RC）。
+
+<p align="center">
+  <strong>QQ 群号</strong> <code>716923017</code> · <a href="https://qm.qq.com/q/wan4mBrRRu">点击加群</a>
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/omdsh-dev/dsh-mnemon/main/docs/assets/community/qq-group.jpg" alt="扫码加入 Mnemon QQ 交流群（群号 716923017）" width="220" />
+  <img src="https://raw.githubusercontent.com/omdsh-dev/dsh-mnemon/main/docs/assets/community/wechat-group.jpg" alt="用微信扫码加入 Mnemon 微信群" width="265" />
+</p>
+
+<p align="center">微信群二维码有效期至 2027 年 1 月 6 日。若已过期，欢迎加入 QQ 群或 X 群聊。</p>
+
+<p align="center">
+  <a href="https://x.com/i/chat/group_join/g2138118548749000862/sSMlJ0mpX8">申请加入 X 群聊</a>
+</p>
+
+遇到问题或有改进建议，欢迎[提交 Issue](https://github.com/omdsh-dev/dsh-mnemon/issues)，方便跟踪进展。
 
 ## Star 历史
 
