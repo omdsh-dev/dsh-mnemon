@@ -423,7 +423,9 @@ async function installReviewRegistry(h: Awaited<ReturnType<typeof host>>) {
   return h.ctx.get('workspaceRegistry') as { archivedSessionIds: string[] }
 }
 
-it.skipIf(!dshVersion.startsWith('0.4.0-rc.')).each([false, true])('preserves the parent and review result with temporary cleanup %s', async cleanupSessions => {
+const supportsReviewCleanup = dshVersion.startsWith('0.4.0-rc.') || dshVersion === '0.4.1-alpha.1'
+
+it.skipIf(!supportsReviewCleanup).each([false, true])('preserves the parent and review result with temporary cleanup %s', async cleanupSessions => {
   const h = await host(() => ({ action: 'skipped', summary: 'Nothing to retain.', documentIds: [], memoryBodyIds: [] }),
     options => options.sessionId === 'parent' ? 'Ready.' : undefined)
   const registry = await installReviewRegistry(h)
@@ -443,7 +445,7 @@ it.skipIf(!dshVersion.startsWith('0.4.0-rc.')).each([false, true])('preserves th
   }
 }, 30_000)
 
-it.skipIf(!dshVersion.startsWith('0.4.0-rc.')).each([false, true])('archives and cleans up managed idle-review owners hit by user-kind digest followups (cleanup=%s, issue 920)', async cleanupSessions => {
+it.skipIf(!supportsReviewCleanup).each([false, true])('archives and cleans up managed idle-review owners hit by user-kind digest followups (cleanup=%s, issue 920)', async cleanupSessions => {
   const ownerModelCalls: string[] = []
   const h = await host(() => ({ action: 'skipped', summary: 'Nothing to retain.', documentIds: [], memoryBodyIds: [] }),
     options => {
@@ -480,7 +482,7 @@ it.skipIf(!dshVersion.startsWith('0.4.0-rc.')).each([false, true])('archives and
   }
 }, 30_000)
 
-it.skipIf(!dshVersion.startsWith('0.4.0-rc.'))('removes only a newly completed review pair using the DSH workspace registry', async () => {
+it.skipIf(!supportsReviewCleanup)('removes only a newly completed review pair using the DSH workspace registry', async () => {
   const h = await host()
   const registry = await installReviewRegistry(h)
   const signal = new AbortController().signal
