@@ -1531,11 +1531,13 @@ describe('Mnemon DSH lifecycle integration', () => {
     } finally { value.stop() }
   })
 
-  it.each([false, true])('treats inactive-context rejection as cancellation, retaining partial receipts=%s', async committed => {
+  it.each(['INACTIVE_EFFECT', 'NOT_LIVE', 'DISPOSED'].flatMap(code =>
+    [false, true].map(committed => ({ code, committed })),
+  ))('treats $code as cancellation, retaining partial receipts=$committed', async ({ code, committed }) => {
     vi.useFakeTimers()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const value = fixture(resolveConfig({ idleReviewMs: 5_000 }))
-    const cause = Object.assign(new Error('cannot create effect on inactive context'), { code: 'INACTIVE_EFFECT' })
+    const cause = Object.assign(new Error('inactive'), { name: code === 'INACTIVE_EFFECT' ? 'CordisError' : 'FiberError', code })
     vi.mocked(value.coordinator.review).mockRejectedValueOnce(new IdleReviewError('Review interrupted', {
       status: committed ? 'partial' : 'failed', provider: 'fork',
       receipts: committed ? [{ tool: 'mnemon_document_create', action: 'created', documentId: 'committed-document' }] : [],

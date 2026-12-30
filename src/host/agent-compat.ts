@@ -7,7 +7,8 @@ export function isInactiveContextError(error: unknown): boolean {
   const seen = new Set<unknown>()
   while (error !== null && typeof error === 'object' && !seen.has(error)) {
     seen.add(error)
-    const value = error as { code?: unknown; message?: unknown; cause?: unknown }
+    const value = error as { name?: unknown; code?: unknown; message?: unknown; cause?: unknown }
+    if (value.name === 'FiberError' && (value.code === 'NOT_LIVE' || value.code === 'DISPOSED')) return true
     if (value.code === 'INACTIVE_EFFECT' || value.message === 'cannot create effect on inactive context') return true
     error = value.cause
   }

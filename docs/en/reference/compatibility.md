@@ -6,7 +6,7 @@ The Starter pins a tested combination of official plugins. The table records ver
 
 | Component | Baseline | What is verified |
 |---|---|---|
-| DSH 0.4.0 preview CI hosts | `0.4.0-alpha.1`, `0.4.0-rc.1`, `0.4.0-rc.2` | Installed-host tests, packed installation, Headless and Web sessions (standard and PTC) on Node 24. |
+| DSH 0.4.x preview CI hosts | `0.4.0-alpha.1`, `0.4.0-rc.1`, `0.4.0-rc.2`, `0.4.1-alpha.1` | Installed-host tests, packed installation, Headless and Web sessions (standard and PTC) on Node 24. |
 | DSH 0.3.0 RC5 | `0.3.0-rc.5` | Installed-host tests on Node 24. |
 | DSH 0.3.0 preview CI hosts | `0.3.0-alpha.1`, `0.3.0-rc.4` | Installed-Host suite, packed Starter activation, Headless, Web (standard and PTC), and live WebUI verified on Node 24. DSH 0.3.0 requires Node `^24.22.3 \|\| >=26.13.1`. |
 | DSH 0.2.2 CI hosts | `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.5` | Installed-Host suites run on Node 24.22.2. DSH 0.2.2 requires Node >=24.9.0. |
@@ -23,7 +23,7 @@ For the 0.2.2 line, use an officially published release candidate listed above. 
 
 DSH 0.2.1-rc.3 and later targets fetch the official API-key model directory over the network. The task Agent model selector allows that Provider up to six seconds, covering DSH's default five-second request budget; other Providers retain their three-second bound. This changes directory loading only, not model selection, inference timeouts or saved configuration.
 
-The manifest admits `>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0 || 0.4.0-alpha.1 || 0.4.0-rc.1 || 0.4.0-rc.2`. DSH 0.2.1 and later read that range from the Starter's `engines.dsh` alone; DSH 0.2.0 reads the `0.2.x` range (`>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0`) from the Starter's optional DSH peers (`dsh-app-boot` and `dsh-typert-protocol`), keeping standalone `0.2.x` plugin builds free of `0.3.0` Cordis 4.2 peers under npm 10. Before DSH installs a plugin, and each time a profile starts, it checks the range against its own version, prereleases included, and refuses a release that excludes it or turns it off. `tests/dsh-host-compatibility.spec.ts` runs DSH's own check over all 19 package manifests, for the supported releases and for those no longer supported, and verifies React 18/19 peer ranges on every client plugin package. The five Strategy packages require `dsh-mnemon ^0.5.17`, whose extension SDK they use; the Documents Source requires `^0.5.40` for execution-local creation tracking, Memory Spaces and Runtime require `^0.5.19`, and Skills requires `^0.5.37`. The Providers depend on the Memory Spaces Source instead. From dsh-mnemon 1.0.0 every one of these ranges also admits `^1.0.0`, as does the Mneko Source (`^0.5.70 || ^1.0.0`).
+The manifest admits `>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0 || 0.4.0-alpha.1 || 0.4.0-rc.1 || 0.4.0-rc.2 || 0.4.1-alpha.1`. DSH 0.2.1 and later read that range from the Starter's `engines.dsh` alone; DSH 0.2.0 reads the `0.2.x` range (`>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0`) from the Starter's optional DSH peers (`dsh-app-boot` and `dsh-typert-protocol`), keeping standalone `0.2.x` plugin builds free of `0.3.0` Cordis 4.2 peers under npm 10. Before DSH installs a plugin, and each time a profile starts, it checks the range against its own version, prereleases included, and refuses a release that excludes it or turns it off. `tests/dsh-host-compatibility.spec.ts` runs DSH's own check over all 19 package manifests, for the supported releases and for those no longer supported, and verifies React 18/19 peer ranges on every client plugin package. The five Strategy packages require `dsh-mnemon ^0.5.17`, whose extension SDK they use; the Documents Source requires `^0.5.40` for execution-local creation tracking, Memory Spaces and Runtime require `^0.5.19`, and Skills requires `^0.5.37`. The Providers depend on the Memory Spaces Source instead. From dsh-mnemon 1.0.0 every one of these ranges also admits `^1.0.0`, as does the Mneko Source (`^0.5.70 || ^1.0.0`).
 
 Published DSH 0.2.2-rc.1 places tool execution into separate native/PTC executor plugins and changes `tools.execute()` to a batch API. Mnemon detects the published `setExecutor()` capability, submits one correlated call, and accepts only its matching final outcome. The Host still owns guards, pre/post policy and PTC dispatch. Automatic admission also needs the in-turn audit fix from [#541](https://github.com/omdsh-dev/dsh-mnemon/issues/541); the missing-View case in [#542](https://github.com/omdsh-dev/dsh-mnemon/issues/542) is a separate fix. This compatibility change uses published npm packages and isolated synthetic profiles; it does not change DSH source, storage formats, or the supported version range.
 
@@ -46,6 +46,12 @@ Installing for the first time? How DSH chooses the registry, and why its result 
 | `0.1.5-rc.1` to `0.1.7-alpha.1` | `0.5.16` |
 
 What those hosts needed is kept under [Older DSH hosts](#older-dsh-hosts). How each release was verified, and the earlier Headless and WebUI records that remain historical evidence, are under [Verification and evidence](#verification-and-evidence).
+
+### DSH 0.4.1-alpha.1
+
+Update Mnemon to a Starter that lists `0.4.1-alpha.1` in `engines.dsh` before updating DSH. If DSH has already disabled the Starter, update and re-enable it on the Plugins page, then restart DSH. Keep your existing data and settings.
+
+Headless defaults to PTC on this version. Mnemon follows the active tool mode and permissions. When a session ends during idle review, Mnemon treats Cordis fiber disposal as cancellation and retains receipts for completed writes.
 
 ### DSH 0.4.0 release candidates and 0.4.0-alpha.1
 
