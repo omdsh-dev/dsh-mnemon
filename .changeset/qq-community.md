@@ -2,4 +2,4 @@
 "dsh-mnemon": patch
 ---
 
-Add the Mnemon QQ group number, join link, and QR code to the English and Chinese READMEs.
+Link to the Mnemon group chats on X and QQ from both READMEs. Include the QQ group number and QR code.

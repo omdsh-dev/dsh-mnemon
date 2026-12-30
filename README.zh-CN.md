@@ -27,7 +27,8 @@
   <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/assets/webui/README.md">观看演示</a> ·
   <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/zh-CN/README.md">文档中心</a> ·
   <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/zh-CN/development/extensions.md">制作插件</a> ·
-  <a href="#社区">QQ 交流群</a>
+  <a href="#社区">QQ 交流群</a> ·
+  <a href="https://x.com/i/chat/group_join/g2138118548749000862/sSMlJ0mpX8">X 群聊</a>
 </p>
 
 ## 为什么需要 dsh-mnemon
@@ -173,7 +174,7 @@ pnpm verify:plugins
 
 ## 社区
 
-欢迎加入 Mnemon 交流群，分享 DSH Mnemon 的使用经验，交流 AI 和开源项目。我们也会在群里邀请大家试用候选版（RC）。
+欢迎加入 Mnemon 的 QQ 群或 X 群聊，分享 DSH Mnemon 的使用经验，交流 AI 和开源项目。我们也会在群里邀请大家试用候选版（RC）。
 
 <p align="center">
   <strong>QQ 群号</strong> <code>716923017</code> · <a href="https://qm.qq.com/q/9qEOOLtENU">点击加群</a>
@@ -181,6 +182,10 @@ pnpm verify:plugins
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/omdsh-dev/dsh-mnemon/main/docs/assets/community/qq-group.jpg" alt="扫码加入 Mnemon QQ 交流群（群号 716923017）" width="220" />
+</p>
+
+<p align="center">
+  <a href="https://x.com/i/chat/group_join/g2138118548749000862/sSMlJ0mpX8">申请加入 X 群聊</a>
 </p>
 
 遇到问题或有改进建议，欢迎[提交 Issue](https://github.com/omdsh-dev/dsh-mnemon/issues)，方便跟踪进展。
