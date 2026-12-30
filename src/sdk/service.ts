@@ -20,8 +20,13 @@ export interface MnemonMemoryService {
   ): () => void
 }
 
+interface MemoryServices {
+  mnemonMemory: MnemonMemoryService
+}
+
+type LegacyServices = typeof import('@deepseek-ai/cordis').Context extends { services: symbol } ? {} : MemoryServices
+
 declare module '@deepseek-ai/cordis' {
-  interface Context {
-    mnemonMemory: MnemonMemoryService
-  }
+  interface Services extends MemoryServices {}
+  interface Context extends LegacyServices {}
 }

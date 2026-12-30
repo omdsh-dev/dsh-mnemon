@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import type { Context, Plugin } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
+import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type {
   MemoryProviderCapabilities,
   MemoryProviderConfigField,
@@ -53,7 +54,7 @@ export interface MemorySpaceProviderHost {
 
 export interface MemorySpaceProviderModule<Config = undefined> {
   readonly id: string
-  readonly Config?: Plugin.Base<Config>['Config']
+  readonly Config?: StandardSchemaV1<unknown, Config> | undefined
   apply(ctx: Context, host: MemorySpaceProviderHost, config: Config): void | Promise<void>
 }
 

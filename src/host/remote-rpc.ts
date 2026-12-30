@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { bindTypertRemote, Remote } from '@deepseek-ai/dsh-typert-protocol'
+import { extendContext, hasServiceSlots, provideService } from '../core/cordis.ts'
 import type { HostRpcHandler, RpcResult } from './dsh.ts'
 import { MNEMON_REMOTE_NAMESPACE, type MNEMON_SETTINGS_CHANNEL, type MnemonRpcEndpoint } from './protocol.ts'
 
@@ -40,11 +41,18 @@ function unknownSettingsEndpoint(endpoint: string): RpcResult<unknown> {
   }
 }
 
-export class MnemonRemoteService extends TypertRemoteService {
+export class MnemonRemoteService {
+  readonly name = 'mnemonRemote'
+  readonly typertRemote = bindTypertRemote(this, this.name, { namespace: MNEMON_REMOTE_NAMESPACE })
+
   constructor(ctx: Context, private readonly handlers: MnemonRemoteHandlers) {
-    const rootKey = Symbol.for('cordis.root')
-    const root = Reflect.get(ctx, rootKey) ?? ctx.root
-    super(ctx.extend({ root, [rootKey]: root }), 'mnemonRemote', { namespace: MNEMON_REMOTE_NAMESPACE })
+    const install = (owner: Context) => provideService(owner, this.name, this)
+    if (hasServiceSlots(ctx)) {
+      ctx.plugin({ provide: [this.name], apply: install })
+    } else {
+      const root = Reflect.get(ctx, Symbol.for('cordis.root'))
+      install(root ? extendContext(ctx, { root }) : ctx)
+    }
   }
 
   @Remote('read')

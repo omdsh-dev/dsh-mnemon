@@ -1,16 +1,15 @@
-import type { Context, Plugin } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
 import type { PrivateMemorySpaceProviderHost } from './host.ts'
 import type { MemorySpaceProviderEntry } from './definitions.ts'
 export function createMemorySpaceProviderPlugin<Config>(
   entry: MemorySpaceProviderEntry<Config>,
   host: PrivateMemorySpaceProviderHost,
-): Plugin.Object<Config> {
-  const plugin: Plugin.Object<Config> = {
+) {
+  return {
+    ...(entry.module.Config === undefined ? {} : { Config: entry.module.Config }),
     name: `dsh-mnemon-provider-${entry.module.id}`,
     apply(ctx: Context, config: Config = entry.config) {
       return entry.module.apply(ctx, host.bind(entry.instanceId, entry.module.id, config), config)
     },
   }
-  if (entry.module.Config !== undefined) plugin.Config = entry.module.Config
-  return plugin
 }

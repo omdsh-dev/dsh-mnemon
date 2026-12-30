@@ -1,5 +1,11 @@
 import type { HostContextShape, HostUserMessage } from './dsh.ts'
 
+interface LoaderFiber {
+  uid?: number | null
+  isDisposed?: boolean
+  config?: unknown
+}
+
 interface LoaderEntryCandidate {
   disabled?: unknown
   options?: {
@@ -9,11 +15,7 @@ interface LoaderEntryCandidate {
     disabled?: unknown
     config?: unknown
   }
-  fiber?: {
-    uid?: number | null
-    config?: unknown
-    ctx?: { fiber?: { uid?: number | null; config?: unknown } }
-  }
+  fiber?: LoaderFiber & { ctx?: { fiber?: LoaderFiber } }
   parent?: {
     ctx?: { fiber?: { entry?: LoaderEntryCandidate } }
   }
@@ -59,7 +61,7 @@ export function isActiveMnekoMemoryInjector(ctx: Pick<HostContextShape, 'get'> |
     }
     if (ancestorDisabled) continue
     const fiber = entry.fiber?.ctx?.fiber ?? entry.fiber
-    if (fiber !== undefined && 'uid' in fiber && fiber.uid === null) continue
+    if (fiber?.isDisposed || fiber?.uid === null) continue
     const runtimeState = (entry as unknown as Record<PropertyKey, unknown>)[MNEKO_RUNTIME_STATE_SYMBOL]
       ?? (fiber as unknown as Record<PropertyKey, unknown> | undefined)?.[MNEKO_RUNTIME_STATE_SYMBOL]
     if (runtimeState !== undefined && typeof runtimeState === 'object' && runtimeState !== null) {

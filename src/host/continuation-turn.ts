@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { HostAgent, HostPreStepDecision, HostSubagentRun, HostUserMessage, ToolExecution } from './dsh.ts'
 import { createPluginMessage } from './plugin-message.ts'
-import { activationOwned, contextIsActive, isReservedChild, reservedChildId, withReservedChild, type ActivationOwnership } from './agent-compat.ts'
+import { activationOwned, assertContextLive, contextIsActive, isReservedChild, reservedChildId, withReservedChild, type ActivationOwnership } from './agent-compat.ts'
 import { ptcBindingVisible, usesPtcToolInvocation } from './tool-execution.ts'
 import type { HostToolResultObservation } from './subagent-receipts.ts'
 
@@ -159,7 +159,7 @@ export async function startWithContinuationTurns(
   start: () => Promise<HostSubagentRun>,
   options?: ContinuationTurnOptions,
 ): Promise<HostSubagentRun> {
-  parent.ctx?.fiber?.assertActive()
+  assertContextLive(parent.ctx)
   const reserved = activationOwned(host.subagents)
   const pending = Symbol('Mnemon delegated start')
   const stops: Array<() => unknown> = []

@@ -93,6 +93,27 @@ describe('Composable Memory extension SDK', () => {
     expect(() => ctx.mnemonMemory.installContributions({ sources: [source()] }, { instanceId: 'closed' })).toThrow('disposed')
   })
 
+  it('installs contributions during the service provider’s own activation', async () => {
+    const ctx = new Context()
+    const runtime = new MemoryRuntime()
+    try {
+      const owner = ctx.plugin({
+        provide: ['mnemonMemory'],
+        apply(child) {
+          child.provide('mnemonMemory', runtime.service)
+          installMemory(child, { sources: [source()] }, { instanceId: 'local' })
+        },
+      })
+      await owner
+      expect(runtime.contributionSnapshot().sources).toHaveLength(1)
+      await owner.dispose()
+      expect(runtime.contributionSnapshot().sources).toHaveLength(0)
+    } finally {
+      await ctx.fiber.dispose()
+      await runtime.dispose()
+    }
+  })
+
   it('accepts only definitions at the service boundary and validates before changing the registry', async () => {
     const { ctx, runtime } = await host()
     const release = ctx.mnemonMemory.installContributions({ sources: [source('work'), source('personal')] }, {

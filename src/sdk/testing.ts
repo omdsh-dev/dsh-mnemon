@@ -1,11 +1,12 @@
-import { Context, type Plugin } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { copyFileSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import { provideMemoryRuntime } from '../core/runtime.ts'
+import { hasServiceSlots, provideService } from '../core/cordis.ts'
+import { MemoryRuntime, provideMemoryRuntime } from '../core/runtime.ts'
 import type { MemoryGenerationHost } from '../core/generation.ts'
 import { jsonClone } from '../core/definitions.ts'
 import { DEFAULT_MEMORY_VIEW_BUDGET } from '../core/contracts/index.ts'
@@ -15,6 +16,10 @@ import type {
   MemoryPackageProvenance, MemorySourceManagementCatalog, MemorySourceManagementRequest,
   MemorySourceManagementResult, MemorySourceManifest, MemoryViewRequest,
 } from '../core/contracts/index.ts'
+
+type MemoryTestPlugin<C> = Omit<Parameters<Context['plugin']>[0], 'apply'> & {
+  apply(ctx: Context, config: C): unknown
+}
 
 export interface MemoryTestEntry<C> {
   instanceId: string
@@ -59,7 +64,8 @@ export interface MemoryTestManagementClient {
 
 export class MemoryCompositionRunner {
   readonly context = new Context()
-  readonly #runtime = provideMemoryRuntime(this.context)
+  readonly #runtime = new MemoryRuntime()
+  readonly #ready?: PromiseLike<unknown>
   readonly #generations: MemoryGenerationHost
   readonly #entryIds = new WeakMap<object, string>()
   readonly #entries = new Map<string, { dispose(): Promise<void> }>()
@@ -69,11 +75,17 @@ export class MemoryCompositionRunner {
   #closing: Promise<void> | undefined
 
   constructor(options: MemoryTestOptions = {}) {
-    this.context.provide('loader', {
-      locate: (fiber: object) => this.#entryIds.get(fiber),
-      import: (specifier: string) => import(specifier),
-      unwrapExports: (module: Record<string, unknown>) => module.default ?? module,
-    })
+    const install = (ctx: Context) => {
+      provideMemoryRuntime(ctx, this.#runtime)
+      provideService(ctx, 'loader', {
+        locate: (fiber: object) => this.#entryIds.get(fiber),
+        import: (specifier: string) => import(specifier),
+        unwrapExports: (module: Record<string, unknown>) => module.default ?? module,
+      })
+    }
+    if (hasServiceSlots(this.context)) {
+      this.#ready = this.context.plugin({ provide: ['mnemonMemory', 'loader'], apply: install })
+    } else install(this.context)
     const { sourceConfiguration, sourceCapabilities, ...selection } = options
     this.#generations = this.#runtime.attachGeneration({
       ...selection,
@@ -86,11 +98,12 @@ export class MemoryCompositionRunner {
     }).host
   }
 
-  async mount<C>(plugin: Plugin.Object<C>, entry: MemoryTestEntry<C>): Promise<() => Promise<void>> {
+  async mount<C>(plugin: MemoryTestPlugin<C>, entry: MemoryTestEntry<C>): Promise<() => Promise<void>> {
+    if (this.#ready) await this.#ready
     this.#assertOpen()
     const id = entry.instanceId.trim()
     if (id === '' || this.#entries.has(id)) throw new Error(`duplicate or empty test Entry id: ${id}`)
-    const boundPlugin: Plugin.Object<C | undefined> = {
+    const boundPlugin: MemoryTestPlugin<C | undefined> = {
       ...plugin,
       apply: (ctx: Context, config: C | undefined) => {
         this.#entryIds.set(ctx.fiber, id)
@@ -100,7 +113,7 @@ export class MemoryCompositionRunner {
     const fiber = this.context.plugin(boundPlugin, entry.config)
     this.#entries.set(id, fiber)
     try {
-      await fiber.await()
+      await fiber
       this.#assertOpen()
     } catch (error) {
       if (this.#entries.get(id) === fiber) this.#entries.delete(id)

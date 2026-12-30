@@ -31,6 +31,7 @@ import { MnemonSubagentCoordinator } from './subagent.ts'
 import { registerTools } from './tools.ts'
 import { registerMemoryWriteApproval } from './write-approval.ts'
 import { registerSubagentTokenUsage } from './subagent-token-usage.ts'
+import { extendContext } from '../core/cordis.ts'
 import { provideMemoryRuntime } from '../core/runtime.ts'
 import { MemoryPluginManagement } from './plugin-management.ts'
 import { registerViewRpc } from './view-rpc.ts'
@@ -193,7 +194,7 @@ export function apply(rawContext: unknown, rawConfig: MnemonConfig | LiveHostCon
   registerGuidance(ctx, resolved, runtime)
   ctx.inject(['connection', 'webServer'], (webContext) => {
     const connection = Context.is(webContext)
-      ? webContext.extend({ webServer: webContext.get('webServer') }).connection
+      ? extendContext(webContext, { webServer: webContext.get('webServer') }).connection
       : webContext.connection
     if (connection === undefined) return
     const versions = new VersionUpdateManager({

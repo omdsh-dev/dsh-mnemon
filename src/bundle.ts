@@ -47,7 +47,8 @@ async function starterEntries(ctx: Context, config: unknown): Promise<unknown> {
       profile: { ...manifest.dsh?.profile, bundles: bundles.filter(name => !redundant.includes(name)) },
     } })
   } catch (error) {
-    ctx.logger.warn('Cannot remove redundant Mnemon strategy bundle selections; keep the Starter bundle and deselect %s: %s', redundant.join(', '), String(error))
+    const logger = 'logger' in ctx ? ctx.logger as Pick<Console, 'warn'> : console
+    logger.warn('Cannot remove redundant Mnemon strategy bundle selections; keep the Starter bundle and deselect %s: %s', redundant.join(', '), String(error))
     return config
   }
   for (const sibling of [...owner.entry.parent.data]) {
