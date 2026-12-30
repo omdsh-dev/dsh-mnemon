@@ -1338,13 +1338,13 @@ ${workingMemory}
       const existingIdentity = regularFileIdentity(path)
       const verifiedIdentity = kind === 'memory' ? cached.memoryProjectionIdentity : cached.userProjectionIdentity
       if (existingIdentity !== undefined && existingIdentity !== 'missing' && existingIdentity === verifiedIdentity) continue
-      let current: string | undefined
+      let matches: boolean
       try {
-        current = readFileSync(path, 'utf8')
+        matches = matchesPrivateFile(path, expected)
       } catch {
-        current = undefined
+        matches = false
       }
-      if (current !== expected) this.replaceFiles([[path, expected]])
+      if (!matches) this.replaceFiles([[path, expected]])
       const nextIdentity = regularFileIdentity(path)
       const storedIdentity = nextIdentity !== undefined && nextIdentity !== 'missing' ? nextIdentity : undefined
       if (kind === 'memory') cached.memoryProjectionIdentity = storedIdentity

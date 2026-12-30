@@ -1,4 +1,4 @@
-import { existsSync, fsyncSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -573,6 +573,21 @@ describe('RuntimeMemoryController', () => {
     writeFileSync(controller.sourcePath, Buffer.alloc(bytes.length))
     expect(() => controller.contextProjection()).toThrow(/unreadable/)
     expect(readFileSync(outside)).toEqual(bytes)
+  })
+
+  it('keeps matching projections private when reopening the store (#930)', async () => {
+    const { directory, controller } = fixture()
+    await controller.mutate({ action: 'add', target: 'user', content: 'Private preference' })
+    const outside = join(directory, 'outside.md')
+    writeFileSync(outside, readFileSync(controller.userPath))
+    rmSync(controller.userPath)
+    symlinkSync(outside, controller.userPath)
+    if (process.platform !== 'win32') chmodSync(controller.memoryPath, 0o644)
+
+    new RuntimeMemoryController({ effectiveDataDir: () => directory })
+    expect(lstatSync(controller.userPath).isFile()).toBe(true)
+    expect(readFileSync(controller.userPath)).toEqual(readFileSync(outside))
+    if (process.platform !== 'win32') expect(lstatSync(controller.memoryPath).mode & 0o077).toBe(0)
   })
 
   it('repairs derived files from memories.json when a controller starts', async () => {
