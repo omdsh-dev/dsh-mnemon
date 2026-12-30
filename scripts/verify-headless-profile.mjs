@@ -148,6 +148,10 @@ try {
 
   const profilePatchPath = join(dshHome, 'profiles', 'headless', 'cordis.patch.yml')
   const profileOverrides = `
+- id: tool-registry-native
+  disabled: false
+- id: tool-registry-ptc
+  disabled: true
 - id: subprocess
   disabled: true
 - id: bash-sandbox

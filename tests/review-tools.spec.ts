@@ -65,7 +65,7 @@ describe('review tool guards', () => {
       const agent = target === 'parent' ? f.parent : child.agent
       Object.assign(agent, { ctx: { ...agent.ctx, fiber } })
       const start = vi.fn(async () => { f.publish(child.agent); return child.run })
-      await expect(startGuardedReview(f.host, f.parent, ['allowed'], start)).rejects.toThrow('cannot create effect on inactive context')
+      await expect(startGuardedReview(f.host, f.parent, ['allowed'], start)).rejects.toThrow(/^(?:cannot create effect on inactive context|fiber is not live)$/u)
       expect(start).toHaveBeenCalledTimes(target === 'parent' ? 0 : 1)
       expect(child.guards.size).toBe(0)
       expect(f.listeners.size).toBe(0)

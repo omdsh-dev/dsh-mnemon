@@ -63,6 +63,22 @@ async function fixture(provider: 'spawn' | 'fork' = 'spawn', persistWatermark = 
         const subagents = ctx.subagents as unknown as { rootOf?(agent: Agent): Agent }
         reviews.push({ id, origin: agent.session.header.origin, owner: subagents.rootOf?.(agent).id })
       }
+      if (autoReview && options.tools?.some(tool => tool.name === 'verdict')) {
+        const records = options.messages.flatMap(message => message.role === 'user'
+          ? message.content.filter(block => block.type === 'text').map(block => block.text) : []).join('\n')
+        const latest = [...records.matchAll(/<tool-call name="([^"]+)" index="(\d+)">/gu)].at(-1)
+        if (!latest || !(latest[1] === 'fixture_echo' || latest[1] === 'run_code' && records.includes('await tools.fixture_echo({})'))) {
+          throw new Error('Unexpected foreground tool in Auto review')
+        }
+        const name = 'verdict'
+        const args = JSON.stringify({ verdicts: [{ index: Number(latest[2]), risk: 'low', userApproval: 'none', outcome: 'allow' }] })
+        const id = ToolCallId(`fixture-verdict-${modelCalls.length}`)
+        yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+        yield { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: args }
+        yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: args } }
+        yield { type: 'finish', reason: { kind: 'tool-calls' } }
+        return
+      }
       const reviewBlock = autoReview
         ? options.messages.find(message => message.role === 'user')?.content.find(block => block.type === 'text' && block.text.startsWith('ENVIRONMENT\n'))
         : undefined
@@ -147,7 +163,7 @@ async function fixture(provider: 'spawn' | 'fork' = 'spawn', persistWatermark = 
   if (autoReview) {
     // Use the published Auto reviewer and real durable call history. Only its
     // preset selection and risk-model output are deterministic local fixtures.
-    ctx.provide('permissionPresets', { current: () => preset, set: () => { preset = 'danger-full-access' }, registerAuto: () => () => undefined })
+    ctx.provide('permissionPresets', { names: ['workspace-write', 'danger-full-access'], current: () => preset, set: () => { preset = 'danger-full-access' }, registerAuto: () => () => undefined })
     ctx.provide('approval', { overrideOf: () => 'never' })
     await ctx.plugin(await import(requireDsh.resolve('@deepseek-ai/dsh-experimental-auto-review')))
   }

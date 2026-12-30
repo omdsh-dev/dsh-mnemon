@@ -6,7 +6,7 @@ Starter 固定经过测试的官方插件组合。下表记录验证范围，不
 
 | 组件 | 基线 | 已验证的范围 |
 |---|---|---|
-| DSH 0.4.0 预览 CI 宿主 | `0.4.0-alpha.1`、`0.4.0-rc.1`、`0.4.0-rc.2` | 在 Node 24 上验证宿主回归、打包安装、Headless 及 Web 标准和 PTC 会话。 |
+| DSH 0.4.x 预览 CI 宿主 | `0.4.0-alpha.1`、`0.4.0-rc.1`、`0.4.0-rc.2`、`0.4.1-alpha.1` | 在 Node 24 上验证宿主回归、打包安装、Headless 及 Web 标准和 PTC 会话。 |
 | DSH 0.3.0 RC5 | `0.3.0-rc.5` | 在 Node 24 上运行已安装宿主回归。 |
 | DSH 0.3.0 预览 CI 宿主 | `0.3.0-alpha.1`、`0.3.0-rc.4` | 已在 Node 24 上验证已安装宿主回归、打包 Starter 激活、Headless、Web（standard 与 PTC）及实时 WebUI。DSH 0.3.0 要求 Node `^24.22.3 \|\| >=26.13.1`。 |
 | DSH 0.2.2 CI 宿主 | `0.2.2-rc.1`、`0.2.2-rc.2`、`0.2.2-rc.5` | 已安装宿主测试使用 Node 24.22.2，DSH 0.2.2 要求 Node >=24.9.0。 |
@@ -23,7 +23,7 @@ Starter 固定经过测试的官方插件组合。下表记录验证范围，不
 
 DSH 0.2.1-rc.3 及之后的目标版本会联网获取官方 API Key 的模型目录。任务 Agent 模型选择列表为该 Provider 保留最多六秒，覆盖 DSH 默认的五秒请求预算；其他 Provider 仍为三秒。此调整仅影响目录加载，不改变模型选择、推理超时或已保存配置。
 
-清单允许安装 `>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0 || 0.4.0-alpha.1 || 0.4.0-rc.1 || 0.4.0-rc.2`。DSH 0.2.1 及之后版本单独从 Starter 的 `engines.dsh` 读取这个范围；DSH 0.2.0 从 Starter 的可选 DSH peer（`dsh-app-boot` 与 `dsh-typert-protocol`）读取 `0.2.x` 范围（`>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0`），避免独立 `0.2.x` 插件在 npm 10 下拉入 `0.3.0` 的 Cordis 4.2 peer。DSH 在安装插件前，以及每次启动 profile 时，都会用自身版本检查这个范围，预发布版本也参与比较；不包含当前 DSH 的版本会被拒绝安装或停用。`tests/dsh-host-compatibility.spec.ts` 对全部 19 个包的清单执行 DSH 自己的检查，既覆盖受支持的版本，也覆盖已不再支持的版本，并校验全部客户端插件包对 React 18/19 的 peer 声明。五个 Strategy 包使用新的扩展 SDK，要求 `dsh-mnemon ^0.5.17`；Documents Source 要求 `^0.5.40`，以使用执行内创建记录；Memory Spaces 与 Runtime 要求 `^0.5.19`，Skills 要求 `^0.5.37`；Provider 则依赖记忆空间 Source。自 dsh-mnemon 1.0.0 起，上述范围均同时接受 `^1.0.0`，Mneko Source 为 `^0.5.70 || ^1.0.0`。
+清单允许安装 `>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0 || 0.4.0-alpha.1 || 0.4.0-rc.1 || 0.4.0-rc.2 || 0.4.1-alpha.1`。DSH 0.2.1 及之后版本单独从 Starter 的 `engines.dsh` 读取这个范围；DSH 0.2.0 从 Starter 的可选 DSH peer（`dsh-app-boot` 与 `dsh-typert-protocol`）读取 `0.2.x` 范围（`>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0`），避免独立 `0.2.x` 插件在 npm 10 下拉入 `0.3.0` 的 Cordis 4.2 peer。DSH 在安装插件前，以及每次启动 profile 时，都会用自身版本检查这个范围，预发布版本也参与比较；不包含当前 DSH 的版本会被拒绝安装或停用。`tests/dsh-host-compatibility.spec.ts` 对全部 19 个包的清单执行 DSH 自己的检查，既覆盖受支持的版本，也覆盖已不再支持的版本，并校验全部客户端插件包对 React 18/19 的 peer 声明。五个 Strategy 包使用新的扩展 SDK，要求 `dsh-mnemon ^0.5.17`；Documents Source 要求 `^0.5.40`，以使用执行内创建记录；Memory Spaces 与 Runtime 要求 `^0.5.19`，Skills 要求 `^0.5.37`；Provider 则依赖记忆空间 Source。自 dsh-mnemon 1.0.0 起，上述范围均同时接受 `^1.0.0`，Mneko Source 为 `^0.5.70 || ^1.0.0`。
 
 官方 DSH 0.2.2-rc.1 将工具执行拆为独立的 native/PTC executor 插件，并将 `tools.execute()` 改为批量 API。Mnemon 根据已发布的 `setExecutor()` 能力提交一次关联调用，只接受调用 ID 匹配的最终结果。Host 仍负责 guard、执行前后策略及 PTC 调度。自动准入还依赖 [#541](https://github.com/omdsh-dev/dsh-mnemon/issues/541) 的轮内审计修复；[#542](https://github.com/omdsh-dev/dsh-mnemon/issues/542) 的 View 缺失问题独立修复。本次兼容适配使用已发布 npm 包和隔离的合成 profile，不修改 DSH 源码、存储格式或支持版本范围。
 
@@ -46,6 +46,12 @@ Git 同步保留原有设置与载荷格式。保存的默认提交者组合现�
 | `0.1.5-rc.1` 至 `0.1.7-alpha.1` | `0.5.16` |
 
 这些宿主需要的内容保留在[旧版 DSH 宿主](#旧版-dsh-宿主)。各版本如何验证，以及仅保留为历史证据的较早 Headless 和 WebUI 记录，见[验证与证据](#验证与证据)。
+
+### DSH 0.4.1-alpha.1
+
+升级 DSH 前，请先将 Mnemon 更新到 `engines.dsh` 包含 `0.4.1-alpha.1` 的版本。如果 DSH 已停用插件，请在插件页更新并重新启用 Starter，再重启 DSH。原有数据和设置无需迁移。
+
+此版本的 Headless 默认使用 PTC。Mnemon 沿用会话的工具模式和权限。会话在空闲复盘期间结束时，Mnemon 将 Cordis 上下文销毁视为取消，并保留已完成写入的回执。
 
 ### DSH 0.4.0 候选版本与 0.4.0-alpha.1
 

@@ -161,6 +161,12 @@ describe('Cordis context lifetime compatibility', () => {
     const inactive = Object.assign(new Error('localized'), { code: 'INACTIVE_EFFECT' })
     expect(isInactiveContextError(new Error('Review interrupted', { cause: inactive }))).toBe(true)
     expect(isInactiveContextError(new Error('cannot create effect on inactive context'))).toBe(true)
+    for (const code of ['NOT_LIVE', 'DISPOSED']) {
+      const fiberError = Object.assign(new Error('localized'), { name: 'FiberError', code })
+      expect(contextIsActive({ fiber: { assertActive() { throw new Error('Interrupted', { cause: fiberError }) } } })).toBe(false)
+      const providerError = Object.assign(new Error('Provider offline'), { code })
+      expect(() => contextIsActive({ fiber: { assertActive() { throw providerError } } })).toThrow(providerError)
+    }
     const unrelated = new Error('Provider mentioned an inactive context')
     Object.assign(unrelated, { cause: unrelated })
     expect(isInactiveContextError(unrelated)).toBe(false)
