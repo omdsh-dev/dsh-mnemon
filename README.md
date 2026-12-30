@@ -27,7 +27,7 @@
   <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/en/README.md">Documentation</a> ·
   <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/en/development/extensions.md">Build a plugin</a> ·
   <a href="https://x.com/i/chat/group_join/g2138118548749000862/sSMlJ0mpX8">X&nbsp;group&nbsp;chat</a> ·
-  <a href="#community">QQ&nbsp;group&nbsp;(中文)</a>
+  <a href="#community">QQ&nbsp;&amp;&nbsp;WeChat&nbsp;(中文)</a>
 </p>
 
 ## Why dsh-mnemon
@@ -173,19 +173,22 @@ Use Node.js `^22.19.0 || >=24.0.0` and pnpm. `node scripts/serve-e2e.mjs` starts
 
 ## Community
 
-Join the Mnemon community on X or QQ to share DSH Mnemon tips, discuss AI and open source projects, and try release candidates.
+Join the Mnemon community on X, QQ, or WeChat to share DSH Mnemon tips, discuss AI and open source projects, and try release candidates.
 
 <p align="center">
   <a href="https://x.com/i/chat/group_join/g2138118548749000862/sSMlJ0mpX8">Request to join the X group chat</a>
 </p>
 
 <p align="center">
-  <strong>QQ group (中文)</strong> <code>716923017</code> · <a href="https://qm.qq.com/q/9qEOOLtENU">Join on QQ</a>
+  <strong>QQ group (中文)</strong> <code>716923017</code> · <a href="https://qm.qq.com/q/wan4mBrRRu">Join on QQ</a>
 </p>
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/omdsh-dev/dsh-mnemon/main/docs/assets/community/qq-group.jpg" alt="Scan to join the Mnemon QQ group (716923017)" width="220" />
+  <img src="https://raw.githubusercontent.com/omdsh-dev/dsh-mnemon/main/docs/assets/community/wechat-group.jpg" alt="Scan in WeChat to join Mnemon Group" width="265" />
 </p>
+
+<p align="center">The WeChat QR code expires on January 6, 2027. After that, join us on X or QQ.</p>
 
 For bug reports and suggestions, [open an issue](https://github.com/omdsh-dev/dsh-mnemon/issues) so we can track progress.
 
