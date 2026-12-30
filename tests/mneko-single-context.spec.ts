@@ -40,6 +40,10 @@ describe('Mneko single-context coordination & zero-View Source isolation', () =>
       { disabled: false, options: { id: 'mneko', name: 'dsh-mneko', disabled: false }, fiber: { uid: 42 } },
     ]))).toBe(true)
 
+    expect(isActiveMnekoMemoryInjector(loaderWith([
+      { disabled: false, options: { name: 'dsh-mneko' }, fiber: { id: 42, isDisposed: true } },
+    ]))).toBe(false)
+
     // Enabled dsh-mneko inside a disabled ancestor group
     expect(isActiveMnekoMemoryInjector(loaderWith([
       {

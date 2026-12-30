@@ -1,17 +1,16 @@
+import { provideService, type ServiceContext } from './cordis.ts'
 import { prepareMemoryContributions, type MemoryContributionSnapshot } from './contributions.ts'
 import { MemoryGenerationHost } from './generation.ts'
 import type { CompileMemoryGenerationOptions } from './composition.ts'
 import { MemoryContributionRegistry, type MemoryContributionInstall, type MemoryContributionListener } from './registry.ts'
 import type { MnemonMemoryService } from '../sdk/service.ts'
 
-interface MemoryCoreContext {
-  provide(name: string, service: MnemonMemoryService): unknown
+type MemoryCoreContext = ServiceContext<MnemonMemoryService> & {
   effect(factory: () => () => Promise<void>, label?: string): unknown
 }
 
-export function provideMemoryRuntime(context: MemoryCoreContext): MemoryRuntime {
-  const runtime = new MemoryRuntime()
-  context.provide('mnemonMemory', runtime.service)
+export function provideMemoryRuntime(context: MemoryCoreContext, runtime = new MemoryRuntime()): MemoryRuntime {
+  provideService(context, 'mnemonMemory', runtime.service)
   context.effect(() => () => runtime.dispose(), 'dsh-mnemon.core()')
   return runtime
 }

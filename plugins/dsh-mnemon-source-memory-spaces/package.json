@@ -55,7 +55,8 @@
     "verify": "pnpm typecheck && pnpm test && pnpm build"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "^3.18.4"
+    "@deepseek-ai/schemastery": "^3.18.4",
+    "@standard-schema/spec": "^1.1.0"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1 || >=4.2.0-alpha.1 <5.0.0-0",

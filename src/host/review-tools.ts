@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { HostAgent, HostAgentContext, HostPreStepDecision, HostSubagentRun, ToolExecution } from './dsh.ts'
 import type { MemoryToolName } from './protocol.ts'
-import { activationOwned, isReservedChild, reservedChildId, withReservedChild, type ActivationOwnership } from './agent-compat.ts'
+import { activationOwned, assertContextLive, isReservedChild, reservedChildId, withReservedChild, type ActivationOwnership } from './agent-compat.ts'
 
 export interface ReviewToolHost {
   agents?: { isOwnedBy?(id: string, parent: HostAgent): boolean; get?(id: string): HostAgent | undefined }
@@ -246,7 +246,7 @@ export async function startGuardedChild(
   guard: (execution: ToolExecution) => string | undefined,
   options: GuardedChildOptions,
 ): Promise<HostSubagentRun> {
-  parent.ctx?.fiber?.assertActive()
+  assertContextLive(parent.ctx)
   const { purpose, published, configure } = options
   const agents = host.agents
   const reserved = activationOwned(host.subagents)
@@ -264,8 +264,8 @@ export async function startGuardedChild(
     if (startingChild.getStore() !== pending) return
     if (reserved ? agent.id !== expectedChildId || !isReservedChild(agents, parent, agent) : !agents!.isOwnedBy!(agent.id, parent)) return
     try {
-      parent.ctx?.fiber?.assertActive()
-      agent.ctx?.fiber?.assertActive()
+      assertContextLive(parent.ctx)
+      assertContextLive(agent.ctx)
       const tools = agent.ctx?.tools
       if (typeof tools?.guard !== 'function') {
         if (options.optional === true && !reserved) return

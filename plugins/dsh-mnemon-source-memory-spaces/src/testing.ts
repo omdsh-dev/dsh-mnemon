@@ -1,6 +1,6 @@
 import type { MemorySpace, MemoryProviderConnection, MemoryProviderDescriptor } from './contracts.ts'
 import { MemoryProviderCatalog } from './providers/catalog.ts'
-import { Context, type Plugin } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { MemorySpaceAuthority, MemoryProviderAdapter, MemoryProviderAdapterFactoryContext } from './providers/adapter.ts'
 import { deepFreeze, type MemorySpaceProviderManifest, type MemorySpaceProviderModule } from './providers/definitions.ts'
 import { PrivateMemorySpaceProviderHost } from './providers/host.ts'
@@ -22,10 +22,9 @@ export async function mountMemorySpaceProvider<C>(
   const host = new PrivateMemorySpaceProviderHost(options.sourceInstanceId ?? 'test-memory-spaces')
   const instanceId = options.instanceId ?? module.id
   const plugin = createMemorySpaceProviderPlugin({ instanceId, module, config: options.config }, host)
-  const bound: Plugin.Object<C | undefined> = { ...plugin, apply: (ctx, config) => plugin.apply(ctx, config as C) }
-  const child = context.plugin(bound, options.config)
+  const child = context.plugin(plugin, options.config)
   try {
-    await child.await()
+    await child
     if (!host.has(instanceId)) throw new Error(`Memory Space Provider child did not install a definition: ${instanceId}`)
     const snapshot = host.snapshot()
     const adapters = new Set<MemoryProviderAdapter>()

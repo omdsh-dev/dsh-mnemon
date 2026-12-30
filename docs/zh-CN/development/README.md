@@ -13,6 +13,8 @@ DSH_HOST_ROOT=<目录>/lib/node_modules/@deepseek-ai/dsh pnpm run test:installed
 
 此时所有 `@deepseek-ai/*` 导入（包括子路径）都从该安装解析（`scripts/installed-dsh.config.ts`），真实宿主测试通过 `tests/helpers/installed-dsh.ts` 组合它。与 `pnpm run test` 一样，先完成构建。两个版本的差异见[兼容性说明](../reference/compatibility.md#dsh-020-与-021)。只有 DSH 0.2.1 才有的行为，其测试通过该辅助模块的 `dsh021` 在 0.2.0 上跳过，例如 `tests/task-agent-cwd-host.spec.ts`（工作区文件夹已不存在时的任务 Agent）与 `tests/resumed-memory-task-host.spec.ts`（会话恢复已结束的记忆任务）。
 
+`tests/cordis-compat.spec.ts` 使用上游开发依赖 `cordis@4.0.0-rc.17` 检查服务归属、SDK 注册与记忆空间 Provider 的清理。运行时仍由 DSH 提供 `@deepseek-ai/cordis`。这组组件测试不扩大 DSH 支持范围。
+
 DSH 的 UI primitives 在制品中导入 Markdown/高亮依赖，但其已发布 manifest 将这些包列为开发依赖。Root、四个 Source 与外部消费者显式声明完整依赖族，使独立 Client 测试可执行；Host 制品仍使用 DSH 提供的 UI 模块。测试同步使用公开的异步 Agent 工厂及持久化 `assistant/message` 事件。
 
 ```sh

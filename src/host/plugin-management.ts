@@ -36,7 +36,9 @@ import { preferences, resolveLoaderAnchor, schema, withMainStrategy } from './co
 
 export interface MemoryPluginLoaderFiber {
   uid?: number | null
-  state?: number
+  state?: number | string
+  isReady?: boolean
+  component?: unknown
   config?: unknown
   ctx?: { fiber?: MemoryPluginLoaderFiber }
   runtime?: { callback?: unknown }
@@ -92,6 +94,7 @@ const safeHash = (value: unknown): string | undefined => {
 }
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 const unwrapFiber = (fiber: MemoryPluginLoaderFiber | undefined): MemoryPluginLoaderFiber | undefined => fiber?.ctx?.fiber ?? fiber
+const waitForFiber = (fiber?: MemoryPluginLoaderFiber) => fiber?.await ? fiber.await() : Promise.resolve(fiber)
 const isPlainConfig = (value: unknown): value is Record<string, MemoryJsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -269,7 +272,9 @@ export class MemoryPluginManagement {
     if (entry.options.group || !PACKAGE.test(entry.options.name) || entry.disabled) return false
     if (!onlyConfigRemoved(entry.options, legacy) || !isPlainConfig(legacy.config)) return false
     const fiber = unwrapFiber(entry.fiber)
-    if (fiber === undefined || fiber.uid === undefined || fiber.uid === null || fiber.state !== 2) return false
+    if (fiber === undefined) return false
+    const ready = fiber.isReady ?? (fiber.uid != null && fiber.state === 2)
+    if (!ready) return false
     const applied = this.appliedConfigs.get(fiber)
     const legacyHash = safeHash(legacy.config)
     if (applied === undefined || applied.entryId !== entry.id || legacyHash === undefined || applied.rawHash !== legacyHash) return false
@@ -342,7 +347,7 @@ export class MemoryPluginManagement {
     for (const entry of loader.entries()) {
       if (entry.options.group || !PACKAGE.test(entry.options.name)) continue
       try {
-        let module = entry.fiber?.runtime?.callback as MemoryPluginModule | undefined
+        let module = (entry.fiber?.component ?? entry.fiber?.runtime?.callback) as MemoryPluginModule | undefined
         if (!module?.memoryPlugin && !module?.memoryStrategyConfiguration) module = await entry.parent.tree.import(entry.options.name) as MemoryPluginModule
         const editor = module?.memoryStrategyConfiguration === undefined ? undefined : readMemoryStrategyConfiguration(module.memoryStrategyConfiguration)
         const registeredDescriptor = snapshot.plugins?.find(plugin => plugin.provenance.entryId === entry.id)?.descriptor
@@ -643,7 +648,7 @@ export class MemoryPluginManagement {
         const desiredConfig = item.editor === undefined ? {} : configuration(item.editor, desired.config)
         const actual = { enabled: !item.entry.disabled, config: item.editor === undefined ? {} : configuration(item.editor, item.entry.options.config) }
         if (desired.enabled && !item.entry.disabled && item.entry.fiber !== undefined && contributionRoles(this.engine.contributionSnapshot(), item.entry.id).length === 0) {
-          await item.entry.fiber.await?.().catch(() => {})
+          await waitForFiber(item.entry.fiber).catch(() => {})
         }
         const active = contributionRoles(this.engine.contributionSnapshot(), item.entry.id).length > 0
         if (hash({ enabled: desired.enabled, config: desiredConfig }) === hash(actual) && active === desired.enabled) {
@@ -656,7 +661,7 @@ export class MemoryPluginManagement {
         await item.entry.update(item.editor === undefined
           ? { disabled: !desired.enabled }
           : { disabled: !desired.enabled, config: clone(desired.config) })
-        await item.entry.fiber?.await?.()
+        await waitForFiber(item.entry.fiber)
         const registered = contributionRoles(this.engine.contributionSnapshot(), item.entry.id).length > 0
         if (item.entry.disabled === desired.enabled || registered !== desired.enabled) throw new Error('Cordis did not register the requested memory plugin state: ' + item.entry.id)
         if (desired.enabled && item.editor !== undefined) this.recordAppliedConfig(item.entry, desired.config)
@@ -695,7 +700,7 @@ export class MemoryPluginManagement {
               await entry.update(before.item.editor === undefined
                 ? { disabled: before.disabled }
                 : { disabled: before.disabled, config: before.config })
-              await entry.fiber?.await?.()
+              await waitForFiber(entry.fiber)
               if (!entry.disabled !== before.enabled || (contributionRoles(this.engine.contributionSnapshot(), entry.id).length > 0) !== before.active) throw new Error('Cordis did not restore the previous memory plugin state: ' + entry.id)
               const fiber = unwrapFiber(entry.fiber)
               if (fiber !== undefined) {

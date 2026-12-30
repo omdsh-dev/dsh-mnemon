@@ -161,7 +161,7 @@ export interface HostToolExecutionInput {
 }
 
 export interface HostAgentContext {
-  readonly fiber?: { assertActive(): void }
+  readonly fiber?: { assertLive(): void } | { assertActive(): void }
   tools?: {
     execute?(input: HostToolExecutionInput): Promise<{ isError: boolean }>
     setExecutor?(executor: unknown): unknown

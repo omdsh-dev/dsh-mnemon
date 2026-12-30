@@ -15,8 +15,15 @@ export function isInactiveContextError(error: unknown): boolean {
   return false
 }
 
+export function assertContextLive(ctx: Pick<HostAgentContext, 'fiber'> | undefined): void {
+  const fiber = ctx?.fiber
+  if (!fiber) return
+  if ('assertLive' in fiber) fiber.assertLive()
+  else fiber.assertActive()
+}
+
 export function contextIsActive(ctx: Pick<HostAgentContext, 'fiber'> | undefined): boolean {
-  try { ctx?.fiber?.assertActive(); return true } catch (error) {
+  try { assertContextLive(ctx); return true } catch (error) {
     if (isInactiveContextError(error)) return false
     throw error
   }
@@ -26,18 +33,26 @@ export interface ActivationOwnership {
   rootOf?(agent: HostAgent): HostAgent
 }
 
+const components = Symbol.for('cordis.components')
+
 export interface ProviderConfigurationHost {
+  [components]?: { fibers(): Iterable<{ readonly config?: unknown; readonly isReady?: boolean }> }
   registry?: { values(): Iterable<{ fibers: Iterable<{ readonly effectiveConfig?: unknown }> }> }
 }
 
 export function configuredProviderNames(host: ProviderConfigurationHost | undefined): string[] {
   const names = new Set<string>()
-  for (const runtime of host?.registry?.values() ?? []) {
-    for (const fiber of runtime.fibers) {
-      const config = fiber.effectiveConfig
-      if (config && typeof config === 'object' && 'providerName' in config && typeof config.providerName === 'string') {
-        names.add(config.providerName)
-      }
+  const collect = (config: unknown) => {
+    if (config && typeof config === 'object' && 'providerName' in config && typeof config.providerName === 'string') {
+      names.add(config.providerName)
+    }
+  }
+  const registry = host?.[components]
+  if (registry) {
+    for (const fiber of registry.fibers()) if (fiber.isReady) collect(fiber.config)
+  } else {
+    for (const runtime of host?.registry?.values() ?? []) {
+      for (const fiber of runtime.fibers) collect(fiber.effectiveConfig)
     }
   }
   return [...names]

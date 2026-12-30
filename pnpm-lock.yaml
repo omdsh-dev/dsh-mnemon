@@ -216,6 +216,9 @@ importers:
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
+      cordis:
+        specifier: 4.0.0-rc.17
+        version: 4.0.0-rc.17
       diff:
         specifier: ^9.0.0
         version: 9.0.0
@@ -619,6 +622,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: ^3.18.4
         version: 3.18.5
+      '@standard-schema/spec':
+        specifier: ^1.1.0
+        version: 1.1.0
     devDependencies:
       '@deepseek-ai/dsh-client-store':
         specifier: 0.2.1-rc.5
@@ -5369,9 +5375,30 @@ packages:
     resolution: {integrity: sha512-yki5XnKuf750l50uGTllt6kKILY4nQ1eNIQatoXEByZ5dWgnKqbnqmTrBE5B4N7lrMJKQ2ytWMiTO2o0v6Ew/w==}
     engines: {node: '>= 0.6'}
 
+  cordis@4.0.0-rc.17:
+    resolution: {integrity: sha512-NMou5Lz31dbJHonVU6ohycpXijNRFwlFZRFRpX3JoDoDHykDQIKJwnazMv7uGCV+dpHqvgZ5zdRkCiIau8dMRQ==}
+    hasBin: true
+    peerDependencies:
+      '@cordisjs/fs': ^2.0.0-rc.4
+      '@cordisjs/fs-node': ^1.0.0-rc.2
+      '@cordisjs/include': ^2.0.0-rc.4
+      '@cordisjs/spec': ^1.0.0-rc.2
+    peerDependenciesMeta:
+      '@cordisjs/fs':
+        optional: true
+      '@cordisjs/fs-node':
+        optional: true
+      '@cordisjs/include':
+        optional: true
+      '@cordisjs/spec':
+        optional: true
+
   cors@2.8.6:
     resolution: {integrity: sha512-tJtZBBHA6vjIAaF6EnIaq6laBBP9aq/Y3ouVJjEfoHbRBcHBAHYcMh/w8LDrk2PvIMMq8gmopa5D4V8RmbrxGw==}
     engines: {node: '>= 0.10'}
+
+  cosmokit@1.8.1:
+    resolution: {integrity: sha512-PDBv4l90xZKrUsZ0vtoycgZpO/j4iFsqJXrAxsyBDsnQRI7ZMJXIjgDJsKNjd5L8jnVnnlrDCdhkFbTncgCVjQ==}
 
   cross-spawn@7.0.6:
     resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
@@ -12213,11 +12240,18 @@ snapshots:
   cookie@0.7.2:
     optional: true
 
+  cordis@4.0.0-rc.17:
+    dependencies:
+      '@standard-schema/spec': 1.1.0
+      cosmokit: 1.8.1
+
   cors@2.8.6:
     dependencies:
       object-assign: 4.1.1
       vary: 1.1.2
     optional: true
+
+  cosmokit@1.8.1: {}
 
   cross-spawn@7.0.6:
     dependencies:

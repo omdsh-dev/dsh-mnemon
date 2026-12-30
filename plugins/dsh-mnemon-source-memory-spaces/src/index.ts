@@ -40,10 +40,14 @@ interface LoaderLike {
   unwrapExports(module: unknown): unknown
 }
 
+function lookup<T>(ctx: { get(name: string, strict?: boolean): unknown }, name: string): T | undefined {
+  return ctx.get(name, false) as T | undefined
+}
+
 function sourceInstanceId(ctx: Context, explicit?: string): string {
   const configured = explicit?.trim()
   if (configured !== undefined && configured !== '') return configured
-  const loader = ctx.get('loader', false) as LoaderLike | undefined
+  const loader = lookup<LoaderLike>(ctx, 'loader')
   const located = loader?.locate(ctx.fiber)?.trim()
   if (located !== undefined && located !== '') return located
   throw new Error('Memory Spaces requires a stable Loader Entry id; pass instanceId for a direct mount')
@@ -73,7 +77,7 @@ export async function resolveMemorySpaceProviderEntries(
   declarations: readonly (string | MemorySpaceProviderDeclaration)[],
 ): Promise<MemorySpaceProviderEntry[]> {
   if (declarations.length === 0) throw new Error('Memory Spaces requires at least one explicit Provider child')
-  const loader = ctx.get('loader', false) as LoaderLike | undefined
+  const loader = lookup<LoaderLike>(ctx, 'loader')
   const entries: MemorySpaceProviderEntry[] = []
   const instanceIds = new Set<string>()
   for (const declaration of declarations) {
@@ -105,13 +109,13 @@ export async function installMemorySpaces(
   const children: Array<ReturnType<typeof ctx.plugin>> = []
   try {
     for (const entry of entries) children.push(ctx.plugin(createMemorySpaceProviderPlugin(entry, privateHost), entry.config))
-    await Promise.all(children.map(child => child.await()))
+    await Promise.all(children)
     for (const entry of entries) {
       if (!privateHost.has(entry.instanceId)) throw new Error(`Memory Space Provider child did not install a definition: ${entry.instanceId}`)
     }
     const snapshot = privateHost.snapshot()
     installMemory(ctx, { plugin: memoryPlugin, sources: [createMemorySpacesSource(snapshot, options.config, async reference => {
-      const credentials = ctx.get('credentials', false) as { readRecord(key: string): Promise<unknown> } | undefined
+      const credentials = lookup<{ readRecord(key: string): Promise<unknown> }>(ctx, 'credentials')
       if (credentials === undefined) throw new Error('DSH credentials service is unavailable')
       return credentials.readRecord(reference)
     })] }, {
@@ -125,7 +129,7 @@ export async function installMemorySpaces(
 }
 
 function isMarketClientShim(ctx: Context): boolean {
-  const loader = ctx.get('loader', false) as LoaderLike | undefined
+  const loader = lookup<LoaderLike>(ctx, 'loader')
   return /(?:^|:)mkt-client-[^:]*$/u.test(loader?.locate(ctx.fiber)?.trim() ?? '')
 }
 
