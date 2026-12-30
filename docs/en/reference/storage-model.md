@@ -127,6 +127,10 @@ pinned (optional)
 
 `USER.md` and `MEMORY.md` are deterministic derived files of the complete store. Each item is normalized to one line, and items are separated by a line containing only `§`; `§` is a reserved character. During startup and prompt assembly, the control layer repairs missing or manually modified projections from the JSON source. Branch filtering applies only to the prompt projection, never to these files.
 
+Writes flush staged files before replacing the originals and commit `memories.json` last. The first memory change creates a local `.memories.recovery.json` copy that tracks the same generation, including corrections and deletions. It contains private data and stays out of shared Packs. Reopening a healthy store does not rewrite these files.
+
+After a power loss leaves a zero-filled file or a truncated prefix, Runtime checks the recovery copy against the local Markdown projections and preserves the damaged bytes in `memories.json.corrupt-<id>` before restoring. An older empty store without a recovery copy can be rebuilt only if the file is all zeros, its size matches an empty store and the projections are empty. If records disagree, the version is unknown or an entry is invalid, keep the entire `runtime/` directory, restore `memories.json` from a trusted backup and restart. Markdown lacks full branch and pin metadata.
+
 The Runtime Source adds a metadata line before an entry only when it has non-default annotations in the model-facing snapshot:
 
 ```text
