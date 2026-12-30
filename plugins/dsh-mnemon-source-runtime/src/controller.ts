@@ -2,6 +2,7 @@ import {
   closeSync,
   constants,
   existsSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -15,6 +16,7 @@ import {
 import type { BigIntStats } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import {
   MAX_RUNTIME_MEMORY_LIMIT_BYTES,
 } from './defaults.ts'
@@ -117,11 +119,45 @@ interface IndexedCompactionCandidate {
   key: string
 }
 
+function parseRuntimeFile(parsed: unknown): RuntimeMemoryFile {
+  if (!isRecord(parsed) || parsed.version !== RUNTIME_MEMORY_VERSION || !Array.isArray(parsed.entries)) {
+    throw new Error(`runtime memories.json must use version ${RUNTIME_MEMORY_VERSION}`)
+  }
+  const entries = parsed.entries.map(parseEntry)
+  if (entries.some(entry => entry === undefined)) throw new Error('runtime memories.json contains an invalid entry')
+  return { version: RUNTIME_MEMORY_VERSION, entries: collapseDuplicateEntries(entries as RuntimeMemoryEntry[]) }
+}
+
+function serializeSource(file: RuntimeMemoryFile): string {
+  return `${JSON.stringify(file, null, 2)}\n`
+}
+
+function matchesPrivateFile(path: string, expected: string): boolean {
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  return stat?.isFile() === true && stat.nlink === 1 && (process.platform === 'win32' || (stat.mode & 0o077) === 0)
+    && readFileSync(path, 'utf8') === expected
+}
+
+function writeDurably(files: Array<[string, string | Buffer]>): void {
+  const descriptors: number[] = []
+  try {
+    for (const [path, content] of files) {
+      const descriptor = openSync(path, 'wx', 0o600)
+      descriptors.push(descriptor)
+      writeFileSync(descriptor, content)
+    }
+    for (const descriptor of descriptors) fsyncSync(descriptor)
+  } finally {
+    for (const descriptor of descriptors) closeSync(descriptor)
+  }
+}
+
 function appendWithoutLinks(path: string, text: string): void {
   const descriptor = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0), 0o600)
   try {
     const bytes = Buffer.from(text, 'utf8')
     for (let offset = 0; offset < bytes.length;) offset += writeSync(descriptor, bytes, offset, bytes.length - offset)
+    fsyncSync(descriptor)
   } finally { closeSync(descriptor) }
 }
 
@@ -638,6 +674,8 @@ export class RuntimeMemoryController {
 
   private queue: Promise<unknown> = Promise.resolve()
   private readonly localUserPath: string
+  private readonly recoveryPath: string
+  private lockHeld = false
   private readonly userController: RuntimeMemoryController | undefined
   private sourceCache: CachedRuntimeSource | undefined
   private combinedCache: CombinedRuntimeSource | undefined
@@ -656,6 +694,7 @@ export class RuntimeMemoryController {
     this.limits = { memory: limits.memory, user: limits.user }
     this.directory = join(runner.effectiveDataDir(), RUNTIME_DIRECTORY)
     this.sourcePath = join(this.directory, RUNTIME_MEMORIES_FILE)
+    this.recoveryPath = join(this.directory, '.memories.recovery.json')
     this.memoryPath = join(this.directory, RUNTIME_PROJECTION_FILES.memory)
     this.localUserPath = join(this.directory, RUNTIME_PROJECTION_FILES.user)
     this.lockPath = join(this.directory, RUNTIME_LOCK_FILE)
@@ -1096,8 +1135,14 @@ ${workingMemory}
   private initialize(): void {
     mkdirSync(this.directory, { recursive: true, mode: 0o700 })
     this.withLock(() => {
-      const file = this.readSource()
-      this.persist(file)
+      const cached = this.readCachedSource()
+      const json = serializeSource(cached.file)
+      const hasRecovery = existsSync(this.recoveryPath)
+      if (matchesPrivateFile(this.sourcePath, json) && (!hasRecovery || matchesPrivateFile(this.recoveryPath, json))) {
+        this.repairProjections(cached)
+      } else {
+        this.persist(cached.file, hasRecovery)
+      }
     })
   }
 
@@ -1206,37 +1251,71 @@ ${workingMemory}
 
   private parseSourceFromDisk(): RuntimeMemoryFile {
     if (!existsSync(this.sourcePath)) return { version: RUNTIME_MEMORY_VERSION, entries: [] }
-    let parsed: unknown
+    const bytes = readFileSync(this.sourcePath)
     try {
-      parsed = JSON.parse(readFileSync(this.sourcePath, 'utf8'))
+      return parseRuntimeFile(JSON.parse(bytes.toString('utf8')))
     } catch (error) {
-      throw new Error(`runtime memories.json is unreadable: ${error instanceof Error ? error.message : String(error)}`)
+      if (!(error instanceof SyntaxError)) throw error
+      if (!this.lockHeld) return this.withLock(() => this.parseSourceFromDisk())
+      const recovered = this.recoveryCandidate(bytes)
+      if (!recovered) throw new Error('runtime memories.json is unreadable. No matching recovery copy. Preserve the runtime directory and restore memories.json from backup.')
+      const quarantine = `${this.sourcePath}.corrupt-${randomUUID()}`
+      writeDurably([[quarantine, bytes]])
+      this.replaceFiles([[this.sourcePath, serializeSource(recovered)]])
+      console.warn(`[dsh-mnemon] Recovered runtime/memories.json. Original bytes preserved in runtime/${basename(quarantine)}.`)
+      return recovered
     }
-    if (!isRecord(parsed) || parsed.version !== RUNTIME_MEMORY_VERSION || !Array.isArray(parsed.entries)) {
-      throw new Error(`runtime memories.json must use version ${RUNTIME_MEMORY_VERSION}`)
-    }
-    const entries = parsed.entries.map(parseEntry)
-    if (entries.some(entry => entry === undefined)) throw new Error('runtime memories.json contains an invalid entry')
-    return { version: RUNTIME_MEMORY_VERSION, entries: collapseDuplicateEntries(entries as RuntimeMemoryEntry[]) }
   }
 
-  private persist(file: RuntimeMemoryFile): CachedRuntimeSource {
-    this.sourceCache = undefined
-    mkdirSync(this.directory, { recursive: true, mode: 0o700 })
-    const built = buildCachedSource('', file)
+  private recoveryCandidate(damaged: Buffer): RuntimeMemoryFile | undefined {
+    if (!lstatSync(this.sourcePath).isFile()) return
+    const backup = lstatSync(this.recoveryPath, { throwIfNoEntry: false })
+    if (backup && (!backup.isFile() || backup.nlink !== 1)) return
+    const empty: RuntimeMemoryFile = { version: RUNTIME_MEMORY_VERSION, entries: [] }
+    const bytes = backup ? readFileSync(this.recoveryPath) : Buffer.from(serializeSource(empty))
+    const zeroed = damaged.length === bytes.length && damaged.every(value => value === 0)
+    const truncated = backup && damaged.length < bytes.length && bytes.subarray(0, damaged.length).equals(damaged)
+    if (!zeroed && !truncated) return
+    let file: RuntimeMemoryFile
+    try {
+      const parsed: unknown = JSON.parse(bytes.toString('utf8'))
+      file = parseRuntimeFile(parsed)
+      if (!isDeepStrictEqual(file, parsed)) return
+    } catch { return }
+    const cached = buildCachedSource('', file)
+    for (const [path, expected] of [[this.memoryPath, cached.memoryProjection], [this.localUserPath, cached.userProjection]] as const) {
+      const stat = lstatSync(path, { throwIfNoEntry: false })
+      if (!stat && path === this.localUserPath && this.userController && !expected) continue
+      if (!stat?.isFile() || readFileSync(path, 'utf8') !== expected) return
+    }
+    return file
+  }
+
+  private replaceFiles(writes: Array<[string, string]>): void {
     const nonce = `${process.pid}.${randomUUID()}`
-    const writes: Array<[string, string]> = [
-      ...(this.userController === undefined ? [[this.localUserPath, built.userProjection] as [string, string]] : []),
-      [this.memoryPath, built.memoryProjection],
-      [this.sourcePath, `${JSON.stringify(built.file, null, 2)}\n`],
-    ]
     const temporaries = writes.map(([path]) => join(this.directory, `.${basename(path)}.${nonce}.tmp`))
     try {
-      writes.forEach(([, content], index) => writeFileSync(temporaries[index]!, content, { encoding: 'utf8', mode: 0o600 }))
+      writeDurably(writes.map(([, content], index) => [temporaries[index]!, content]))
       writes.forEach(([path], index) => renameSync(temporaries[index]!, path))
     } finally {
       for (const temporary of temporaries) rmSync(temporary, { force: true })
     }
+  }
+
+  private persist(file: RuntimeMemoryFile, updateRecovery = true): CachedRuntimeSource {
+    const previous = this.sourceCache && this.projectionsVerified(this.sourceCache) ? this.sourceCache : undefined
+    this.sourceCache = undefined
+    mkdirSync(this.directory, { recursive: true, mode: 0o700 })
+    const built = buildCachedSource('', file)
+    const json = serializeSource(built.file)
+    const writes: Array<[string, string]> = []
+    if (this.userController === undefined && previous?.userProjection !== built.userProjection) {
+      writes.push([this.localUserPath, built.userProjection])
+    }
+    if (previous?.memoryProjection !== built.memoryProjection) writes.push([this.memoryPath, built.memoryProjection])
+    if (updateRecovery) writes.push([this.recoveryPath, json])
+    writes.push([this.sourcePath, json])
+    this.replaceFiles(writes)
     const sourceIdentity = regularFileIdentity(this.sourcePath)
     if (sourceIdentity !== undefined && sourceIdentity !== 'missing') {
       built.identity = sourceIdentity
@@ -1265,15 +1344,7 @@ ${workingMemory}
       } catch {
         current = undefined
       }
-      if (current !== expected) {
-        const temporary = join(this.directory, `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`)
-        try {
-          writeFileSync(temporary, expected, { encoding: 'utf8', mode: 0o600 })
-          renameSync(temporary, path)
-        } finally {
-          rmSync(temporary, { force: true })
-        }
-      }
+      if (current !== expected) this.replaceFiles([[path, expected]])
       const nextIdentity = regularFileIdentity(path)
       const storedIdentity = nextIdentity !== undefined && nextIdentity !== 'missing' ? nextIdentity : undefined
       if (kind === 'memory') cached.memoryProjectionIdentity = storedIdentity
@@ -1302,9 +1373,11 @@ ${workingMemory}
         sleepSync(LOCK_RETRY_MS)
       }
     }
+    this.lockHeld = true
     try {
       return callback()
     } finally {
+      this.lockHeld = false
       closeSync(descriptor)
       rmSync(this.lockPath, { force: true })
     }

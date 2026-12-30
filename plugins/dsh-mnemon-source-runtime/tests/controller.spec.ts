@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, fsyncSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -24,6 +24,11 @@ import {
   RuntimeMemoryCapacityError,
   RuntimeMemoryController,
 } from "../src/controller.ts"
+
+vi.mock('node:fs', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs')>()
+  return { ...fs, fsyncSync: vi.fn(fs.fsyncSync) }
+})
 
 const directories: string[] = []
 
@@ -472,6 +477,102 @@ describe('RuntimeMemoryController', () => {
     expect(onDev.text).not.toContain('Main-only workspace fact.')
     expect(readFileSync(combined.memoryPath, 'utf8')).toContain('Main-only workspace fact.')
     expect(readFileSync(combined.memoryPath, 'utf8')).toContain('Dev-only workspace fact.')
+  })
+
+  it('retains the committed generation on a flush failure and avoids rewriting healthy files on startup (#930)', async () => {
+    const { directory, controller } = fixture()
+    await controller.mutate({ action: 'add', target: 'memory', content: 'Already saved' })
+    const paths = [controller.sourcePath, join(controller.directory, '.memories.recovery.json'), controller.memoryPath, controller.userPath]
+    const before = paths.map(path => readFileSync(path))
+    const flush = vi.mocked(fsyncSync)
+    flush.mockClear()
+    new RuntimeMemoryController({ effectiveDataDir: () => directory })
+    expect(flush).not.toHaveBeenCalled()
+    flush.mockImplementationOnce(() => { throw new Error('flush failed') })
+    await expect(controller.mutate({ action: 'add', target: 'memory', content: 'Pending' })).rejects.toThrow('flush failed')
+    expect(paths.map(path => readFileSync(path))).toEqual(before)
+    expect(readdirSync(controller.directory).some(name => name.endsWith('.tmp'))).toBe(false)
+    expect(controller.snapshot().entries.map(entry => entry.content)).toEqual(['Already saved'])
+  })
+
+  it('quarantines an empty store zero-filled on Windows before the first recovery copy existed (#930)', async () => {
+    const { directory, controller } = fixture()
+    const empty = readFileSync(controller.sourcePath)
+    expect(empty).toHaveLength(36)
+    expect(existsSync(join(controller.directory, '.memories.recovery.json'))).toBe(false)
+    const damage = Buffer.alloc(empty.length)
+    writeFileSync(controller.sourcePath, damage)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const reopened = new RuntimeMemoryController({ effectiveDataDir: () => directory })
+    expect(reopened.snapshot().entries).toEqual([])
+    expect(readFileSync(controller.sourcePath)).toEqual(empty)
+    const copies = readdirSync(controller.directory).filter(name => name.startsWith('memories.json.corrupt-'))
+    expect(copies).toHaveLength(1)
+    expect(readFileSync(join(controller.directory, copies[0]!))).toEqual(damage)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(copies[0]!))
+    await reopened.mutate({ action: 'add', target: 'memory', content: 'After restart' })
+    expect(controller.contextProjection().text).toContain('After restart')
+  })
+
+  it.each(['zeroed', 'truncated'])('restores the latest committed metadata after a %s source, including deletions (#930)', async damage => {
+    const { directory, controller } = fixture()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await controller.mutate({ action: 'add', target: 'user', content: 'User preference' })
+    await controller.mutate({ action: 'add', target: 'memory', content: 'Remove this' })
+    await controller.mutate({ action: 'add', target: 'memory', content: 'Scoped', branches: ['dev'], importance: 'critical' })
+    await controller.setPinned('memory', 'Scoped', true)
+    await controller.mutate({ action: 'remove', target: 'memory', oldText: 'Remove this' })
+    const before = controller.snapshot()
+    const bytes = readFileSync(controller.sourcePath)
+    expect(readFileSync(join(controller.directory, '.memories.recovery.json'))).toEqual(bytes)
+    writeFileSync(controller.sourcePath, damage === 'zeroed' ? Buffer.alloc(bytes.length) : bytes.subarray(0, 40))
+    expect(controller.snapshot().revision).toBe(before.revision)
+    expect(controller.contextProjection('main').text).not.toContain('Scoped')
+    expect(controller.contextProjection('dev').text).toContain('Scoped')
+    expect(readFileSync(controller.sourcePath)).toEqual(bytes)
+    expect(new RuntimeMemoryController({ effectiveDataDir: () => directory }).snapshot().entries).toEqual(before.entries)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('User preference')
+  })
+
+  it('preserves an ambiguous store and its projections instead of reviving stale or unverifiable entries (#930)', async () => {
+    const { directory, controller } = fixture()
+    const backup = join(controller.directory, '.memories.recovery.json')
+    await controller.mutate({ action: 'add', target: 'memory', content: 'Before' })
+    const stale = readFileSync(controller.sourcePath)
+    await controller.mutate({ action: 'replace', target: 'memory', oldText: 'Before', content: 'After!' })
+    const bytes = readFileSync(controller.sourcePath)
+    const restart = () => new RuntimeMemoryController({ effectiveDataDir: () => directory })
+    for (const copy of [stale, Buffer.from('{'), undefined]) {
+      if (copy) writeFileSync(backup, copy)
+      else rmSync(backup, { force: true })
+      for (const damage of [Buffer.alloc(bytes.length), Buffer.alloc(36)]) {
+        writeFileSync(controller.sourcePath, damage)
+        expect(restart).toThrow(/unreadable/)
+        expect(readFileSync(controller.sourcePath)).toEqual(damage)
+        expect(readFileSync(controller.memoryPath, 'utf8')).toBe('After!\n')
+      }
+    }
+    writeFileSync(backup, bytes)
+    for (const invalid of ['{"version":2,"entries":[]}', '{"version":1,"entries":[{}]}']) {
+      writeFileSync(controller.sourcePath, invalid)
+      expect(restart).toThrow(/version 1|invalid entry/)
+      expect(readFileSync(controller.sourcePath, 'utf8')).toBe(invalid)
+    }
+  })
+
+  it('refuses to restore from linked files (#930)', async () => {
+    const { controller } = fixture()
+    const backup = join(controller.directory, '.memories.recovery.json')
+    await controller.mutate({ action: 'add', target: 'memory', content: 'Keep' })
+    const bytes = readFileSync(controller.sourcePath)
+    const outside = join(controller.directory, 'unrelated')
+    writeFileSync(outside, bytes)
+    rmSync(backup, { force: true })
+    symlinkSync(outside, backup)
+    writeFileSync(controller.sourcePath, Buffer.alloc(bytes.length))
+    expect(() => controller.contextProjection()).toThrow(/unreadable/)
+    expect(readFileSync(outside)).toEqual(bytes)
   })
 
   it('repairs derived files from memories.json when a controller starts', async () => {
