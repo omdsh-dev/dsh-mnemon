@@ -41,6 +41,7 @@ dsh-mnemon 为 DeepSeek Harness 提供三类记忆：每一轮都会用到的**�
 
 ## 最新变化
 
+- 支持在 DSH 0.4.1-alpha.1 上安装和使用 Mnemon。写入意外中断导致记忆文件全零或截断时，Mnemon 会在核验数据后自动恢复，并保留损坏原件。 [v1.0.11](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.11)
 - 支持 DSH 0.4.0-rc.2。OPS 委派写入可以分步查找已获授权的记忆工具。运行时记忆新增「精简记忆提示词」选项，默认关闭，开启后保留原有工具。 [v1.0.10](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.10)
 - 静默空闲复盘收到线程摘要后，临时会话也能正常归档。Windows 上的嵌入状态检查会保留原始超时提示。在对话中首次启用记忆空间后，可在同一会话的下一轮重试检索。 [v1.0.9](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.9)
 - 新增对 DSH 0.4.0-rc.1 的支持，运行时记忆列表优先显示置顶条目，减少 Windows 上 ByteRover 的重复探活。支持删除会话的宿主可在自动复盘成功后清理本次临时会话，默认关闭。 [v1.0.8](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.8)
