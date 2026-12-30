@@ -174,7 +174,7 @@ pnpm verify:plugins
 
 ## 社区
 
-欢迎加入 Mnemon 的 QQ 群或 X 群聊，分享 DSH Mnemon 的使用经验，交流 AI 和开源项目。我们也会在群里邀请大家试用候选版（RC）。
+欢迎加入 Mnemon 的 QQ 群或 X 群聊，分享使用经验，交流 AI 和开源项目。我们也会在群里邀请大家试用候选版（RC）。
 
 <p align="center">
   <strong>QQ 群号</strong> <code>716923017</code> · <a href="https://qm.qq.com/q/9qEOOLtENU">点击加群</a>

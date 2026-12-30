@@ -26,8 +26,8 @@
   <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/assets/webui/README.md">Watch the demo</a> ·
   <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/en/README.md">Documentation</a> ·
   <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/en/development/extensions.md">Build a plugin</a> ·
-  <a href="https://x.com/i/chat/group_join/g2138118548749000862/sSMlJ0mpX8">X group chat</a> ·
-  <a href="#community">QQ group (中文)</a>
+  <a href="https://x.com/i/chat/group_join/g2138118548749000862/sSMlJ0mpX8">X&nbsp;group&nbsp;chat</a> ·
+  <a href="#community">QQ&nbsp;group&nbsp;(中文)</a>
 </p>
 
 ## Why dsh-mnemon
