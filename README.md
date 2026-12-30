@@ -25,7 +25,8 @@
   <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/en/guides/installation.md"><strong>Install and start</strong></a> ·
   <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/assets/webui/README.md">Watch the demo</a> ·
   <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/en/README.md">Documentation</a> ·
-  <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/en/development/extensions.md">Build a plugin</a>
+  <a href="https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/en/development/extensions.md">Build a plugin</a> ·
+  <a href="#community">QQ Group (中文)</a>
 </p>
 
 ## Why dsh-mnemon
@@ -168,6 +169,20 @@ pnpm verify:plugins
 ```
 
 Use Node.js `^22.19.0 || >=24.0.0` and pnpm. `node scripts/serve-e2e.mjs` starts a disposable real WebUI; add `--docs-demo` for the seeded project behind these screenshots, and `--live-model` to have the DeepSeek API answer, with the key read from `DEEPSEEK_API_KEY`. Mechanical tests are not claims about model accuracy or live cloud Providers. [Development and verification](https://github.com/omdsh-dev/dsh-mnemon/blob/main/docs/en/development/README.md).
+
+## Community
+
+Join the Chinese-language Mnemon QQ group to share DSH Mnemon tips, discuss AI and open source projects, and try release candidates.
+
+<p align="center">
+  <strong>QQ group ID</strong> <code>716923017</code> · <a href="https://qm.qq.com/q/9qEOOLtENU">Join on QQ</a>
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/omdsh-dev/dsh-mnemon/main/docs/assets/community/qq-group.jpg" alt="Scan to join the Mnemon QQ group (716923017)" width="220" />
+</p>
+
+For bug reports and suggestions, [open an issue](https://github.com/omdsh-dev/dsh-mnemon/issues) so we can track progress.
 
 ## Star History
 
