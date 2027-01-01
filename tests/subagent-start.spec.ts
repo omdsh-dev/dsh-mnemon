@@ -650,7 +650,8 @@ describe('continuation turns for delegated children', () => {
   it('does not install recovery listeners on a disposed published child', async () => {
     const h = host(), parent = agent('parent').value, child = agent('disposed-child')
     const ctx = new Context()
-    const fiber = await ctx.plugin({ name: 'mnemon-disposed-context', apply() {} })
+    const fiber = ctx.plugin({ name: 'mnemon-disposed-context', apply() {} })
+    await fiber
     await fiber.dispose()
     Object.assign(child.value.ctx, { fiber })
     const active = await startWithContinuationTurns(h.value, parent, async () => {

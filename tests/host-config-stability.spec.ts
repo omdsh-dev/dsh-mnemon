@@ -190,7 +190,7 @@ describe('Host, Core, SDK and configuration stability fixes', () => {
 
     let settings!: ProfileMnemonSettings
     let childCtx!: Context
-    const fiber = await cordisRoot.plugin({
+    await cordisRoot.plugin({
       inject: ['settings'],
       apply(ctx: Context, _config: Record<string, unknown>) {
         childCtx = ctx
@@ -202,6 +202,7 @@ describe('Host, Core, SDK and configuration stability fixes', () => {
         })
       },
     }, storedConfig)
+    const fiber = childCtx.fiber
 
     fiber.config = { displayMode: createVolatile('buildin') }
     const scope = Object.create(childCtx) as Context & { [Context.filter]: (owner: Context) => boolean }

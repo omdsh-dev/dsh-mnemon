@@ -423,7 +423,7 @@ async function installReviewRegistry(h: Awaited<ReturnType<typeof host>>) {
   return h.ctx.get('workspaceRegistry') as { archivedSessionIds: string[] }
 }
 
-const supportsReviewCleanup = dshVersion.startsWith('0.4.0-rc.') || dshVersion === '0.4.1-alpha.1'
+const supportsReviewCleanup = dshVersion.startsWith('0.4.0-rc.') || dshVersion === '0.4.1-alpha.1' || dshVersion === '0.4.1-alpha.2'
 
 it.skipIf(!supportsReviewCleanup).each([false, true])('preserves the parent and review result with temporary cleanup %s', async cleanupSessions => {
   const h = await host(() => ({ action: 'skipped', summary: 'Nothing to retain.', documentIds: [], memoryBodyIds: [] }),
@@ -437,8 +437,10 @@ it.skipIf(!supportsReviewCleanup).each([false, true])('preserves the parent and 
   const result = await h.coordinator.review(agent as unknown as HostAgent, new AbortController().signal, () => {})
   expect(result).toMatchObject({ delegated: true, action: 'skipped', summary: 'Nothing to retain.' })
   if (cleanupSessions) {
-    await vi.waitFor(async () => expect([...(await h.sessions()).keys()].sort()).toEqual(['parent', 'plain']))
-    expect(registry.archivedSessionIds).toHaveLength(0)
+    await vi.waitFor(async () => {
+      expect([...(await h.sessions()).keys()].sort()).toEqual(['parent', 'plain'])
+      expect(registry.archivedSessionIds).toHaveLength(0)
+    })
   } else {
     expect(registry.archivedSessionIds).toHaveLength(2)
     expect((await h.sessions()).size).toBe(4)
@@ -473,8 +475,10 @@ it.skipIf(!supportsReviewCleanup).each([false, true])('archives and cleans up ma
   expect(result).toMatchObject({ delegated: true, action: 'skipped', summary: 'Nothing to retain.' })
   expect(ownerModelCalls).toEqual([])
   if (cleanupSessions) {
-    await vi.waitFor(async () => expect([...(await h.sessions()).keys()].sort()).toEqual(['parent', 'plain']))
-    expect(registry.archivedSessionIds).toHaveLength(0)
+    await vi.waitFor(async () => {
+      expect([...(await h.sessions()).keys()].sort()).toEqual(['parent', 'plain'])
+      expect(registry.archivedSessionIds).toHaveLength(0)
+    })
   } else {
     expect(registry.archivedSessionIds).toHaveLength(2)
     expect(registry.archivedSessionIds.some(id => id.startsWith('mnemon-review-owner-v1-'))).toBe(true)
@@ -1178,7 +1182,8 @@ describe('agent ownership host', () => {
     await loadAgentLoop(ctx)
     await loadWorkingDirectory(ctx)
     await ctx.plugin(SubagentRuntime)
-    const providerFiber = await ctx.plugin(await import(requireDsh.resolve(`@deepseek-ai/dsh-subagent-${provider}-in-process`)), { providerName })
+    const providerFiber = ctx.plugin(await import(requireDsh.resolve(`@deepseek-ai/dsh-subagent-${provider}-in-process`)), { providerName })
+    await providerFiber
     ctx.llm.registerAdapter(['fixture'], new Model())
     for (const name of ['allowed', 'outside']) ctx.tools.register({ name, description: name, parameters: { type: 'object', properties: {} }, output: { schema: { type: 'object' }, render: () => [{ type: 'text', text: 'ok' }] }, async execute() {
       if (name === 'allowed') allowedCalls++; else outsideCalls++
