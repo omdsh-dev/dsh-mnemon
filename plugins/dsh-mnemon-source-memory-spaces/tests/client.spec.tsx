@@ -34,6 +34,7 @@ import { defineMemorySpaceProvider, MEMORY_SPACE_PROVIDER_API_VERSION, NORMALIZE
 import { MemorySpacesSourcePage, installMemorySpacesUI, memorySpacesPageClient } from '../src/client.ts'
 import { MemoryGraph } from '../src/client/memory-graph.tsx'
 import { MemoryGraph3D, compute3DLayout, pickProjectedNode, project3DPoint } from '../src/client/memory-graph-3d.tsx'
+import { showLink, starColor, starDust, starPositions } from '../src/client/star-map.ts'
 import { SyncFreshnessText } from '../src/client/overview-page.tsx'
 
 function t(key: string, params: Record<string, unknown> = {}): string {
@@ -972,6 +973,139 @@ describe('Settings deep-linking, error banner placement, and reduced-motion poli
       document.body.removeAttribute('data-ds-dark-theme')
       getContextSpy.mockRestore()
       rafSpy.mockRestore()
+    }
+  })
+
+  it('keeps star layouts deterministic and separate from the graph, even with duplicate provider IDs', () => {
+    const nodes = [
+      { id: 'alpha', graphId: 'space:alpha', kind: 'space' as const, content: 'Alpha', color: '' },
+      { id: 'shared', graphId: 'alpha:shared', category: 'preference', content: 'First', color: '' },
+      { id: 'shared', graphId: 'beta:shared', category: 'context', content: 'Second', color: '' },
+    ]
+    const edge = { sourceId: 'space:alpha', targetId: 'alpha:shared', type: 'scope' as const, label: '', color: '' }
+    const layout = compute3DLayout(nodes, [edge])
+    const before = structuredClone({ nodes, edge, layout })
+    for (const style of ['nebula', 'galaxy', 'neural'] as const) {
+      const positions = starPositions(style, layout, nodes)
+      expect(positions.size).toBe(3)
+      expect(positions.get('space:alpha')).toEqual({ x: 0, y: 0, z: 0 })
+      expect(positions.get('alpha:shared')).not.toEqual(positions.get('beta:shared'))
+      expect(starPositions(style, layout, nodes)).toEqual(positions)
+      const dust = starDust(style, positions, nodes)
+      expect(dust.length).toBeGreaterThan(0)
+      expect(dust.length).toBeLessThanOrEqual(2160)
+      expect(dust.every(p => Number.isFinite(p.x + p.y + p.z))).toBe(true)
+      expect(starDust(style, new Map(), [])).toEqual([])
+    }
+    expect({ nodes, edge, layout }).toEqual(before)
+    expect(starColor(nodes[1]!)).not.toBe(starColor(nodes[2]!))
+    expect(showLink(edge, 'off', 'alpha:shared')).toBe(false)
+    expect(showLink(edge, 'all', undefined)).toBe(true)
+    expect(showLink(edge, 'focus', undefined)).toBe(false)
+    expect(showLink(edge, 'focus', 'beta:shared')).toBe(false)
+    expect(showLink(edge, 'focus', 'alpha:shared')).toBe(true)
+    expect(showLink(edge, 'focus', 'space:alpha')).toBe(true)
+  })
+
+  it('keeps the star map optional and the node picker usable even without a canvas context', () => {
+    const nodes = [
+      { id: 'space:a', kind: 'space' as const, content: 'A', color: '' },
+      { id: 'a:b', category: 'insight', content: 'B', color: '' },
+    ]
+    const graph = { generatedAt: 'now', nodes, edges: [{ sourceId: 'space:a', targetId: 'a:b', label: '', color: '' }] }
+    const select = vi.fn()
+    const clear = vi.fn()
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    const frames = vi.spyOn(window, 'requestAnimationFrame')
+    try {
+      render(<MemorySourcePageFrame locale="en"><MemoryGraph3D graph={graph} onSelect={select} onClearSelection={clear} selectedId="a:b" /></MemorySourcePageFrame>)
+      const toggle = screen.getByRole('button', { name: t('graph.starMap') })
+      const canvas = screen.getByRole('img')
+      expect(toggle.getAttribute('aria-pressed')).toBe('false')
+      expect(canvas.hasAttribute('data-stars')).toBe(false)
+      fireEvent.click(toggle)
+      expect(canvas.getAttribute('data-stars')).toBe('nebula')
+      expect((screen.getByRole('checkbox', { name: t('graph.spin') }) as HTMLInputElement).checked).toBe(false)
+      const style = screen.getByRole('combobox', { name: t('graph.starStyle') })
+      for (const value of ['neural', 'galaxy', 'nebula']) {
+        fireEvent.change(style, { target: { value } })
+        expect(canvas.getAttribute('data-stars')).toBe(value)
+      }
+      const links = screen.getByRole('combobox', { name: t('graph.links') })
+      expect((links as HTMLSelectElement).value).toBe('focus')
+      fireEvent.change(links, { target: { value: 'off' } })
+      expect(canvas.getAttribute('aria-label')).toBe(t('graph.starAria', { nodes: 2, edges: 0 }))
+      fireEvent.click(screen.getByRole('checkbox', { name: t('graph.meteors') }))
+      expect(screen.getByText(t('graph.motionPaused'))).toBeTruthy()
+      const min = screen.getByRole('slider', { name: t('graph.minGap') }) as HTMLInputElement
+      const max = screen.getByRole('slider', { name: t('graph.maxGap') }) as HTMLInputElement
+      fireEvent.change(min, { target: { value: '40' } })
+      expect(max.value).toBe('40')
+      fireEvent.change(max, { target: { value: '4' } })
+      expect(min.value).toBe('4')
+      expect(select).not.toHaveBeenCalled()
+      expect(clear).not.toHaveBeenCalled()
+      const picker = screen.getByRole('combobox', { name: t('graph.selectNodeAction') }) as HTMLSelectElement
+      expect(picker.value).toBe('a:b')
+      fireEvent.change(picker, { target: { value: 'space:a' } })
+      expect(select).toHaveBeenCalledWith(nodes[0])
+      fireEvent.keyDown(canvas, { key: 'Escape' })
+      expect(clear).toHaveBeenCalledOnce()
+      fireEvent.click(toggle)
+      expect(canvas.hasAttribute('data-stars')).toBe(false)
+      expect(screen.queryByRole('group', { name: t('graph.starOptions') })).toBeNull()
+      expect(frames).not.toHaveBeenCalled()
+    } finally {
+      getContext.mockRestore()
+      frames.mockRestore()
+    }
+  })
+
+  it('draws only the requested star links, preserves the focused label and honors reduced motion', () => {
+    const graph = {
+      generatedAt: 'now',
+      nodes: [
+        { id: 's', kind: 'space' as const, content: 'Team', color: '' },
+        { id: 'e', kind: 'entity' as const, content: 'Design', color: '' },
+        { id: 'm', category: 'decision', content: 'Keep the shortcut', color: '' },
+      ],
+      edges: [
+        { sourceId: 's', targetId: 'e', label: 'scope', type: 'scope' as const, color: '' },
+        { sourceId: 'e', targetId: 'm', label: 'entity', type: 'entity' as const, color: '' },
+      ],
+    }
+    const curve = vi.fn()
+    const text = vi.fn()
+    const context = {
+      setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(), save: vi.fn(), restore: vi.fn(), translate: vi.fn(),
+      beginPath: vi.fn(), roundRect: vi.fn(), closePath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), arc: vi.fn(),
+      fill: vi.fn(), stroke: vi.fn(), setLineDash: vi.fn(), quadraticCurveTo: curve, fillText: text,
+      measureText: () => ({ width: 100 }), createRadialGradient: () => ({ addColorStop: vi.fn() }),
+    } as unknown as CanvasRenderingContext2D
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context)
+    const media = window.matchMedia
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })
+    try {
+      render(<MemorySourcePageFrame locale="en"><MemoryGraph3D graph={graph} selectedId="m" onSelect={vi.fn()} /></MemorySourcePageFrame>)
+      text.mockClear()
+      fireEvent.click(screen.getByRole('button', { name: t('graph.starMap') }))
+      expect(screen.getByText(t('graph.reducedMotion'))).toBeTruthy()
+      for (const key of ['graph.meteors', 'graph.spin']) expect((screen.getByRole('checkbox', { name: t(key) }) as HTMLInputElement).disabled).toBe(true)
+      expect(curve).toHaveBeenCalledOnce()
+      expect(text.mock.calls.map(call => call[0])).toEqual(['Keep the shortcut'])
+      const links = screen.getByRole('combobox', { name: t('graph.links') })
+      curve.mockClear()
+      fireEvent.change(links, { target: { value: 'all' } })
+      expect(curve).toHaveBeenCalledTimes(2)
+      curve.mockClear()
+      text.mockClear()
+      fireEvent.change(links, { target: { value: 'off' } })
+      expect(curve).not.toHaveBeenCalled()
+      expect(text.mock.calls.map(call => call[0])).toEqual(['Keep the shortcut'])
+    } finally {
+      cleanup()
+      window.matchMedia = media
+      getContext.mockRestore()
     }
   })
 
