@@ -194,6 +194,18 @@ describe('memory snapshot surface updates', () => {
     expect(snapshot.content).toEqual([{ type: 'text', text }])
   })
 
+  it('omits only the Mnemon retirement marker from compaction and keeps an identical user message', () => {
+    const f = fixture()
+    f.commit(f.plan(previous))
+    const update = prepareMemorySnapshot(f.session as unknown as HostSession, undefined, undefined, { autoReview: true })
+    f.commit(update)
+    const user = f.append('[Mnemon context retired]', { kind: 'user' })
+    const messages = f.session.deriveMessages()
+    expect(messages).toHaveLength(2)
+    expect(summaryWithoutTransientMemory(messages, undefined)).toEqual([user.data])
+    expect(JSON.stringify(messages)).not.toContain('Synthetic old fact.')
+  })
+
   it('excludes only Mnemon BM25 hits and invalidations from the summary', () => {
     const message = (source: HostMessageSource, text: string) => createUserMessage({
       source: source as never, content: [{ type: 'text', text }],

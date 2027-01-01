@@ -53,6 +53,8 @@ Update Mnemon to a Starter that lists the exact DSH preview in `engines.dsh` bef
 
 Headless defaults to PTC on both previews. Mnemon follows the active tool mode and permissions. When a session ends during idle review, Mnemon treats Cordis fiber disposal as cancellation and retains receipts for completed writes.
 
+When Auto reviews the session transcript, Mnemon replaces retired snapshots with a short marker that contains no memory data and stays hidden in Chat. The next turn after upgrading replaces old empty markers still in the active context and preserves the original log. If a previously compacted record still triggers `MISSING_TRANSCRIPT_EVENT`, start a new conversation with Auto enabled and retry the action.
+
 ### DSH 0.4.0 release candidates and 0.4.0-alpha.1
 
 Update Mnemon before switching DSH to RC1 or RC2. For RC2, install a Starter whose `engines.dsh` includes `0.4.0-rc.2`. If you already upgraded DSH and it disabled Mnemon, update the Starter on the Plugins page, enable it and restart DSH. Runtime Memory, Documents and Memory Spaces use the same data directories. No migration is needed.

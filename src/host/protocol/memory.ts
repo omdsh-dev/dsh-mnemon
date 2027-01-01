@@ -21,6 +21,15 @@ import type {
 } from '../../core/contracts/index.ts'
 import type { ResolvedMemoryTopologyConfig, StorageScopeKind } from './config.ts'
 
+export const RETIRED_MEMORY_TEXT = '[Mnemon context retired]'
+
+export function isRetiredMemoryContent(content: unknown): boolean {
+  if (!Array.isArray(content)) return false
+  if (content.length === 0) return true
+  const block = content[0]
+  return content.length === 1 && block?.type === 'text' && block.text === RETIRED_MEMORY_TEXT
+}
+
 export function isDefaultSourceInstance(instanceKey: string, sourceTypeId: string): boolean {
   return instanceKey.startsWith('source:') && instanceKey.endsWith(':mnemon-source-' + sourceTypeId)
 }

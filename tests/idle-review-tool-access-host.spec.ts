@@ -29,7 +29,7 @@ import { registerTools } from '../src/host/tools.ts'
 import { compositionFixture } from './fixtures/composition.ts'
 import { ReviewAdapter, type ReviewReply } from './helpers/review-adapter.ts'
 import { JsonlSessionPersistence } from './helpers/dsh-plugins.ts'
-import { dsh021, executeTool, loadAgentLoop, loadSessionStore, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
+import { dsh021, dshVersion, executeTool, loadAgentLoop, loadSessionStore, loadTools, loadWorkingDirectory, requireDsh } from './helpers/installed-dsh.ts'
 
 const spawn = await import(requireDsh.resolve('@deepseek-ai/dsh-subagent-spawn-in-process'))
 const fork = await import(requireDsh.resolve('@deepseek-ai/dsh-subagent-fork-in-process'))
@@ -48,6 +48,7 @@ async function fixture(provider: 'spawn' | 'fork' = 'spawn', persistWatermark = 
   const ctx = new Context()
   const modelCalls: string[] = []
   const autoReviewActions: string[] = []
+  const verdictRequests: string[] = []
   const children: string[] = []
   const reviewOwners: Agent[] = []
   const reviews: Array<{ id: string; origin: string | undefined; owner: string | undefined }> = []
@@ -66,6 +67,7 @@ async function fixture(provider: 'spawn' | 'fork' = 'spawn', persistWatermark = 
       if (autoReview && options.tools?.some(tool => tool.name === 'verdict')) {
         const records = options.messages.flatMap(message => message.role === 'user'
           ? message.content.filter(block => block.type === 'text').map(block => block.text) : []).join('\n')
+        verdictRequests.push(records)
         const latest = [...records.matchAll(/<tool-call name="([^"]+)" index="(\d+)">/gu)].at(-1)
         if (!latest || !(latest[1] === 'fixture_echo' || latest[1] === 'run_code' && records.includes('await tools.fixture_echo({})'))) {
           throw new Error('Unexpected foreground tool in Auto review')
@@ -188,7 +190,7 @@ async function fixture(provider: 'spawn' | 'fork' = 'spawn', persistWatermark = 
     const stop = parent.ctx.on('agent/request', async (_payload, next) => { await run(); return next() }, { prepend: true })
     try { await turn() } finally { stop() }
   }
-  return { ...f, ctx, coordinator, lifecycle, parent, turn, duringStep, modelCalls, autoReviewActions, children, reviewOwners, reviews, body,
+  return { ...f, ctx, coordinator, lifecycle, parent, turn, duringStep, modelCalls, autoReviewActions, verdictRequests, children, reviewOwners, reviews, body,
     enableAuto: () => { preset = 'auto' },
     foreground: async () => { foregroundCall = true; await turn(); return foregroundExecutions },
     async close() {
@@ -361,6 +363,46 @@ it.skipIf(!hasAutoReview).each([false, true])('keeps foreground tools usable aft
     await assertReloadable(f)
   } finally { await f.close() }
 })
+
+it.skipIf(!hasAutoReview).each([false, true])('reviews tools after retiring old and new memory snapshots (PTC=%s, issue 942)', async codeMode => {
+  const f = await fixture('spawn', false, codeMode, true)
+  try {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const memory = f.graph.source('runtime')
+    const first = 'Synthetic superseded project preference.'
+    const second = 'Synthetic revised project preference.'
+    await memory.mutate('mutate', { action: 'add', target: 'memory', content: first })
+    await f.turn()
+    await memory.mutate('mutate', { action: 'replace', target: 'memory', oldText: first, content: second })
+    await f.turn()
+    const session = f.parent.session
+    const before = session.snapshotEvents()
+    expect(before.some(event => event.type === 'developer/message' && event.data.message.source.kind === 'dsh-mnemon'
+      && event.data.message.source.form === 'memory-snapshot-retired' && event.data.message.content.length === 0)).toBe(true)
+    f.enableAuto()
+    expect(await f.foreground()).toBe(1)
+    expect(JSON.stringify(session.deriveMessages())).toContain(second)
+    await memory.mutate('mutate', { action: 'remove', target: 'memory', oldText: second })
+    expect(await f.foreground()).toBe(2)
+    const generation = session.surface.contentGeneration
+    expect(await f.foreground()).toBe(3)
+    expect(session.surface.contentGeneration).toBe(generation)
+    expect(session.snapshotEvents().slice(0, before.length)).toEqual(before)
+    const transcript = JSON.stringify(session.deriveMessages())
+    expect(transcript).not.toContain(first)
+    expect(transcript).not.toContain(second)
+    expect(JSON.stringify(session.snapshotEvents())).not.toContain('MISSING_TRANSCRIPT_EVENT')
+    if (dshVersion.startsWith('0.4.1-')) {
+      expect(f.verdictRequests).toHaveLength(3)
+      expect(f.verdictRequests[0]).not.toContain(first)
+      expect(f.verdictRequests[1]).not.toContain(second)
+      expect(transcript.match(/\[Mnemon context retired\]/gu)).toHaveLength(2)
+    } else {
+      expect(transcript).not.toContain('[Mnemon context retired]')
+    }
+    await assertReloadable(f)
+  } finally { await f.close() }
+}, 20_000)
 
 it.skipIf(!hasStandaloneAutoReview).each([
   { provider: 'spawn', codeMode: false },
@@ -880,7 +922,9 @@ describe('retired memory snapshot client projection', () => {
   describe('retired memory snapshot presentation', () => {
     it.each([
       { kind: 'dsh-mnemon' }, { kind: 'plugin:dsh-mnemon' }, { kind: 'plugin', plugin: 'dsh-mnemon' },
-    ])('recognizes only our empty retirement message: %j', source => {
+    ])('recognizes only our retirement messages: %j', source => {
+      expect(retiredMemorySnapshot.match(entry(1, { ...source, form: 'memory-snapshot-retired' }, [{ type: 'text', text: '[Mnemon context retired]' }]).event))
+        .toEqual({ id: 'message-1', role: 'start', exclusive: true })
       expect(retiredMemorySnapshot.match(entry(1, { ...source, form: 'memory-snapshot-retired' }).event))
         .toEqual({ id: 'message-1', role: 'start', exclusive: true })
     })
@@ -931,7 +975,7 @@ describe('retired memory snapshot client projection', () => {
         if (order === 'after') stop = events.register(retiredMemorySnapshot)
         const views = [view('chat'), view('audit')]
         const assembler = new conversation.ConversationNodeAssembler(events, { entries: () => views })
-        const history = [entry(1), entry(2), entry(3), entry(4, undefined, [{ type: 'text', text: 'Visible context' }])]
+        const history = [entry(1), entry(2, undefined, [{ type: 'text', text: '[Mnemon context retired]' }]), entry(3), entry(4, undefined, [{ type: 'text', text: 'Visible context' }])]
         const original = JSON.stringify(history)
         assembler.activateTarget('chat')
         assembler.activateTarget('audit')

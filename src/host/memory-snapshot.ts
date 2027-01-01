@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Message } from '@deepseek-ai/dsh-llm'
 import type { MemoryWake } from '../core/contracts/index.ts'
 import type { HostSession, HostSessionEvent, HostUserMessage } from './dsh.ts'
+import { RETIRED_MEMORY_TEXT, isRetiredMemoryContent } from './protocol/memory.ts'
 import { mentionsMemoryWriter } from './memory-tools.ts'
 import { prepareBm25Recall, readBm25RecallState, type Bm25RecallState, type Bm25View } from './bm25-recall.ts'
 import { createPluginMessage, isBm25RecallSource, isMnemonMessageSource, MNEMON_PLUGIN_SOURCE } from './plugin-message.ts'
@@ -90,6 +91,10 @@ function readRuntimeRanges(value: unknown, text: string): RuntimeSnapshotRange[]
   return ranges
 }
 
+function isRetirementSource(source: unknown): boolean {
+  return isMnemonMessageSource(source) && (source as { form?: unknown }).form === 'memory-snapshot-retired'
+}
+
 function isTransientBm25RecallMessage(message: Message): boolean {
   return message.role === 'user' && isBm25RecallSource(message.source)
 }
@@ -98,6 +103,10 @@ export function summaryWithoutTransientMemory(messages: readonly Message[], auth
   let filtered: Message[] | undefined
   for (let index = 0; index < messages.length; index += 1) {
     const message = messages[index]!
+    if (message.role === 'developer' && isRetirementSource(message.source) && isRetiredMemoryContent(message.content)) {
+      filtered ??= messages.slice(0, index)
+      continue
+    }
     if (message.role !== 'user') {
       filtered?.push(message)
       continue
@@ -151,10 +160,12 @@ type ClassifiedEvent =
       runtimeRanges: RuntimeSnapshotRange[] | undefined
     }
   | { kind: 'own' }
+  | { kind: 'empty-retirement' }
 
 type SurfaceNodeEntry = ClassifiedEvent & { seq: number }
 
 interface SurfaceCache {
+  autoReview: boolean
   replaceGeneration: number
   lastSeq: number
   lastEvent: HostSessionEvent
@@ -170,6 +181,11 @@ const surfaceCaches = new WeakMap<HostSession, SurfaceCache>()
 const documentPrefixes = new WeakMap<HostSession, DocumentPrefix>()
 
 function classifySurfaceEvent(event: HostSessionEvent | undefined): ClassifiedEvent | null {
+  if (event?.type === 'developer/message') {
+    const message = event.data.message as { role?: unknown; content?: unknown; source?: unknown } | undefined
+    return message?.role === 'developer' && isRetirementSource(message.source)
+      && Array.isArray(message.content) && message.content.length === 0 ? { kind: 'empty-retirement' } : null
+  }
   if (event?.type !== 'user/message') return null
   const cached = classifiedEvents.get(event)
   if (cached !== undefined) return cached
@@ -208,14 +224,14 @@ function sameEvent(left: HostSessionEvent | undefined, right: HostSessionEvent):
   return left.seq !== undefined && left.seq === right.seq && left.type === right.type
 }
 
-function readMnemonSurface(session: HostSession): ReadonlyMap<number, SurfaceNodeEntry> {
+function readMnemonSurface(session: HostSession, autoReview = surfaceCaches.get(session)?.autoReview ?? false): ReadonlyMap<number, SurfaceNodeEntry> {
   const { nodes, replaceGeneration } = session.surface
   if (nodes.length === 0) {
     surfaceCaches.delete(session)
     return EMPTY_SURFACE
   }
   const previous = surfaceCaches.get(session)
-  const cache = previous !== undefined && previous.replaceGeneration === replaceGeneration
+  const cache = previous !== undefined && previous.autoReview === autoReview && previous.replaceGeneration === replaceGeneration
     && previous.prefixCount <= nodes.length
     && sameEvent(session.eventAt(previous.firstSeq), previous.firstEvent)
     && sameEvent(session.eventAt(previous.lastSeq), previous.lastEvent) ? previous : undefined
@@ -229,10 +245,11 @@ function readMnemonSurface(session: HostSession): ReadonlyMap<number, SurfaceNod
     lastEvent = session.eventAt(seq)
     if (index === 0) firstEvent = lastEvent
     const classified = classifySurfaceEvent(lastEvent)
-    if (classified !== null) entries.set(seq, { ...classified, seq })
+    if (classified !== null && (autoReview || classified.kind !== 'empty-retirement')) entries.set(seq, { ...classified, seq })
   }
   if (replaceGeneration !== undefined && firstEvent !== undefined && lastEvent !== undefined) {
     surfaceCaches.set(session, {
+      autoReview,
       replaceGeneration,
       firstSeq: cache?.firstSeq ?? nodes[0]!,
       firstEvent,
@@ -248,10 +265,12 @@ function readMnemonSurface(session: HostSession): ReadonlyMap<number, SurfaceNod
 }
 
 export function hasVisibleMnemonMessage(session: HostSession): boolean {
-  return readMnemonSurface(session).size > 0
+  for (const item of readMnemonSurface(session).values()) if (item.kind !== 'empty-retirement') return true
+  return false
 }
 
 export interface MemorySnapshotOptions {
+  autoReview?: boolean
   documents?: BoundDocuments
   readOnlyPtc?: boolean
   deferRetirement?: boolean
@@ -287,8 +306,11 @@ export function prepareMemorySnapshot(session: HostSession, text: string | undef
   const recalls: { seq: number; state: Bm25RecallState }[] = []
   const retiredMessages: number[] = []
   const snapshots: SurfaceSnapshot[] = []
-  for (const item of readMnemonSurface(session).values()) {
-    if (item.kind === 'bm25') {
+  const autoReview = options.autoReview === true
+  for (const item of readMnemonSurface(session, autoReview).values()) {
+    if (item.kind === 'empty-retirement') {
+      retiredMessages.push(item.seq)
+    } else if (item.kind === 'bm25') {
       if (item.state === undefined) retiredMessages.push(item.seq)
       else recalls.push({ seq: item.seq, state: item.state })
     } else if (item.kind === 'instructions') {
@@ -358,7 +380,7 @@ export function prepareMemorySnapshot(session: HostSession, text: string | undef
     recall: recall.message,
     retire(turn, step) {
       if (stale.length === 0) return
-      const visible = readMnemonSurface(session)
+      const visible = readMnemonSurface(session, autoReview)
       const cache = surfaceCaches.get(session)
       for (const seq of stale) {
         if (!visible.has(seq)) continue
@@ -366,7 +388,8 @@ export function prepareMemorySnapshot(session: HostSession, text: string | undef
         session.append('developer/message', {
           turn, step,
           message: {
-            id: randomUUID(), role: 'developer', content: [],
+            id: randomUUID(), role: 'developer',
+            content: autoReview ? [{ type: 'text', text: RETIRED_MEMORY_TEXT }] : [],
             source: { kind: MNEMON_PLUGIN_SOURCE, form: 'memory-snapshot-retired' },
           },
         }, { surfaceOp: { op: 'replace', startSeq: seq, endSeq: seq }, sourceEventSeqs: [seq] })

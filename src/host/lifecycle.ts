@@ -586,6 +586,15 @@ class MnemonAgentLifecycle {
     this.releaseView(turn)
   }
 
+  private usesTranscriptReview(): boolean {
+    const presets = this.agent.ctx.get?.('permissionPresets') as { current?(session: HostAgent['session']): unknown } | undefined
+    if (presets?.current?.(this.agent.session) !== 'auto') return false
+    const projections = this.agent.ctx.get?.('sessionProjections') as {
+      getProjections?(session: HostAgent['session'], keys: string[]): { meta: Record<string, unknown> }
+    } | undefined
+    return projections?.getProjections?.(this.agent.session, ['autoReviewFacts']).meta.autoReviewFacts !== undefined
+  }
+
   private planSnapshot(options: MemorySnapshotOptions): ReturnType<typeof prepareMemorySnapshot> {
     const presentation = options.recall?.view.view
     const view = presentation ?? this.memoryTurn?.current?.context.view
@@ -596,7 +605,7 @@ class MnemonAgentLifecycle {
     const documents = refresh === 'on-change' && view?.strategyTypeId === 'default-three-tier' && source !== undefined
       ? { view, agent: this.agent, source } : undefined
     return prepareMemorySnapshot(this.agent.session, wake?.text, wake === undefined ? undefined : memorySnapshotState(view, refresh, this.agent), {
-      ...options, readOnlyPtc: readOnlyPtcMemory(this.agent), freeze: refresh === 'session-start',
+      ...options, autoReview: this.usesTranscriptReview(), readOnlyPtc: readOnlyPtcMemory(this.agent), freeze: refresh === 'session-start',
       ...(ranges === undefined ? {} : { runtimeRanges: ranges }),
       ...(documents === undefined ? {} : { documents }),
     })
@@ -629,7 +638,7 @@ class MnemonAgentLifecycle {
         } : undefined
         const options = recall === undefined ? {} : { recall }
         const update = authorized ? this.planSnapshot({ ...options, deferRetirement: true, checkpoint: true })
-          : prepareMemorySnapshot(this.agent.session, undefined, undefined, options)
+          : prepareMemorySnapshot(this.agent.session, undefined, undefined, { ...options, autoReview: this.usesTranscriptReview() })
         update.retire(active.turn, active.step)
         const snapshotPending = active.update.message !== undefined && active.injecting.has(active.update.message.id)
         const recallPending = active.update.recall !== undefined && active.injecting.has(active.update.recall.id)
