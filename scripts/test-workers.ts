@@ -1,5 +1,11 @@
-const workerCap = 4
+import { totalmem } from 'node:os'
 
-export function testWorkerLimit(parallelism: number): number {
-  return Math.min(workerCap, Math.max(parallelism - 1, 1))
+const workerCap = 6
+const gbPerWorker = 2.5
+const bytesPerGiB = 1024 ** 3
+
+export function testWorkerLimit(parallelism: number, totalMemoryBytes: number = totalmem()): number {
+  const cpuLimit = Math.max(parallelism - 1, 1)
+  const memoryLimit = Math.max(1, Math.floor(totalMemoryBytes / (gbPerWorker * bytesPerGiB)))
+  return Math.min(workerCap, cpuLimit, memoryLimit)
 }

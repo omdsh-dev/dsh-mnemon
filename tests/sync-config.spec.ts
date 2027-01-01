@@ -6,10 +6,10 @@ import { branchValid, directoryValid, emailValid, machineNameValid, repositoryNa
 import { MnemonAutoBackupScheduler } from '../src/host/auto-backup.ts'
 import { resolveConfig } from '../src/host/config.ts'
 import type { HostRpcHandler } from '../src/host/dsh.ts'
-import { gitEnvironment } from '../src/host/git-sync.ts'
+import { gitEnvironment, MnemonGitSync } from '../src/host/git-sync.ts'
+import { MnemonPackManager } from '../src/host/pack.ts'
 import { MNEMON_GITHUB_DEFAULT_CLIENT_ID, MnemonGitHubAuth, type MnemonGitHubCredentialPort, type MnemonGitHubGrant } from '../src/host/github-auth.ts'
 import { machineLabel } from '../src/host/machine-identity.ts'
-import { runProcess } from '../src/host/process.ts'
 import { MNEMON_MACHINE_LABEL_MAX, portableAbsolutePath, syncRepositoryProblem, type MnemonSyncLastRun } from '../src/host/protocol.ts'
 import { createSyncHandler } from '../src/host/rpc.ts'
 import type { LiveMnemonRuntime } from '../src/host/runtime.ts'
@@ -29,14 +29,17 @@ import {
   syncSubdirectory,
 } from '../src/host/sync-config.ts'
 import { compositionFixture } from './fixtures/composition.ts'
+import { createInMemoryGitHub } from './helpers/in-memory-git.ts'
+
+const gitHub = createInMemoryGitHub()
 
 async function git(args: string[], cwd?: string): Promise<string> {
-  const result = await runProcess('git', args, { timeoutMs: 60_000, env: gitEnvironment(), ...(cwd === undefined ? {} : { cwd }), label: 'git' })
+  const result = await gitHub.runner('git', args, { timeoutMs: 60_000, env: gitEnvironment(), ...(cwd === undefined ? {} : { cwd }), label: 'git' })
   if (result.exitCode !== 0) throw new Error('git ' + args.join(' ') + ': ' + result.stderr)
   return result.stdout
 }
 
-const gitAvailable = await git(['--version']).then(() => true, () => false)
+const gitAvailable = true
 
 describe('Mnemon sync configuration', () => {
   const directories: string[] = []
@@ -794,6 +797,15 @@ describe.skipIf(!gitAvailable)('Mnemon Git sync over RPC', { timeout: 90_000 }, 
   async function machine() {
     // Git sync is opt-in; this suite drives the channel the profile switched on.
     const fixture = await compositionFixture({ syncEnabled: true })
+    const storageRoot = createStorageRoot(fixture.config)
+    const memSync = new MnemonGitSync(
+      storageRoot,
+      fixture.config,
+      new MnemonPackManager(storageRoot, fixture.config),
+      gitHub.runner,
+    )
+    ;(fixture.live as unknown as { sync: MnemonGitSync }).sync = memSync
+    ;(fixture.graph as unknown as { sync: MnemonGitSync }).sync = memSync
     releases.push(fixture.dispose)
     return { fixture, sync: createSyncHandler(fixture.live) as HostRpcHandler, data: join(fixture.root, 'data') }
   }
@@ -807,6 +819,7 @@ describe.skipIf(!gitAvailable)('Mnemon Git sync over RPC', { timeout: 90_000 }, 
   afterEach(async () => {
     for (const release of releases.splice(0)) await release()
     for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
+    gitHub.reset()
   })
 
   it('pushes the whole pack and imports it on a second machine through the channel', async () => {
@@ -993,6 +1006,15 @@ describe.skipIf(!gitAvailable)('Mnemon Git sync over RPC', { timeout: 90_000 }, 
     const remote = await origin('sync-rpc-auto-backup-restart')
     const fixture = await compositionFixture({ syncEnabled: true })
     releases.push(fixture.dispose)
+    const storageRoot = createStorageRoot(fixture.config)
+    const memSync = new MnemonGitSync(
+      storageRoot,
+      fixture.config,
+      new MnemonPackManager(storageRoot, fixture.config),
+      gitHub.runner,
+    )
+    ;(fixture.live as unknown as { sync: MnemonGitSync }).sync = memSync
+    ;(fixture.graph as unknown as { sync: MnemonGitSync }).sync = memSync
     let refreshes = 0
     const sync = createSyncHandler(fixture.live, () => { refreshes += 1 })
 

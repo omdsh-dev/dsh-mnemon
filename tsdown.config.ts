@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { dirname, relative, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { UserConfig, TsdownPlugin } from 'tsdown'
@@ -67,6 +67,8 @@ const client: UserConfig = {
   },
 }
 
+const cssTransformCache = new Map<string, { mtimeMs: number; size: number; code: string }>()
+
 export function clientCssPlugin(injectStyles = true): TsdownPlugin {
   return {
     name: 'dsh-mnemon-css-modules-inline',
@@ -82,6 +84,12 @@ export function clientCssPlugin(injectStyles = true): TsdownPlugin {
       if (!virtualId.startsWith(CSS_VIRTUAL_PREFIX)) return null
       const fileId = virtualId.slice(CSS_VIRTUAL_PREFIX.length, -CSS_VIRTUAL_SUFFIX.length)
       this.addWatchFile(fileId)
+      const fileStat = await stat(fileId)
+      const cacheKey = `${injectStyles ? '1' : '0'}:${fileId}`
+      const cached = cssTransformCache.get(cacheKey)
+      if (cached !== undefined && cached.mtimeMs === fileStat.mtimeMs && cached.size === fileStat.size) {
+        return cached.code
+      }
       const source = await readFile(fileId)
       const filename = portableRelativePath(PROJECT_ROOT, fileId)
       const { code, exports: cssExports } = transform({
@@ -93,7 +101,7 @@ export function clientCssPlugin(injectStyles = true): TsdownPlugin {
       })
       const classMap = stableCssClassMap(cssExports)
       const tagId = filename.match(/dsh-mnemon-source-[^/]+\/presentation\/[^/]+$/)?.[0] ?? `${PLUGIN_ID}/${filename}`
-      return [
+      const output = [
         `const css = ${JSON.stringify(code.toString())};`,
         `const tagId = ${JSON.stringify(tagId)};`,
         `if (${injectStyles} && typeof document !== "undefined") {`,
@@ -103,6 +111,8 @@ export function clientCssPlugin(injectStyles = true): TsdownPlugin {
         '}',
         `export default ${JSON.stringify(classMap)};`,
       ].join('\n')
+      cssTransformCache.set(cacheKey, { mtimeMs: fileStat.mtimeMs, size: fileStat.size, code: output })
+      return output
     },
   }
 }

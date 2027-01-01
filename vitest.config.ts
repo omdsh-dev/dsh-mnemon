@@ -2,11 +2,24 @@ import { configDefaults, defineConfig } from 'vitest/config'
 import { availableParallelism } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { testWorkerLimit } from './scripts/test-workers.ts'
+import { LptSequencer } from './scripts/test-sequencer.ts'
+import SlowTestReporter from './scripts/slow-test-reporter.ts'
 import { clientCssPlugin } from './tsdown.config.ts'
 
 export default defineConfig({
-  // Compile the real class maps; JSDOM does not implement the browser CSS layout engine.
-  plugins: [{ ...clientCssPlugin(false), enforce: 'pre' } as never],
+  plugins: [
+    // Vite SSR transform rejects CRLF shebang lines (`#!/usr/bin/env node\r\n`) on Windows.
+    {
+      name: 'dsh-mnemon-strip-shebang',
+      enforce: 'pre' as const,
+      transform(code: string, id: string) {
+        if (!code.startsWith('#!') || !/\.[cm]?[jt]sx?$/u.test(id)) return null
+        return { code: code.replace(/^#![^\r\n]*/u, ''), map: null }
+      },
+    },
+    // Compile the real class maps; JSDOM does not implement the browser CSS layout engine.
+    { ...clientCssPlugin(false), enforce: 'pre' } as never,
+  ],
   resolve: {
     alias: Object.entries({
       'dsh-mnemon/client': fileURLToPath(new URL('./src/client/extension-sdk.ts', import.meta.url)),
@@ -52,7 +65,10 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    pool: 'threads',
     maxWorkers: testWorkerLimit(availableParallelism()),
+    sequence: { sequencer: LptSequencer },
+    reporters: ['default', new SlowTestReporter()],
     // These tests must execute outside the workspace, against packed artifacts.
     exclude: [...configDefaults.exclude, 'scripts/fixtures/**'],
     coverage: { enabled: false },
@@ -61,5 +77,53 @@ export default defineConfig({
         inline: ['@deepseek-ai/dsh-client-ui-primitives'],
       },
     },
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'threads',
+          pool: 'threads',
+          exclude: [
+            ...configDefaults.exclude,
+            'scripts/fixtures/**',
+            'tests/pack.spec.ts',
+            'tests/composable-memory.spec.ts',
+            'tests/idle-review-tool-access-host.spec.ts',
+            'plugins/dsh-mnemon-source-documents/tests/**',
+            'plugins/dsh-mnemon-source-runtime/tests/**',
+            'plugins/dsh-mnemon-source-skills/tests/**',
+            'plugins/dsh-mnemon-source-mneko/tests/**',
+          ],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'threads-sources',
+          pool: 'threads',
+          // Mirror the 15s timeout declared in these four plugins' standalone vitest.config.ts files.
+          testTimeout: 15_000,
+          include: [
+            'plugins/dsh-mnemon-source-documents/tests/**/*.{test,spec}.?(c|m)[jt]s?(x)',
+            'plugins/dsh-mnemon-source-runtime/tests/**/*.{test,spec}.?(c|m)[jt]s?(x)',
+            'plugins/dsh-mnemon-source-skills/tests/**/*.{test,spec}.?(c|m)[jt]s?(x)',
+            'plugins/dsh-mnemon-source-mneko/tests/**/*.{test,spec}.?(c|m)[jt]s?(x)',
+          ],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'forks',
+          pool: 'forks',
+          // Isolate tests that depend on process-wide TZ, process.cpuUsage(), or independent fake timers.
+          include: [
+            'tests/pack.spec.ts',
+            'tests/composable-memory.spec.ts',
+            'tests/idle-review-tool-access-host.spec.ts',
+          ],
+        },
+      },
+    ],
   },
 })

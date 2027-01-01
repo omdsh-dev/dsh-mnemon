@@ -774,23 +774,38 @@ export async function repairLegacySession(input, output) {
   }
 }
 
-async function main(args) {
+export async function runCli(args) {
   const usage = 'Usage: dsh-mnemon-repair-session --input FILE [--output NEW_FILE]\nWithout --output, preview recognized v4 idle-review probe audit recovery or the three known Mnemon v0 summary repairs, exact compatible v2 subagent descriptors, packed deltas with empty IDs/names, property-preserving null-to-empty delta names and proven DeepSeek chains with a previously recorded provider ID. Unsupported descriptor/tool shapes are reported with exit status 1 and prevent output. DSH must still validate the repaired copy. Stop DSH and work on a backup copy. The input and existing output files are never overwritten.'
-  if (args.length === 1 && args[0] === '--help') { console.log(usage); return }
-  const options = new Map()
-  for (let index = 0; index < args.length; index += 2) {
-    const name = args[index]
-    const value = args[index + 1]
-    if (!['--input', '--output'].includes(name) || !value || value.startsWith('--') || options.has(name)) throw new Error(usage)
-    options.set(name, value)
+  const out = []
+  const err = []
+  try {
+    if (args.length === 1 && args[0] === '--help') { out.push(usage); return { status: 0, stdout: out.join('\n') + '\n', stderr: '' } }
+    const options = new Map()
+    for (let index = 0; index < args.length; index += 2) {
+      const name = args[index]
+      const value = args[index + 1]
+      if (!['--input', '--output'].includes(name) || !value || value.startsWith('--') || options.has(name)) throw new Error(usage)
+      options.set(name, value)
+    }
+    if (!options.has('--input')) throw new Error(usage)
+    const report = await repairLegacySession(options.get('--input'), options.get('--output'))
+    out.push(JSON.stringify(report, null, 2))
+    if (report.blockers.length > 0) {
+      err.push('Unsupported legacy descriptor/tool data remains; no output written. Review blockers and request recovery from the original DSH writer with a sanitized reproducer.')
+      return { status: 1, stdout: out.join('\n') + '\n', stderr: err.join('\n') + '\n' }
+    }
+    return { status: 0, stdout: out.join('\n') + '\n', stderr: '' }
+  } catch (error) {
+    err.push(error instanceof Error ? error.message : String(error))
+    return { status: 1, stdout: out.length === 0 ? '' : out.join('\n') + '\n', stderr: err.join('\n') + '\n' }
   }
-  if (!options.has('--input')) throw new Error(usage)
-  const report = await repairLegacySession(options.get('--input'), options.get('--output'))
-  console.log(JSON.stringify(report, null, 2))
-  if (report.blockers.length > 0) {
-    console.error('Unsupported legacy descriptor/tool data remains; no output written. Review blockers and request recovery from the original DSH writer with a sanitized reproducer.')
-    process.exitCode = 1
-  }
+}
+
+async function main(args) {
+  const result = await runCli(args)
+  if (result.stdout !== '') process.stdout.write(result.stdout)
+  if (result.stderr !== '') process.stderr.write(result.stderr)
+  if (result.status !== 0) process.exitCode = result.status
 }
 
 function isEntrypoint() {
