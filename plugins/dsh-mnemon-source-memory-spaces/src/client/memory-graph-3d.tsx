@@ -4,6 +4,8 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardE
 import { type MemoryGraphEdge, type MemoryGraphNode, type MemoryGraphSnapshot } from '../contracts.ts'
 import { short } from 'dsh-mnemon/client'
 import { graphNodeKey, graphNodeKind, type MemoryGraphProps } from './memory-graph.tsx'
+import { paintSky, paintStar, showLink, starDust, starPositions, type StarLinks, type StarStyle } from './star-map.ts'
+import { paintMeteors, useStarMotion } from './star-motion.ts'
 
 export interface Point3D {
   x: number
@@ -293,7 +295,7 @@ function readThemePalette(canvas: HTMLCanvasElement) {
 
 type ThemePalette = ReturnType<typeof readThemePalette>
 
-export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: MemoryGraphProps): JSX.Element {
+export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: MemoryGraphProps & { active?: boolean }): JSX.Element {
   const t = useT()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const paletteRef = useRef<ThemePalette | null>(null)
@@ -306,12 +308,34 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
   const [hoveredId, setHoveredId] = useState<string | undefined>(undefined)
   hoveredIdRef.current = hoveredId
   const [dragging, setDragging] = useState(false)
+  const [stars, setStars] = useState(false)
+  const [style, setStyle] = useState<StarStyle>('nebula')
+  const [links, setLinks] = useState<StarLinks>('focus')
+  const [spin, setSpin] = useState(false)
+  const [meteors, setMeteors] = useState(false)
+  const [shower, setShower] = useState({ min: 12, max: 28, count: 1 })
+  const moving = stars && props.active !== false && !dragging && props.selectedId === undefined
+  const motion = useStarMotion(canvasRef, drawRef, moving && spin && hoveredId === undefined, moving && meteors, shower)
 
   const { nodes: visibleNodes, edges: visibleEdges, neighborIds } = useMemo(
     () => sliceVisibleGraph(props.graph, props.selectedId),
     [props.graph, props.selectedId],
   )
-  const layout = useMemo(() => compute3DLayout(visibleNodes, visibleEdges), [visibleNodes, visibleEdges])
+  const baseLayout = useMemo(() => compute3DLayout(visibleNodes, visibleEdges), [visibleNodes, visibleEdges])
+  const layout = useMemo(() => stars ? starPositions(style, baseLayout, visibleNodes) : baseLayout, [stars, style, baseLayout, visibleNodes])
+  const dust = useMemo(() => stars ? starDust(style, layout, visibleNodes) : [], [stars, style, layout, visibleNodes])
+  const focusId = props.selectedId ?? hoveredId
+  const displayEdges = useMemo(() => stars ? visibleEdges.filter(edge => showLink(edge, links, focusId)) : visibleEdges,
+    [stars, visibleEdges, links, focusId])
+  const neighbors = useMemo(() => {
+    if (!stars || props.selectedId !== undefined) return neighborIds
+    const ids = new Set<string>()
+    for (const edge of visibleEdges) {
+      if (edge.sourceId === hoveredId) ids.add(edge.targetId)
+      if (edge.targetId === hoveredId) ids.add(edge.sourceId)
+    }
+    return ids
+  }, [stars, props.selectedId, hoveredId, visibleEdges, neighborIds])
   const nodeVisuals = useMemo(() => {
     const map = new Map<string, { kind: ReturnType<typeof graphNodeKind>; color: string; baseRadius: number; label: string }>()
     for (const node of visibleNodes) {
@@ -351,13 +375,18 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
     const palette = paletteRef.current ?? (paletteRef.current = readThemePalette(canvas))
-    const cam = cameraRef.current
+    const camera = cameraRef.current
+    const cam = stars ? { ...camera, yaw: camera.yaw + motion.current.yaw } : camera
     const quiet = props.quiet === true
-    const focusId = props.selectedId ?? hoveredId
 
     ctx.clearRect(0, 0, width, height)
-    ctx.fillStyle = palette.bg
-    ctx.fillRect(0, 0, width, height)
+    if (stars) {
+      paintSky(ctx, width, height, dust, pt => project3DPoint(pt, cam, width, height), quiet)
+      if (meteors && moving && !motion.reduced) paintMeteors(ctx, motion.current.meteors)
+    } else {
+      ctx.fillStyle = palette.bg
+      ctx.fillRect(0, 0, width, height)
+    }
 
     const projectedById = new Map<string, ProjectedNode>()
     const projectedList: ProjectedNode[] = []
@@ -368,12 +397,13 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
       if (pt === undefined || visual === undefined) continue
       const p = project3DPoint(pt, cam, width, height)
       if (p === undefined) continue
-      const item: ProjectedNode = { id, node, sx: p.sx, sy: p.sy, rz: p.rz, scale: p.scale, radius: clamp(visual.baseRadius * p.scale, 3.5, 22) }
+      const radius = stars && visual.kind === 'memory' ? 3.5 + Math.pow(clamp(node.importance ?? 3, 1, 5) / 5, 1.6) * 6 : visual.baseRadius
+      const item: ProjectedNode = { id, node, sx: p.sx, sy: p.sy, rz: p.rz, scale: p.scale, radius: clamp(radius * p.scale, 3.5, 22) }
       projectedById.set(id, item)
       projectedList.push(item)
     }
 
-    const drawableEdges = visibleEdges
+    const drawableEdges = displayEdges
       .flatMap(edge => {
         const s = projectedById.get(edge.sourceId)
         const tgt = projectedById.get(edge.targetId)
@@ -396,13 +426,46 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
       ctx.lineWidth = (edge.type === 'entity' ? 1.4 : 1) * (connected ? 1.45 : 1)
       ctx.globalAlpha = quiet ? (connected ? 0.85 : focusId !== undefined ? 0.16 : 0.36) : (connected ? 0.9 : 0.48 * depthAlpha)
       ctx.moveTo(s.sx, s.sy)
-      ctx.lineTo(tgt.sx, tgt.sy)
+      if (stars) {
+        const bend = (hashString(s.id) % 2 ? -1 : 1) * (connected ? 0.18 : style === 'neural' ? 0.14 : 0.07)
+        const midX = (s.sx + tgt.sx) / 2 - (tgt.sy - s.sy) * bend
+        const midY = (s.sy + tgt.sy) / 2 + (tgt.sx - s.sx) * bend
+        if (quiet) ctx.strokeStyle = connected ? '#cfeaff' : '#91accd'
+        ctx.globalAlpha = connected ? 0.88 : focusId !== undefined ? 0.10 : depthAlpha * (style === 'neural' ? 0.64 : 0.36)
+        ctx.lineWidth = connected ? 1.25 : 0.8
+        ctx.quadraticCurveTo(midX, midY, tgt.sx, tgt.sy)
+      } else ctx.lineTo(tgt.sx, tgt.sy)
       ctx.stroke()
     }
     ctx.restore()
 
     projectedList.sort((a, b) => b.rz - a.rz)
     projectedRef.current = projectedList
+
+    if (stars) {
+      for (const item of projectedList) {
+        const highlight = item.id === focusId
+        paintStar(ctx, item, quiet, highlight, focusId !== undefined && !highlight && !neighbors.has(item.id), style)
+      }
+      const focus = focusId === undefined ? undefined : projectedById.get(focusId)
+      if (focus !== undefined) {
+        ctx.save()
+        ctx.font = '500 12px system-ui, sans-serif'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        const label = nodeVisuals.get(focus.id)!.label
+        const max = Math.max(1, width - 24)
+        const half = Math.min(max, ctx.measureText(label).width) / 2 + 6
+        const x = clamp(focus.sx, half, width - half)
+        const y = clamp(focus.sy + focus.radius + 18, 11, height - 11)
+        ctx.fillStyle = '#080f21ed'
+        ctx.fillRect(x - half, y - 10, 2 * half, 20)
+        ctx.fillStyle = '#f2f7ff'
+        ctx.fillText(label, x, y, max)
+        ctx.restore()
+      }
+      return
+    }
 
     const sparse = visibleNodes.length <= 16
     const canMeasure = typeof ctx.measureText === 'function'
@@ -464,7 +527,7 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
       }
       ctx.restore()
     }
-  }, [hoveredId, layout, neighborIds, nodeVisuals, props.quiet, props.selectedId, visibleEdges, visibleNodes])
+  }, [hoveredId, focusId, layout, neighborIds, neighbors, nodeVisuals, props.quiet, props.selectedId, displayEdges, visibleNodes, stars, style, dust, motion, meteors, moving])
 
   drawRef.current = draw
 
@@ -507,6 +570,11 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
   const setCamera = (camera: Camera3D) => {
     cameraRef.current = camera
     drawRef.current()
+  }
+
+  const resetView = () => {
+    motion.reset()
+    setCamera(DEFAULT_CAMERA)
   }
 
   const canvasCoordinates = (clientX: number, clientY: number, element: HTMLCanvasElement) => {
@@ -570,7 +638,7 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); props.onClearSelection?.(); return }
-    if (event.key === '0' || event.key === 'r' || event.key === 'R') { event.preventDefault(); setCamera(DEFAULT_CAMERA); return }
+    if (event.key === '0' || event.key === 'r' || event.key === 'R') { event.preventDefault(); resetView(); return }
     const yawStep = event.key === 'ArrowLeft' ? -0.18 : event.key === 'ArrowRight' ? 0.18 : 0
     const pitchStep = event.key === 'ArrowUp' ? -0.14 : event.key === 'ArrowDown' ? 0.14 : 0
     const zoomStep = event.key === '+' || event.key === '=' ? -120 : event.key === '-' || event.key === '_' ? 120 : 0
@@ -590,12 +658,13 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
 
   return (
     <>
-      <div className={css.graphCanvasControls} role="toolbar" aria-label={t('graph.orbitAria')}>
+      <div className={css.graphCanvasControls} data-orbit="" role="toolbar" aria-label={t('graph.orbitAria')}>
         <MnemonTooltip label={t('graph.orbitHint')} side="bottom"><span><i />{t('graph.orbitShort')}</span></MnemonTooltip>
+        <MnemonTooltip label={t('graph.starHint')} side="bottom" maxWidth={320}><button type="button" aria-pressed={stars} data-active={stars || undefined} onClick={() => setStars(value => !value)}>{t('graph.starMap')}</button></MnemonTooltip>
         {props.onQuietChange !== undefined && <MnemonTooltip label={t('graph.quietHint')} side="bottom" maxWidth={320}><button type="button" aria-pressed={props.quiet === true} data-active={props.quiet || undefined} onClick={() => props.onQuietChange?.(!props.quiet)}>{t('graph.quietAction')}</button></MnemonTooltip>}
         <MnemonTooltip label={t('graph.zoomInAction')} side="bottom"><button type="button" aria-label={t('graph.zoomInAction')} onClick={() => adjustZoom(-160)}>+</button></MnemonTooltip>
         <MnemonTooltip label={t('graph.zoomOutAction')} side="bottom"><button type="button" aria-label={t('graph.zoomOutAction')} onClick={() => adjustZoom(160)}>−</button></MnemonTooltip>
-        <button type="button" onClick={() => setCamera(DEFAULT_CAMERA)}>{t('graph.resetViewAction')}</button>
+        <button type="button" onClick={resetView}>{t('graph.resetViewAction')}</button>
       </div>
       <canvas
         ref={canvasRef}
@@ -603,10 +672,11 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
         role="img"
         tabIndex={0}
         data-view="3d"
+        data-stars={stars ? style : undefined}
         data-quiet={props.quiet || undefined}
         data-dragging={dragging || undefined}
         data-hover={hoveredId !== undefined || undefined}
-        aria-label={t('graph.aria3d', { nodes: props.graph.nodes.length, edges: props.graph.edges.length })}
+        aria-label={stars ? t('graph.starAria', { nodes: visibleNodes.length, edges: displayEdges.length }) : t('graph.aria3d', { nodes: props.graph.nodes.length, edges: props.graph.edges.length })}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -615,6 +685,30 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
         onPointerLeave={() => { if (dragRef.current === null && hoveredIdRef.current !== undefined) setHoveredId(undefined) }}
         onKeyDown={onKeyDown}
       />
+      {stars && <div className={css.starOptions} role="group" aria-label={t('graph.starOptions')}>
+        <label>{t('graph.starStyle')}<select value={style} onChange={event => setStyle(event.target.value as StarStyle)}>
+          {(['nebula', 'galaxy', 'neural'] as const).map(value => <option key={value} value={value}>{t(`graph.${value}`)}</option>)}
+        </select></label>
+        <label>{t('graph.links')}<select value={links} onChange={event => setLinks(event.target.value as StarLinks)}>
+          <option value="all">{t('graph.linksAll')}</option>
+          <option value="focus">{t('graph.linksFocus')}</option>
+          <option value="off">{t('graph.linksOff')}</option>
+        </select></label>
+        <label><input type="checkbox" disabled={motion.reduced} checked={spin && !motion.reduced} onChange={event => setSpin(event.target.checked)} />{t('graph.spin')}</label>
+        <label><input type="checkbox" disabled={motion.reduced} checked={meteors && !motion.reduced} onChange={event => setMeteors(event.target.checked)} />{t('graph.meteors')}</label>
+        {!motion.reduced && props.selectedId !== undefined && (spin || meteors) && <span role="status">{t('graph.motionPaused')}</span>}
+        {motion.reduced ? <span>{t('graph.reducedMotion')}</span> : meteors && (['min', 'max', 'count'] as const).map(key => (
+          <label key={key}>{t(key === 'min' ? 'graph.minGap' : key === 'max' ? 'graph.maxGap' : 'graph.perGroup')}
+            <input type="range" min={1} max={key === 'count' ? 12 : 120} value={shower[key]} onChange={event => {
+              const value = event.target.valueAsNumber
+              setShower(prev => ({ ...prev, [key]: value,
+                ...(key === 'min' && value > prev.max ? { max: value } : {}),
+                ...(key === 'max' && value < prev.min ? { min: value } : {}),
+              }))
+            }} /><span aria-hidden="true">{shower[key]}</span>
+          </label>
+        ))}
+      </div>}
       <label className={css.graphNodePicker}>
         <span>{t('graph.selectNodeAction')}</span>
         <select

@@ -540,7 +540,7 @@ export function OverviewPage(props: { client: MemorySpacesPageClient; active?: b
             </div>
             <div className={css.graphViewport}>
               {graphView === '3d'
-                ? <MemoryGraph3D graph={graph} selectedId={selected === null ? undefined : graphNodeKey(selected)} onSelect={setSelected} onClearSelection={clearGraphSelection} quiet={quietGraph} onQuietChange={changeGraphAppearance} />
+                ? <MemoryGraph3D graph={graph} active={props.active !== false} selectedId={selected === null ? undefined : graphNodeKey(selected)} onSelect={setSelected} onClearSelection={clearGraphSelection} quiet={quietGraph} onQuietChange={changeGraphAppearance} />
                 : <MemoryGraph graph={graph} selectedId={selected === null ? undefined : graphNodeKey(selected)} onSelect={setSelected} onClearSelection={clearGraphSelection} quiet={quietGraph} onQuietChange={changeGraphAppearance} />}
             </div>
             <div className={css.graphFooter}><span>{t('overview.graphComposition', { spaces: graphSpaces, memories: graphMemories, entities: graphEntities })}</span><span>{t('overview.graphCount', { visible: Math.min(graph.nodes.length, 60), total: graph.nodes.length })} · {t('overview.graphEdges', { count: graph.edges.length })}</span></div>
