@@ -1,4 +1,5 @@
 import type { ConversationNodeDefinition } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { isRetiredMemoryContent } from '../host/protocol.ts'
 import { isRecord } from './is-record.ts'
 
 export const retiredMemorySnapshot: ConversationNodeDefinition<null> = {
@@ -8,7 +9,7 @@ export const retiredMemorySnapshot: ConversationNodeDefinition<null> = {
     if (event.type !== 'developer/message') return null
     const message: unknown = event.data.message
     if (!isRecord(message) || message.role !== 'developer' || typeof message.id !== 'string'
-      || !Array.isArray(message.content) || message.content.length !== 0) return null
+      || !isRetiredMemoryContent(message.content)) return null
     const source = message.source
     if (!isRecord(source) || source.form !== 'memory-snapshot-retired') return null
     const owned = source.kind === 'dsh-mnemon' || source.kind === 'plugin:dsh-mnemon'
