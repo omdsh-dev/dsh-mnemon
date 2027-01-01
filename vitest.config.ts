@@ -6,6 +6,19 @@ import { LptSequencer } from './scripts/test-sequencer.ts'
 import SlowTestReporter from './scripts/slow-test-reporter.ts'
 import { clientCssPlugin } from './tsdown.config.ts'
 
+export const FORKS_TEST_FILES = [
+  'tests/pack.spec.ts',
+  'tests/composable-memory.spec.ts',
+  'tests/idle-review-tool-access-host.spec.ts',
+] as const
+
+export const SOURCE_TIMEOUT_DIRS = [
+  'plugins/dsh-mnemon-source-documents/tests',
+  'plugins/dsh-mnemon-source-runtime/tests',
+  'plugins/dsh-mnemon-source-skills/tests',
+  'plugins/dsh-mnemon-source-mneko/tests',
+] as const
+
 export default defineConfig({
   plugins: [
     // Vite SSR transform rejects CRLF shebang lines (`#!/usr/bin/env node\r\n`) on Windows.
@@ -86,13 +99,8 @@ export default defineConfig({
           exclude: [
             ...configDefaults.exclude,
             'scripts/fixtures/**',
-            'tests/pack.spec.ts',
-            'tests/composable-memory.spec.ts',
-            'tests/idle-review-tool-access-host.spec.ts',
-            'plugins/dsh-mnemon-source-documents/tests/**',
-            'plugins/dsh-mnemon-source-runtime/tests/**',
-            'plugins/dsh-mnemon-source-skills/tests/**',
-            'plugins/dsh-mnemon-source-mneko/tests/**',
+            ...FORKS_TEST_FILES,
+            ...SOURCE_TIMEOUT_DIRS.map(dir => `${dir}/**`),
           ],
         },
       },
@@ -103,12 +111,7 @@ export default defineConfig({
           pool: 'threads',
           // Mirror the 15s timeout declared in these four plugins' standalone vitest.config.ts files.
           testTimeout: 15_000,
-          include: [
-            'plugins/dsh-mnemon-source-documents/tests/**/*.{test,spec}.?(c|m)[jt]s?(x)',
-            'plugins/dsh-mnemon-source-runtime/tests/**/*.{test,spec}.?(c|m)[jt]s?(x)',
-            'plugins/dsh-mnemon-source-skills/tests/**/*.{test,spec}.?(c|m)[jt]s?(x)',
-            'plugins/dsh-mnemon-source-mneko/tests/**/*.{test,spec}.?(c|m)[jt]s?(x)',
-          ],
+          include: SOURCE_TIMEOUT_DIRS.map(dir => `${dir}/**/*.{test,spec}.?(c|m)[jt]s?(x)`),
         },
       },
       {
@@ -117,11 +120,7 @@ export default defineConfig({
           name: 'forks',
           pool: 'forks',
           // Isolate tests that depend on process-wide TZ, process.cpuUsage(), or independent fake timers.
-          include: [
-            'tests/pack.spec.ts',
-            'tests/composable-memory.spec.ts',
-            'tests/idle-review-tool-access-host.spec.ts',
-          ],
+          include: [...FORKS_TEST_FILES],
         },
       },
     ],
