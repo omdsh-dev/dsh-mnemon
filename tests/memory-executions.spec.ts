@@ -150,7 +150,8 @@ describe('Host memory execution ownership', () => {
 describe('Cordis context lifetime compatibility', () => {
   it('checks the published Cordis lifetime and accepts adapters without a fiber', async () => {
     const ctx = new Context()
-    const fiber = await ctx.plugin({ name: 'mnemon-context-lifetime', apply() {} })
+    const fiber = ctx.plugin({ name: 'mnemon-context-lifetime', apply() {} })
+    await fiber
     expect(contextIsActive({ fiber })).toBe(true)
     await fiber.dispose()
     expect(contextIsActive({ fiber })).toBe(false)

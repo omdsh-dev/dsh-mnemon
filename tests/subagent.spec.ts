@@ -41,14 +41,13 @@ it('accepts a write result with omitted IDs and validates IDs when supplied', ()
   expect(() => assertDshOutputValue(WRITE_SCHEMA, { ...skipped, memoryBodyIds: [1] })).toThrow('result.memoryBodyIds[0] must be a string')
   expect(() => assertDshOutputValue(WRITE_SCHEMA, { ...skipped, documentIds: null })).toThrow('result.documentIds must be an array')
 })
-it('discovers effective provider configuration without enumeration and rechecks live registration', async () => {
+it.each(['registry', 'components'] as const)('discovers effective provider configuration via %s and rechecks live registration', async key => {
   const names = ['preloaded-local']
   const host = subagents({ answer: 'Found.', citations: [] }, 'completed', names)
   delete host.value.list
   const effectiveConfig = { providerName: 'preloaded-local' }
-  const resultTools = Object.assign(toolRegistry().value, {
-    registry: { values: () => [{ fibers: [{ get effectiveConfig() { return effectiveConfig } }] }] },
-  })
+  const registry = { values: () => [{ fibers: [{ get effectiveConfig() { return effectiveConfig } }] }] }
+  const resultTools = Object.assign(toolRegistry().value, key === 'registry' ? { registry } : { [Symbol.for('cordis.components')]: registry })
   let coordinator = new MnemonSubagentCoordinator(host.value, runtimeSource(), resultTools)
   const ask = () => coordinator.answer(parent(), 'Question', [], new AbortController().signal)
   try {

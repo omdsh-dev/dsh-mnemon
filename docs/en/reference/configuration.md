@@ -145,7 +145,7 @@ mnemon:
 | `idleReviewMs` | `30000` | 5000–86400000 ms | Required continuous idle time after the threshold is reached (5 seconds to 24 hours; also editable under **Review limits** on the Layered strategy's page) |
 | `idleReview.enabled` | `true` | boolean | Independent automatic-review switch |
 | `idleReview.runtimeMemory` | `true` | boolean | Lets review change runtime memory (USER.md and MEMORY.md); `false` limits it to creating Documents |
-| `idleReview.cleanupSessions` | `false` | boolean | On hosts with workspace session deletion (tested on DSH 0.4.0-rc.1, 0.4.0-rc.2 and 0.4.1-alpha.1), permanently remove only the newly created temporary pair after a successful silent spawn review or automatic skill review. Keeps review results, manual and visible reviews, earlier sessions and any session you continue or pin. Older hosts keep archiving. |
+| `idleReview.cleanupSessions` | `false` | boolean | On hosts with workspace session deletion (tested on DSH 0.4.0-rc.1, 0.4.0-rc.2, 0.4.1-alpha.1 and 0.4.1-alpha.2), permanently remove only the newly created temporary pair after a successful silent spawn review or automatic skill review. Keeps review results, manual and visible reviews, earlier sessions and any session you continue or pin. Older hosts keep archiving. |
 | `idleReview.silent` | `true` | boolean | Hide automatic spawn review sessions from the reviewed conversation |
 | `idleReview.persistWatermark` | `false` | boolean | Retain attempt quota and cooling time for the same persisted parent session in its runtime storage root |
 | `idleReview.provider` | `spawn` | `spawn` / `fork` | Bounded checkpoint or inherited parent context |

@@ -35,9 +35,13 @@ export interface ActivationOwnership {
 
 const components = Symbol.for('cordis.components')
 
+interface ProviderRuntimeRegistry {
+  values(): Iterable<{ fibers: Iterable<{ readonly effectiveConfig?: unknown; readonly isReady?: boolean }> }>
+}
+
 export interface ProviderConfigurationHost {
-  [components]?: { fibers(): Iterable<{ readonly config?: unknown; readonly isReady?: boolean }> }
-  registry?: { values(): Iterable<{ fibers: Iterable<{ readonly effectiveConfig?: unknown }> }> }
+  [components]?: ProviderRuntimeRegistry | { fibers(): Iterable<{ readonly config?: unknown; readonly isReady?: boolean }> }
+  registry?: ProviderRuntimeRegistry
 }
 
 export function configuredProviderNames(host: ProviderConfigurationHost | undefined): string[] {
@@ -47,12 +51,12 @@ export function configuredProviderNames(host: ProviderConfigurationHost | undefi
       names.add(config.providerName)
     }
   }
-  const registry = host?.[components]
-  if (registry) {
+  const registry = host?.[components] ?? host?.registry
+  if (registry && 'fibers' in registry) {
     for (const fiber of registry.fibers()) if (fiber.isReady) collect(fiber.config)
   } else {
-    for (const runtime of host?.registry?.values() ?? []) {
-      for (const fiber of runtime.fibers) collect(fiber.effectiveConfig)
+    for (const runtime of registry?.values() ?? []) {
+      for (const fiber of runtime.fibers) if (fiber.isReady !== false) collect(fiber.effectiveConfig)
     }
   }
   return [...names]

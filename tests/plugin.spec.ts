@@ -174,7 +174,8 @@ describe('dsh-mnemon plugin composition', () => {
     // Official Web profile scopes Connection to webRuntime; Mnemon must be
     // installable after this fiber has already started, without restarting it.
     await root.plugin({ inject: ['webRuntime', 'connection.authentication'], apply: ctx => { new HostConnectionService(ctx, [], { isAuthenticated: () => true } as never) } })
-    const host = await root.plugin({ inject, apply: ctx => apply(ctx, { dataDir: dataDir() }) })
+    const host = root.plugin({ inject, apply: ctx => apply(ctx, { dataDir: dataDir() }) })
+    await host
     const connectionFiber = [...root.registry.values()].flatMap(runtime => [...runtime.fibers])
       .find(fiber => fiber.parent === host.ctx && Object.hasOwn(fiber.inject, 'connection'))
     expect(connectionFiber).toBeDefined()
@@ -222,7 +223,8 @@ describe('dsh-mnemon plugin composition', () => {
     root.provide('webServer', { register: () => () => {} })
     for (const name of ['tools', 'commands', 'settings', 'agents', 'subagents'] as const) root.provide(name, stub.ctx[name])
 
-    const host = await root.plugin({ inject, apply: ctx => apply(ctx, { dataDir: dir, syncEnabled: true }) })
+    const host = root.plugin({ inject, apply: ctx => apply(ctx, { dataDir: dir, syncEnabled: true }) })
+    await host
     await vi.waitFor(() => {
       expect(warn).not.toHaveBeenCalledWith('dsh-mnemon: automatic Git backup failed', expect.anything())
       const last = JSON.parse(readFileSync(join(dir, 'state', 'sync', 'last-run.json'), 'utf8')) as { at: string; pushed: boolean; commit: string }
@@ -274,7 +276,8 @@ describe('dsh-mnemon plugin composition', () => {
     root.provide('loader', { await: () => ready.promise })
     for (const name of ['tools', 'commands', 'settings', 'agents', 'subagents'] as const) root.provide(name, stub.ctx[name])
 
-    const host = await root.plugin({ inject, apply: ctx => apply(ctx, { dataDir: dir, syncEnabled: true }) })
+    const host = root.plugin({ inject, apply: ctx => apply(ctx, { dataDir: dir, syncEnabled: true }) })
+    await host
     await new Promise(resolve => setTimeout(resolve, 60))
     expect(warn).not.toHaveBeenCalledWith('dsh-mnemon: automatic Git backup failed', expect.anything())
     expect((JSON.parse(readFileSync(join(dir, 'state', 'sync', 'last-run.json'), 'utf8')) as { at: string }).at).toBe(overdueAt)
@@ -321,13 +324,14 @@ describe('dsh-mnemon plugin composition', () => {
     root.provide('webServer', { register: () => () => {} })
     for (const name of ['tools', 'commands', 'settings', 'agents', 'subagents'] as const) root.provide(name, stub.ctx[name])
 
-    const host = await root.plugin({
+    const host = root.plugin({
       inject,
       apply: ctx => {
         Object.assign(ctx.fiber, { entry })
         apply(ctx, { dataDir: dataDir() })
       },
     })
+    await host
     const settingsHandler = handlers.get('/dsh-mnemon-settings')
     expect(settingsHandler).toBeDefined()
     await expect(settingsHandler!('mutate', {
@@ -353,7 +357,7 @@ describe('dsh-mnemon plugin composition', () => {
     expect(new Set(directDshDependencies.map(([, version]) => version))).toEqual(new Set([baseline]))
     const legacyDsh020Peers = '>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0'
     expect(manifest.engines.node).toBe('>=20')
-    expect(manifest.engines.dsh).toBe(`${legacyDsh020Peers} || >=0.3.0-alpha.1 <0.4.0-0 || 0.4.0-alpha.1 || 0.4.0-rc.1 || 0.4.0-rc.2 || 0.4.1-alpha.1`)
+    expect(manifest.engines.dsh).toBe(`${legacyDsh020Peers} || >=0.3.0-alpha.1 <0.4.0-0 || 0.4.0-alpha.1 || 0.4.0-rc.1 || 0.4.0-rc.2 || 0.4.1-alpha.1 || 0.4.1-alpha.2`)
     expect(evaluatePluginCompatibility(manifest as never, {}, baseline)).toBeUndefined()
     for (const name of ['@deepseek-ai/dsh-app-boot', '@deepseek-ai/dsh-typert-protocol']) {
       expect(manifest.peerDependencies[name]).toBe(legacyDsh020Peers)

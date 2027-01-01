@@ -115,7 +115,7 @@ function host(disk: Files, symbolRoot = false) {
     state.entries.push(entry)
     let ctx!: Context
     let settings!: ProfileMnemonSettings
-    const fiber = await root.plugin({ inject: ['settings'], apply(child: Context) {
+    await root.plugin({ inject: ['settings'], apply(child: Context) {
       ctx = child
       Object.assign(child.fiber, { entry })
       child.fiber.config = Config(raw)
@@ -134,7 +134,7 @@ function host(disk: Files, symbolRoot = false) {
       settings.register('mnemon-ui', InteractionConfig, { applies: 'live' })
       settings.register(viewNamespace, ViewSchema, { applies: 'live', validate: preferences })
     } })
-    return { ctx, fiber, entry, settings }
+    return { ctx, fiber: ctx.fiber, entry, settings }
   }
 
   async function unmount(target: Mounted): Promise<void> {

@@ -60,7 +60,8 @@ describe('review tool guards', () => {
     it.each(['parent', 'child'] as const)('refuses a disposed %s without installing a tool guard', async target => {
       const f = fixture(), child = f.child('disposed-child')
       const ctx = new Context()
-      const fiber = await ctx.plugin({ name: 'mnemon-disposed-context', apply() {} })
+      const fiber = ctx.plugin({ name: 'mnemon-disposed-context', apply() {} })
+      await fiber
       await fiber.dispose()
       const agent = target === 'parent' ? f.parent : child.agent
       Object.assign(agent, { ctx: { ...agent.ctx, fiber } })

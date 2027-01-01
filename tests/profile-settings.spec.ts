@@ -38,7 +38,7 @@ function fixture(options: { editor?: boolean } = {}) {
     state.entries.push(entry)
     let ctx!: Context
     let settings!: ProfileMnemonSettings
-    const fiber = await root.plugin({
+    await root.plugin({
       inject: ['settings'],
       apply(child: Context, _config: Record<string, unknown>) {
         ctx = child
@@ -46,7 +46,7 @@ function fixture(options: { editor?: boolean } = {}) {
         settings = new ProfileMnemonSettings(child as unknown as HostContextShape, config)
       },
     }, config)
-    return { ctx, fiber, entry, settings }
+    return { ctx, fiber: ctx.fiber, entry, settings }
   }
 
   function commit(target: Mounted, config: unknown, paths: readonly (readonly string[])[]): void {

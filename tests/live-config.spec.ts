@@ -22,10 +22,11 @@ describe('live Host configuration', () => {
     const root = new Context()
     let received: unknown
     try {
-      const fiber = await root.plugin({
+      const fiber = root.plugin({
         Config: LiveConfig,
         apply(_ctx: Context, config: unknown) { received = config },
       }, { displayMode: 'builtin', remoteAccess: 'trusted-host' })
+      await fiber
       const config = received as ReturnType<typeof LiveConfig>
       expect(isVolatile(config.displayMode)).toBe(true)
       if (!isVolatile(config.displayMode)) throw new Error('The live schema must provide references on this host')
