@@ -44,8 +44,20 @@ export function headingIds(markdown) {
   return ids
 }
 
+function lineAtOffset(lineStarts, offset) {
+  let low = 0, high = lineStarts.length - 1
+  while (low <= high) {
+    const mid = (low + high) >>> 1
+    if (lineStarts[mid] <= offset) low = mid + 1
+    else high = mid - 1
+  }
+  return low
+}
+
 export function documentLinks(markdown) {
   const text = withoutFences(markdown).replace(/`+[^`\n]*`+/gu, '')
+  const lineStarts = [0]
+  for (let idx = text.indexOf('\n'); idx !== -1; idx = text.indexOf('\n', idx + 1)) lineStarts.push(idx + 1)
   const links = []
   const patterns = [
     /\]\(\s*(?:<([^>]+)>|([^\s)]+))/gu,
@@ -55,7 +67,7 @@ export function documentLinks(markdown) {
   ]
   for (const pattern of patterns) {
     for (const match of text.matchAll(pattern)) {
-      links.push({ url: htmlEntities(match[1] ?? match[2]), line: text.slice(0, match.index).split('\n').length })
+      links.push({ url: htmlEntities(match[1] ?? match[2]), line: lineAtOffset(lineStarts, match.index) })
     }
   }
   return links
@@ -69,8 +81,20 @@ export function checkDocuments(root, files) {
   const failures = []
   const referencedFiles = new Set()
   const cachedIds = new Map()
+  const cachedTargets = new Map()
   let localLinks = 0
   let anchors = 0
+
+  function inspectTarget(target) {
+    let info = cachedTargets.get(target)
+    if (info === undefined) {
+      info = existsSync(target)
+        ? { exists: true, isFile: target.endsWith('.md') && statSync(target).isFile(), relPosix: toPosix(relative(root, target)) }
+        : { exists: false, isFile: false, relPosix: '' }
+      cachedTargets.set(target, info)
+    }
+    return info
+  }
 
   for (const file of files) {
     const retired = RETIRED_DOC_ROOTS.find(prefix => file.startsWith(prefix))
@@ -93,12 +117,13 @@ export function checkDocuments(root, files) {
         continue
       }
       localLinks++
-      if (!existsSync(target)) {
+      const targetInfo = inspectTarget(target)
+      if (!targetInfo.exists) {
         failures.push(`${file}:${line}: missing ${url}`)
         continue
       }
-      referencedFiles.add(toPosix(relative(root, target)))
-      if (anchor && target.endsWith('.md') && statSync(target).isFile()) {
+      referencedFiles.add(targetInfo.relPosix)
+      if (anchor && targetInfo.isFile) {
         anchors++
         if (!cachedIds.has(target)) cachedIds.set(target, headingIds(readFileSync(target, 'utf8')))
         if (!cachedIds.get(target).has(anchor)) failures.push(`${file}:${line}: missing anchor ${url}`)

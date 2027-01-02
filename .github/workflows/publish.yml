@@ -52,7 +52,20 @@ jobs:
           package-manager-cache: false
 
       - name: Install release tooling
-        run: npm install --global npm@11 pnpm@10.13.1
+        run: npm install --global npm@11 pnpm@10.13.1 --no-fund --no-audit
+
+      - name: Resolve pnpm store path
+        id: pnpm-cache
+        shell: bash
+        run: echo "path=$(pnpm store path --silent | tr -d '\r')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-cache.outputs.path }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
 
       - name: Resolve release metadata
         id: release
@@ -84,7 +97,7 @@ jobs:
           echo "notes=$notes" >> "$GITHUB_OUTPUT"
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --prefer-offline
 
       - name: Verify release composition, selection and channel
         run: pnpm run release:check
@@ -139,10 +152,24 @@ jobs:
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
-      - name: Install release tooling and runtime dependencies
-        run: |
-          npm install --global npm@11 pnpm@10.13.1
-          pnpm install --frozen-lockfile
+      - name: Install release tooling
+        run: npm install --global npm@11 pnpm@10.13.1 --no-fund --no-audit
+
+      - name: Resolve pnpm store path
+        id: pnpm-cache
+        shell: bash
+        run: echo "path=$(pnpm store path --silent | tr -d '\r')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-cache.outputs.path }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Install runtime dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
 
       - name: Download frozen release artifacts
         uses: actions/download-artifact@v5
