@@ -1,4 +1,4 @@
-import { memo, useCallback, useId, useMemo, useState, type JSX, type ReactNode } from 'react'
+import { memo, useCallback, useId, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { IconChevronDownOutlineRegular, IconLinkOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular, StateDot, Switch, Tag, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MemoryCompositionStatus } from '../host/protocol.ts'
 import type { MemoryPluginEntryView, MemoryPluginPreference, MemoryViewDashboard } from '../host/view-protocol.ts'
@@ -19,7 +19,9 @@ import {
   type MemoryComponentModel,
   type SwitchPlan,
 } from './component-model.ts'
+import { useMountedRef } from './async-guard.ts'
 import { ActionButton, Callout, Reveal, TARGET } from './feedback.tsx'
+import { handleInputKeyDown } from './ime.ts'
 import { MnemonTooltip } from './tooltip.tsx'
 import type { MnemonKey, MnemonTranslate } from './locales.ts'
 import css from './MnemonSettingsCard.module.css'
@@ -70,19 +72,19 @@ export function usePageTrail(): PageTrail {
   }), [state.trail, state.section, open, back, close])
 }
 
-export function PageLink(props: { label: string; onOpen: () => void }): JSX.Element {
+export const PageLink = memo(function PageLink(props: { label: string; onOpen: () => void }): JSX.Element {
   return <button type="button" className={css.pageLink} aria-haspopup="dialog" onClick={props.onOpen}><span>{props.label}</span></button>
-}
+})
 
-export function SettingsGear(props: { label: string; onOpen: () => void }): JSX.Element {
+export const SettingsGear = memo(function SettingsGear(props: { label: string; onOpen: () => void }): JSX.Element {
   return <MnemonTooltip label={props.label} side="top">
     <button type="button" className={css.boardIconButton} aria-haspopup="dialog" aria-label={props.label} onClick={props.onOpen}>
       <IconSettingsOutlineRegular size={16} />
     </button>
   </MnemonTooltip>
-}
+})
 
-export function ComponentChips(props: { label?: string | undefined; chips: readonly { key: string; name: string; on: boolean; title: string; open: (() => void) | undefined }[] }): JSX.Element | null {
+export const ComponentChips = memo(function ComponentChips(props: { label?: string | undefined; chips: readonly { key: string; name: string; on: boolean; title: string; open: (() => void) | undefined }[] }): JSX.Element | null {
   if (props.chips.length === 0) return null
   return <span className={css.boardLinks}>
     {props.label !== undefined && <span className={css.boardLinksLabel}>{props.label}</span>}
@@ -92,7 +94,7 @@ export function ComponentChips(props: { label?: string | undefined; chips: reado
         <IconLinkOutlineRegular size={12} />{chip.name}
       </button></MnemonTooltip>)}
   </span>
-}
+})
 
 export interface LayerSettings {
   set(layerId: string, enabled: boolean): Promise<void>
@@ -209,6 +211,9 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
   const localePreference = useLocalePreference(language)
   const instance = useId()
   const [layerPending, setLayerPending] = useState<{ layerId: string; on: boolean } | null>(null)
+  const layersRef = useRef(layers)
+  layersRef.current = layers
+  const mountedRef = useMountedRef()
   const ownPages = usePageTrail()
   const pages = props.pages ?? ownPages
   const openPage = pages.open
@@ -364,7 +369,9 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
       const pending = layerPending !== null && layerPending.layerId === layerId ? layerPending.on : undefined
       const run = (next: boolean): void => {
         if (component === undefined || !component.writable || !saved) setLayerPending({ layerId, on: next })
-        void switchLayer(currentView, system, layers, layerId, next).finally(() => setLayerPending(current => current?.layerId === layerId ? null : current))
+        void switchLayer(currentView, system, layersRef.current, layerId, next).finally(() => {
+          if (mountedRef.current) setLayerPending(current => current?.layerId === layerId ? null : current)
+        })
       }
       if (component !== undefined) {
         const base = componentItem(component, 'layer:' + layerId, true, false)
@@ -425,7 +432,6 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
     componentsUnavailable,
     dashboard,
     layerPending,
-    layers,
     localePreference,
     locked,
     name,
@@ -546,7 +552,9 @@ export function CompositionBoard(props: CompositionBoardProps): JSX.Element | nu
       pending={working?.key.startsWith('strategy:') === true} onOpen={model.selected === undefined ? undefined : () => pages.open(model.selected!.entryId, 'configuration')} />}
     {total > MIN_SEARCH_COMPONENTS && <label className={css.boardSearch}>
       <IconSearchOutlineRegular size={14} />
-      <input type="search" value={query} placeholder={t('board.search')} aria-label={t('board.search')} onChange={event => setQuery(event.target.value)} />
+      <input type="search" value={query} placeholder={t('board.search')} aria-label={t('board.search')}
+        onChange={event => setQuery(event.target.value)}
+        onKeyDown={event => handleInputKeyDown(event, { onEscape: () => query !== '' ? setQuery('') : false })} />
     </label>}
     {sourceRows.length > 0 ? <div className={css.boardGroup}>
       <div className={css.boardGroupHead}><Heading group>{t('board.sources')}</Heading><span>{count(sourceItems)}</span></div>
@@ -564,7 +572,7 @@ function rank(role: string): number {
   return index < 0 ? ROLE_GROUPS.length : index
 }
 
-function MainStrategyRow(props: CompositionBoardProps & { model: MemoryComponentModel; dashboard: MemoryViewDashboard; locked: boolean; pending: boolean; name: Name; onOpen: (() => void) | undefined }): JSX.Element | null {
+const MainStrategyRow = memo(function MainStrategyRow(props: CompositionBoardProps & { model: MemoryComponentModel; dashboard: MemoryViewDashboard; locked: boolean; pending: boolean; name: Name; onOpen: (() => void) | undefined }): JSX.Element | null {
   const { model, dashboard, t } = props
   const localePreference = useLocalePreference(props.language)
   const id = useId()
@@ -591,7 +599,7 @@ function MainStrategyRow(props: CompositionBoardProps & { model: MemoryComponent
       </div>
     </div>
   </div>
-}
+})
 
 function problemOf(props: CompositionBoardProps, model: MemoryComponentModel, dashboard: MemoryViewDashboard, name: Name): Problem | undefined {
   const { view, system, t } = props

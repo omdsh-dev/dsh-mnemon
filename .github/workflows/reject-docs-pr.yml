@@ -4,6 +4,10 @@ on:
   pull_request_target:
     types: [opened, reopened, edited, ready_for_review]
 
+concurrency:
+  group: reject-docs-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
   issues: write
@@ -13,6 +17,7 @@ jobs:
   reject:
     name: 关闭外部仅文档 PR / Close external documentation-only PRs
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: ${{ !github.event.pull_request.draft }}
 
     steps:
@@ -20,7 +25,18 @@ jobs:
         uses: actions/github-script@v8
         with:
           script: |
-            const pr = context.payload.pull_request;
+            const eventPr = context.payload.pull_request;
+            if (!eventPr) {
+              return;
+            }
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: eventPr.number,
+            });
+            if (pr.state !== 'open' || pr.draft) {
+              return;
+            }
             const title = (pr.title || '').trim();
             if (!/^docs(?:\b|\s*\()/i.test(title)) {
               return;

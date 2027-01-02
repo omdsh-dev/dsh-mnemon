@@ -21,6 +21,7 @@ Most scripts run through a `package.json` script; run the rest with `node` from 
 | `verify-sync-git.mjs` | `pnpm run e2e:sync` | Two real DSH Web hosts over disposable homes publish to a real bare repository through the sync, settings, review and pack channels | `MNEMON_E2E_DSH`; `MNEMON_SYNC_E2E_KEEP=1` keeps the fixture |
 | `root-tests.config.ts` | `pnpm run test:root` | Runs the root tests with the same worker pools as the full suite, excluding plugin tests | — |
 | `installed-dsh.config.ts` | `pnpm run test:installed-dsh` | Runs the root tests with every `@deepseek-ai/*` import resolved from an installed DSH | `DSH_HOST_ROOT` (required) |
+| `workspace-paths.ts` | Imported by `tsdown.config.ts` and `vitest.config.ts` | Derives exact module aliases and workspace package roots from `tsconfig.json` `compilerOptions.paths` | — |
 | `test-workers.ts` | Imported by `vitest.config.ts` | Number of root Vitest workers: `min(6, max(cpus - 1, 1), max(1, floor(totalGiB / 3.5)))`; `--maxWorkers` on the command line overrides it | — |
 | `test-sequencer.ts` | Imported by `vitest.config.ts` | LPT (longest-first) Vitest file sequencer reading `.tmp/test-timings.json` with static fallback weights | — |
 | `slow-test-reporter.ts` | Imported by `vitest.config.ts` | Records per-file durations to `.tmp/test-timings.json` and prints the Top 5 slowest files and tests `>= 3000ms` | — |

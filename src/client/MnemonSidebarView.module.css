@@ -87,6 +87,12 @@
   transition: color 150ms var(--ds-ease-in-out, cubic-bezier(.4, 0, .2, 1)), border-bottom-color 150ms var(--ds-ease-in-out, cubic-bezier(.4, 0, .2, 1));
 }
 .shell .memoryTabs button:hover { color: var(--dsw-alias-label-primary); }
+.shell .memoryTabs button:active { opacity: .8; }
+.shell .memoryTabs button:focus-visible {
+  border-radius: var(--dsw-radius-xs);
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
 .shell .memoryTabs button[data-active] {
   border-bottom-color: var(--dsw-alias-label-primary);
   color: var(--dsw-alias-label-primary);
@@ -118,6 +124,14 @@
   line-height: 18px;
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
+.shell .itemActionButton:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+.shell .itemActionButton:disabled {
+  cursor: default;
+  opacity: .45;
+}
 .shell .itemEditAction {
   border: .5px solid var(--dsw-alias-border-l3);
   color: var(--dsw-alias-label-primary);
@@ -133,6 +147,9 @@
 .shell .itemDangerAction:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover-danger, color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent));
   text-decoration: none;
+}
+.shell .itemDangerAction:active:not(:disabled) {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent);
 }
 
 @media (max-width: 760px) {

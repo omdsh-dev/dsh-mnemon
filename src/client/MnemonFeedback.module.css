@@ -22,14 +22,21 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 10px;
+  border: .5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-md);
   padding: 10px 12px;
   background: var(--dsw-alias-bg-module-platform);
   font-size: 12px;
   line-height: 18px;
 }
-.callout[data-tone='error'] { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 7%, var(--dsw-alias-bg-module-platform)); }
-.callout[data-tone='warning'] { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, var(--dsw-alias-bg-module-platform)); }
+.callout[data-tone='error'] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 24%, var(--dsw-alias-border-l2));
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 7%, var(--dsw-alias-bg-module-platform));
+}
+.callout[data-tone='warning'] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 26%, var(--dsw-alias-border-l2));
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, var(--dsw-alias-bg-module-platform));
+}
 .calloutDot { flex: none; align-self: flex-start; margin-top: 4px; }
 .calloutCopy { display: flex; min-width: min(220px, 100%); flex: 1 1 0; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 .calloutCopy strong { color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 500; line-height: 20px; }
@@ -53,10 +60,15 @@
   font-size: 12px;
   line-height: 18px;
   text-align: left;
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms cubic-bezier(.22, 1, .36, 1);
 }
 button.chip { cursor: pointer; }
-button.chip:hover { background: var(--dsw-alias-interactive-bg-hover); }
+button.chip:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+button.chip:active:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); transform: scale(.98); }
+button.chip:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
 .chip[data-state='idle'] { border-style: dashed; color: var(--dsw-alias-label-tertiary); }
 .chip[data-state='warning'] { border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, transparent); }
 .chip[data-state='error'] { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent); }

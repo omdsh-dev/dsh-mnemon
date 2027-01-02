@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, rmdirSync, statSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { StorageRoot } from './config/index.ts'
+import { withSyncDirectoryLock } from './directory-lock.ts'
 import { writeAtomicJsonSync } from './fs-atomic.ts'
 import type { MnemonReviewEntry, MnemonReviewLedgerView, MnemonReviewOpinion, MnemonReviewStatus } from './protocol.ts'
 
@@ -221,26 +222,11 @@ export class MnemonReviewLedger {
 
   private withFileLock<T>(operation: () => T): T {
     mkdirSync(this.directoryPath, { recursive: true, mode: 0o700 })
-    const lock = `${this.ledgerPath}.lock`
-    let acquired = false
-    for (let attempt = 0; attempt < 64; attempt += 1) {
-      try {
-        mkdirSync(lock, { mode: 0o700 })
-        acquired = true
-        break
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-        try {
-          if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmdirSync(lock)
-        } catch {}
-      }
-    }
-    if (!acquired) throw new Error('review ledger is busy: ' + this.ledgerPath)
-    try {
-      return operation()
-    } finally {
-      try { rmdirSync(lock) } catch {}
-    }
+    return withSyncDirectoryLock(
+      `${this.ledgerPath}.lock`,
+      { attempts: 64, staleMs: LOCK_STALE_MS, onBusy: () => new Error('review ledger is busy: ' + this.ledgerPath) },
+      operation,
+    )
   }
 
   private snapshot(): Pick<CachedLedger, 'entries' | 'byId' | 'pendingCount'> {

@@ -4,6 +4,8 @@ import type { LiveMnemonRuntime } from './runtime.ts'
 const BUSY_MESSAGE = 'another Mnemon sync operation is still running'
 
 const MINUTE_MS = 60_000
+const MAX_TIMER_MS = 2_147_483_647
+const MAX_DATE_MS = 8_640_000_000_000_000
 
 export class MnemonAutoBackupScheduler {
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -61,11 +63,12 @@ export class MnemonAutoBackupScheduler {
 
   snapshot(): MnemonSyncAutoBackup {
     const { minutes } = this.readSettings()
-    const available = minutes > 0 && !this.stopped
+    const available = Number.isFinite(minutes) && minutes > 0 && !this.stopped
+    const validNextRun = this.nextRunAt !== undefined && Number.isFinite(this.nextRunAt) && Math.abs(this.nextRunAt) <= MAX_DATE_MS
     return {
       available,
       ...(this.lastAt === undefined ? {} : { lastAt: this.lastAt }),
-      ...(this.nextRunAt === undefined || !available ? {} : { nextAt: new Date(this.nextRunAt).toISOString() }),
+      ...(!validNextRun || !available ? {} : { nextAt: new Date(this.nextRunAt!).toISOString() }),
       ...(this.lastError === undefined ? {} : { lastError: this.lastError }),
       ...(this.lastError === undefined || this.lastFailure === undefined ? {} : { lastFailure: this.lastFailure }),
       ...(this.lastCommit === undefined ? {} : { lastCommit: this.lastCommit }),
@@ -93,22 +96,30 @@ export class MnemonAutoBackupScheduler {
   private schedule(): void {
     if (this.stopped || !this.ready || this.running || this.timer !== undefined) return
     const { minutes, hasRepository } = this.readSettings()
-    if (minutes <= 0) {
-      this.nextRunAt = undefined
-      return
-    }
     const nowMs = this.now().getTime()
-    const intervalMs = minutes * MINUTE_MS
+    if (!Number.isFinite(minutes) || minutes <= 0 || !Number.isFinite(nowMs)) { this.nextRunAt = undefined; return }
     const persisted = hasRepository ? this.persistedLastRunAt(nowMs) : undefined
-    const baseline = this.lastAttemptAt !== undefined && this.lastAttemptAt <= nowMs
+    const baseline = this.lastAttemptAt !== undefined && Number.isFinite(this.lastAttemptAt) && this.lastAttemptAt <= nowMs
       ? persisted === undefined ? this.lastAttemptAt : Math.max(persisted, this.lastAttemptAt)
       : persisted ?? nowMs
-    const waitMs = Math.max(0, baseline + intervalMs - nowMs)
-    this.nextRunAt = nowMs + waitMs
+    const rawWaitMs = baseline + minutes * MINUTE_MS - nowMs
+    const waitMs = Math.max(0, rawWaitMs)
+    const nextRunAt = nowMs + waitMs
+    if (!Number.isFinite(rawWaitMs) || !Number.isFinite(nextRunAt)) { this.nextRunAt = undefined; return }
+    this.nextRunAt = nextRunAt
+    this.armTimer(waitMs)
+  }
+
+  private armTimer(remainingMs: number): void {
+    if (!Number.isFinite(remainingMs)) return
+    const chunkMs = Math.min(MAX_TIMER_MS, Math.max(0, remainingMs))
+    const leftoverMs = remainingMs - chunkMs
     this.timer = setTimeout(() => {
       this.timer = undefined
-      void this.run()
-    }, waitMs)
+      if (this.stopped || !this.ready || this.running) return
+      if (leftoverMs > 0) this.armTimer(leftoverMs)
+      else void this.run()
+    }, chunkMs)
   }
 
   private cancel(): void {

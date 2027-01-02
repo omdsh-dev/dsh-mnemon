@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
+import { writeAtomicJsonSync } from './fs-atomic.ts'
 import { machineLabelValid, MNEMON_MACHINE_LABEL_MAX, type MnemonMachineIdentity, type MnemonMachineLabelSource } from './protocol.ts'
 import type { StorageRoot } from './storage-root.ts'
 
@@ -87,14 +88,7 @@ export class MnemonMachineStore {
   }
 
   private write(identity: MnemonMachineIdentity, source: MnemonMachineLabelSource): MnemonMachineRecord {
-    mkdirSync(this.directory(), { recursive: true, mode: 0o700 })
-    const temporary = `${this.path()}.${randomUUID()}.tmp`
-    try {
-      writeFileSync(temporary, `${JSON.stringify({ version: MNEMON_MACHINE_VERSION, ...identity, labelSource: source }, null, 2)}\n`, { mode: 0o600 })
-      renameSync(temporary, this.path())
-    } finally {
-      rmSync(temporary, { force: true })
-    }
+    writeAtomicJsonSync(this.path(), { version: MNEMON_MACHINE_VERSION, ...identity, labelSource: source })
     return { identity, source }
   }
 }

@@ -1,7 +1,7 @@
 import { useMemoryComposerInset } from './memory-composer.tsx'
 import { isWorkspaceStorageScope } from '../host/protocol.ts'
 import { isDefaultSourceInstance } from '../host/protocol.ts'
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
 import { IconChevronLeftOutline14, IconRefreshOutlineRegular, IconSettingsOutlineRegular } from './ui-icons.ts'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 
@@ -14,6 +14,7 @@ import { StatusPage, storageScopeLabel, type ComponentCard, type LayerState } fr
 import { SourceManagementPage } from './SourceManagementPage.tsx'
 import { useWorkspaceStatus } from './use-workspace-status.ts'
 import { useSourceCatalog } from './use-source-catalog.ts'
+import { configEqual } from './view-store.ts'
 import { invalidateSkillActivity } from './SkillTurnTail.tsx'
 import { managedSourceTypeId, sourcePageEntryId, stoppedSourceTypeId, useWorkspaceNavigation, type Page, type SourceNavigationEntry } from './use-workspace-navigation.ts'
 import { requestComponentPage } from './component-page-request.ts'
@@ -31,6 +32,7 @@ import { WorkbenchStatusContext } from './component-status.tsx'
 import { useDocumentVisible } from './document-visibility.ts'
 import { MNEMON_COMPONENT_STATUS_SLOT } from './component-ui.tsx'
 import { Callout, Reveal, useToast } from './feedback.tsx'
+import { isImeComposing } from './ime.ts'
 import { MnemonTooltip } from './tooltip.tsx'
 import feedbackCss from './MnemonFeedback.module.css'
 import { Button, StateDot, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -86,7 +88,7 @@ const EMPTY_SOURCE_PAGE_DIRECTORY: MemorySourcePageDirectory = {
   subscribe: () => () => {},
 }
 
-function CompositionStatus(props: { tone: StateDotState; label: string; strategy?: string | undefined; layers: ReadonlyArray<{ id: string; label: string; state: 'on' | 'off' | 'stopped' | 'memory-off' }>; onOpen: (() => void) | undefined }): JSX.Element {
+const CompositionStatus = memo(function CompositionStatus(props: { tone: StateDotState; label: string; strategy?: string | undefined; layers: ReadonlyArray<{ id: string; label: string; state: 'on' | 'off' | 'stopped' | 'memory-off' }>; onOpen: (() => void) | undefined }): JSX.Element {
   const t = useT()
   const summaryId = useId()
   const layerDot = (state: 'on' | 'off' | 'stopped' | 'memory-off'): StateDotState => state === 'on' ? 'done' : state === 'stopped' ? 'warning' : 'idle'
@@ -112,7 +114,7 @@ function CompositionStatus(props: { tone: StateDotState; label: string; strategy
       {props.onOpen !== undefined && <span className={css.compositionHint}>{t('header.compositionHint')}</span>}
     </span>
   </span>
-}
+})
 
 function OrdinaryNotices(props: { remoteReadOnly: boolean; reviewPaused: LifecycleAgentSnapshot['idleReviewBlocked'] }): JSX.Element | null {
   const t = useT()
@@ -162,7 +164,7 @@ function SourceStoppedPage(props: { title: string; memoryOff: boolean; onOpenCon
   </div>
 }
 
-function WorkspaceNavigation(props: { page: Page; onSelect(page: Page): void; sourcePages: readonly SourceNavigationEntry[]; disabledTypes: ReadonlySet<string>; memoryOff: boolean }): JSX.Element {
+const WorkspaceNavigation = memo(function WorkspaceNavigation(props: { page: Page; onSelect(page: Page): void; sourcePages: readonly SourceNavigationEntry[]; disabledTypes: ReadonlySet<string>; memoryOff: boolean }): JSX.Element {
   const t = useT()
   const navRef = useRef<HTMLDivElement | null>(null)
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
@@ -171,6 +173,7 @@ function WorkspaceNavigation(props: { page: Page; onSelect(page: Page): void; so
     ...props.sourcePages,
   ]
   const entries = allEntries.filter(entry => entry.primary)
+  if (tabRefs.current.length > entries.length) tabRefs.current.length = entries.length
   const selectedType = sourcePageEntryId(props.page)?.split('/')[0]
   const isActive = (item: SourceNavigationEntry): boolean =>
     props.page === item.page || selectedType !== undefined && selectedType === item.sourceTypeId
@@ -200,7 +203,7 @@ function WorkspaceNavigation(props: { page: Page; onSelect(page: Page): void; so
   }, [activeIndex])
 
   const onTabKeyDown = (index: number, event: KeyboardEvent<HTMLButtonElement>): void => {
-    if (event.altKey || event.ctrlKey || event.metaKey) return
+    if (isImeComposing(event) || event.altKey || event.ctrlKey || event.metaKey) return
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft' && event.key !== 'Home' && event.key !== 'End') return
     const enabledIndices = entries.map((_, i) => i).filter(i => {
       const el = tabRefs.current[i]
@@ -234,7 +237,7 @@ function WorkspaceNavigation(props: { page: Page; onSelect(page: Page): void; so
   return <div className={appearanceClass(css.topNavigation, sidebarCss.topNavigation)}>
     <div ref={navRef} className={appearanceClass(css.nav, sidebarCss.nav)} role="tablist" aria-label={t('nav.aria')}>{entries.map(button)}</div>
   </div>
-}
+})
 
 function RestartReminder({ pending }: { pending: VersionRestartStatus }): JSX.Element {
   const t = useT()
@@ -344,13 +347,25 @@ function MnemonWorkspace({ connection, settingsScope, sessionId, workspaceId, wo
     const running = new Set(sourceInstances.map(source => source.sourceTypeId))
     return new Set(Object.keys(stoppedLayers).filter(id => !running.has(id) && shows(id)))
   }, [sourceCatalog, sourceInstances, stoppedLayers, shows])
-  const [dashboard, setDashboard] = useState<MemoryViewDashboard | null>(null)
+  const [dashboardState, setDashboardState] = useState<{ scopeKey: string; value: MemoryViewDashboard | null }>(() => ({ scopeKey: surfaceScopeKey, value: null }))
+  const dashboard = dashboardState.scopeKey === surfaceScopeKey ? dashboardState.value : null
   const dashboardClientRef = useRef(client)
   dashboardClientRef.current = client
   useEffect(() => {
     if (!active) return
     let current = true
-    dashboardClientRef.current.viewDashboard().then(value => { if (current) setDashboard(Array.isArray(value?.entries) ? value : null) }, () => { if (current) setDashboard(null) })
+    dashboardClientRef.current.viewDashboard().then(
+      value => {
+        if (!current) return
+        const next = Array.isArray(value?.entries) ? value : null
+        setDashboardState(previous => (
+          previous.scopeKey === surfaceScopeKey && configEqual(previous.value, next)
+            ? previous
+            : { scopeKey: surfaceScopeKey, value: next }
+        ))
+      },
+      () => { if (current) setDashboardState({ scopeKey: surfaceScopeKey, value: null }) },
+    )
     return () => { current = false }
   }, [active, surfaceScopeKey, dashboardRevision, componentRevision])
   const sourceName = useCallback((sourceTypeId: string, fallback?: string): string => {
@@ -513,29 +528,32 @@ function MnemonWorkspace({ connection, settingsScope, sessionId, workspaceId, wo
   }
   const activeStoppedType = stoppedSourceTypeId(page)
   const stoppedTitle = (sourceTypeId: string): string => sourceName(sourceTypeId, sourceNavigationEntries.find(entry => entry.page === page)?.label)
-  const layerState = (sourceTypeId: string): LayerState => disabledTypes.has(sourceTypeId) ? 'off'
-    : !stoppedTypes.has(sourceTypeId) ? 'on' : memoryOff ? 'memory-off' : 'stopped'
-  const layerIds = Object.keys(status?.memorySystem?.configuration.layers ?? {})
-  const headerLayers = layerIds.map(id => ({ id, label: sourceName(id), state: layerState(id) }))
-  const navPageBySourceType = new Map<string, Page>()
-  for (const entry of sourceNavigationEntries) {
-    if (entry.primary && entry.sourceTypeId !== undefined && !navPageBySourceType.has(entry.sourceTypeId)) {
-      navPageBySourceType.set(entry.sourceTypeId, entry.page)
-    }
-  }
-  const sourceComponents = (dashboard?.entries ?? []).filter(entry =>
-    entry.roles.includes('source') && (entry.enabled || entry.packageName !== 'dsh-mnemon-source-mneko'))
-  const layerOrder = new Map(layerIds.map((id, index) => [id, index]))
-  const rank = (entry: MemoryPluginEntryView): number => layerOrder.get(layerOf(entry) ?? '') ?? layerIds.length
-  const componentCards: ComponentCard[] = dashboard === null
-    ? layerIds.map(id => {
-      const targetPage = navPageBySourceType.get(id)
-      return {
-        key: id, packageName: 'dsh-mnemon-source-' + id, label: sourceName(id), enabled: layerState(id) !== 'off', state: layerState(id),
-        ...(targetPage === undefined ? {} : { onSelect: () => openTab(targetPage) }),
+  const layerState = useCallback((sourceTypeId: string): LayerState => disabledTypes.has(sourceTypeId) ? 'off'
+    : !stoppedTypes.has(sourceTypeId) ? 'on' : memoryOff ? 'memory-off' : 'stopped', [disabledTypes, memoryOff, stoppedTypes])
+  const configuredLayerMap = status?.memorySystem?.configuration.layers
+  const layerIds = useMemo(() => Object.keys(configuredLayerMap ?? {}), [configuredLayerMap])
+  const headerLayers = useMemo(() => layerIds.map(id => ({ id, label: sourceName(id), state: layerState(id) })), [layerIds, layerState, sourceName])
+  const componentCards = useMemo<ComponentCard[]>(() => {
+    const navPageBySourceType = new Map<string, Page>()
+    for (const entry of sourceNavigationEntries) {
+      if (entry.primary && entry.sourceTypeId !== undefined && !navPageBySourceType.has(entry.sourceTypeId)) {
+        navPageBySourceType.set(entry.sourceTypeId, entry.page)
       }
-    })
-    : [...sourceComponents].sort((left, right) => rank(left) - rank(right)).map(entry => {
+    }
+    if (dashboard === null) {
+      return layerIds.map(id => {
+        const targetPage = navPageBySourceType.get(id)
+        return {
+          key: id, packageName: 'dsh-mnemon-source-' + id, label: sourceName(id), enabled: layerState(id) !== 'off', state: layerState(id),
+          ...(targetPage === undefined ? {} : { onSelect: () => openTab(targetPage) }),
+        }
+      })
+    }
+    const sourceComponents = dashboard.entries.filter(entry =>
+      entry.roles.includes('source') && (entry.enabled || entry.packageName !== 'dsh-mnemon-source-mneko'))
+    const layerOrder = new Map(layerIds.map((id, index) => [id, index]))
+    const rank = (entry: MemoryPluginEntryView): number => layerOrder.get(layerOf(entry) ?? '') ?? layerIds.length
+    return [...sourceComponents].sort((left, right) => rank(left) - rank(right)).map(entry => {
       const layerId = layerOf(entry)
       const targetPage = layerId === undefined ? undefined : navPageBySourceType.get(layerId)
       return {
@@ -544,14 +562,16 @@ function MnemonWorkspace({ connection, settingsScope, sessionId, workspaceId, wo
         ...(targetPage === undefined ? {} : { onSelect: () => openTab(targetPage) }),
       }
     })
-  const renderCard = (card: ComponentCard): ReactNode => renderSlot === undefined ? <strong>{t('board.running')}</strong> : renderSlot(MNEMON_COMPONENT_STATUS_SLOT, {
+  }, [dashboard, layerIds, layerState, localePreference, memoryOff, openTab, sourceName, sourceNavigationEntries])
+  const renderCard = useCallback((card: ComponentCard): ReactNode => renderSlot === undefined ? <strong>{t('board.running')}</strong> : renderSlot(MNEMON_COMPONENT_STATUS_SLOT, {
     component: { packageName: card.packageName, label: card.label, enabled: card.enabled }, language: locale,
     ...(sessionId === undefined ? {} : { sessionId }), ...(workspaceId === undefined ? {} : { workspace: { id: workspaceId } }),
-  }, { entryKey: card.packageName, fallback: <strong>{t('board.running')}</strong> })
-  const areaName = (kind: StorageAreaInventory['kind']): string => {
+  }, { entryKey: card.packageName, fallback: <strong>{t('board.running')}</strong> }), [locale, renderSlot, sessionId, t, workspaceId])
+  const areaName = useCallback((kind: StorageAreaInventory['kind']): string => {
     const sourceTypeId = AREA_SOURCES[kind]
     return sourceTypeId === undefined ? storageAreaLabel(t, kind) : sourceName(sourceTypeId, storageAreaLabel(t, kind))
-  }
+  }, [sourceName, t])
+  const handleStatusRefresh = useCallback(() => { void loadStatus(true) }, [loadStatus])
   const activeSourcePageId = sourcePageEntryId(page)
   const activeSourcePage = activeSourcePageId === undefined ? undefined : visibleSourcePages.find(entry => entry.id === activeSourcePageId)
   const activeSourceInstances = activeSourcePage === undefined ? [] : instancesFor(activeSourcePage.sourceTypeId)
@@ -589,7 +609,7 @@ function MnemonWorkspace({ connection, settingsScope, sessionId, workspaceId, wo
             {canAlignWorkspace && <MnemonTooltip label={workspaceDifference} side="bottom" maxWidth={380}><div className={appearanceClass(css.workspaceMismatch, sidebarCss.workspaceMismatch)} role="status" aria-label={`${t('workspace.mismatchTitle')}. ${workspaceDifference}`}><span>{t('workspace.mismatchShort')}</span><button type="button" onClick={workspaceSelection.onAlign}>{t('workspace.align')}</button></div></MnemonTooltip>}
           </>}
         </div>
-        <div className={appearanceClass(css.headerActions, sidebarCss.headerActions)}>{headerActions}<div className={appearanceClass(css.statusCluster, sidebarCss.statusCluster)}>{!focused && <CompositionStatus tone={statusTone} label={connectionLabel} strategy={composingLabel} layers={headerLayers} onOpen={openConfiguration} />}<MnemonTooltip label={t('common.refresh')} side="bottom"><button type="button" className={css.iconButton} disabled={statusLoading} onClick={refreshPage} aria-label={t('common.refresh')}><IconRefreshOutlineRegular size={16} /></button></MnemonTooltip></div>{openSettings !== undefined && <MnemonTooltip label={t('header.configure')} side="bottom" align="end"><button type="button" className={css.iconButton} onClick={openSettings} aria-label={t('header.configure')}><IconSettingsOutlineRegular size={16} /></button></MnemonTooltip>}</div>
+        <div className={appearanceClass(css.headerActions, sidebarCss.headerActions)}>{headerActions}<div className={appearanceClass(css.statusCluster, sidebarCss.statusCluster)}>{!focused && <CompositionStatus tone={statusTone} label={connectionLabel} strategy={composingLabel} layers={headerLayers} onOpen={openConfiguration} />}<MnemonTooltip label={t('common.refresh')} side="bottom"><button type="button" className={css.iconButton} data-loading={statusLoading ? '' : undefined} disabled={statusLoading} onClick={refreshPage} aria-label={t('common.refresh')}><IconRefreshOutlineRegular size={16} /></button></MnemonTooltip></div>{openSettings !== undefined && <MnemonTooltip label={t('header.configure')} side="bottom" align="end"><button type="button" className={css.iconButton} onClick={openSettings} aria-label={t('header.configure')}><IconSettingsOutlineRegular size={16} /></button></MnemonTooltip>}</div>
       </header>
       <Reveal>{sourceCatalogState.contextKey === surfaceScopeKey && sourceCatalogState.error !== null && <div className={css.alert} role="alert">{sourceCatalogState.error}</div>}</Reveal>
       <Reveal>{(statusError !== null || status?.healthy === false && notice === undefined) && <div className={css.alert} role="alert"><strong>{t('header.notReady')}</strong><span>{statusError ?? status?.error}</span></div>}</Reveal>
@@ -638,7 +658,7 @@ function MnemonWorkspace({ connection, settingsScope, sessionId, workspaceId, wo
           {page === 'status' && focus !== undefined && disabledTypes.has(focus.sourceTypeId) && <SourceDisabledPage title={focus.title} onOpenConfiguration={openConfiguration} />}
           {page === 'status' && !focused && <WorkbenchStatusContext.Provider value={status}>
             <StatusPage client={client} status={status} loading={statusLoading} writeEnabled={writeEnabled} attention={notice !== undefined}
-              components={componentCards} renderCard={renderCard} areaName={areaName} onRefresh={() => void loadStatus(true)} onOpenConfiguration={openConfiguration} />
+              components={componentCards} renderCard={renderCard} areaName={areaName} onRefresh={handleStatusRefresh} onOpenConfiguration={openConfiguration} />
           </WorkbenchStatusContext.Provider>}
           {activeManagedSourceInstance !== undefined && managedSourcePageContent}
           {activeSourcePage !== undefined && customSourcePage}

@@ -13,11 +13,12 @@ export function useViewFeedback(view: { store: MnemonViewStore; state: MnemonVie
   const show = toast.show
   const name = useCallback((entry: MemoryPluginEntryView) => componentCopy(entry, localePreference).label, [localePreference])
   const { store, state } = view
-  const seenChange = useRef(state.change?.seq ?? 0)
+  const seenChange = useRef<{ store: MnemonViewStore; seq: number }>({ store, seq: state.change?.seq ?? 0 })
   useEffect(() => {
     const change = state.change
-    if (change === null || change.seq === seenChange.current) return
-    seenChange.current = change.seq
+    if (change === null) return
+    if (seenChange.current.store === store && change.seq === seenChange.current.seq) return
+    seenChange.current = { store, seq: change.seq }
     if (!announces(change)) return
     const summary = describeChange(change.before, change.after, change.origin, name, t, primaryOf(change))
     if (summary === undefined) return
@@ -34,11 +35,12 @@ export function useViewFeedback(view: { store: MnemonViewStore; state: MnemonVie
         : [{ label: t('feedback.show'), run: () => { revealBoard?.(); locate(root.current, ['overview'], { scroll: true }) } }],
     })
   }, [state.change, store, name, root, show, t, revealBoard])
-  const seenFailure = useRef(state.failure?.seq ?? 0)
+  const seenFailure = useRef<{ store: MnemonViewStore; seq: number }>({ store, seq: state.failure?.seq ?? 0 })
   useEffect(() => {
     const failure = state.failure
-    if (failure === null || failure.seq === seenFailure.current) return
-    seenFailure.current = failure.seq
+    if (failure === null) return
+    if (seenFailure.current.store === store && failure.seq === seenFailure.current.seq) return
+    seenFailure.current = { store, seq: failure.seq }
     if (failure.kind === 'refresh') {
       show({ text: t('config.enhancementsRefreshFailed'), tone: 'warning' })
       return

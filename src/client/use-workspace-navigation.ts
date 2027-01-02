@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { JsonValue, MemorySourceManagementCatalog, MemorySourceManagementInstance } from '../host/protocol.ts'
 import type { MemoryViewDashboard } from '../host/view-protocol.ts'
 import { consumeMnemonAnchor, subscribeMnemonAnchor, type MnemonAnchor, type MnemonAnchorFilter } from './anchor.ts'
@@ -51,6 +51,26 @@ export interface SourceNavigationEntry {
   stopped?: boolean
 }
 
+function sameNavigationEntry(left: SourceNavigationEntry, right: SourceNavigationEntry): boolean {
+  return left.id === right.id
+    && left.page === right.page
+    && left.sourceTypeId === right.sourceTypeId
+    && left.label === right.label
+    && left.detail === right.detail
+    && left.group === right.group
+    && left.glyph === right.glyph
+    && left.primary === right.primary
+    && left.stopped === right.stopped
+}
+
+function sameNavigationEntries(left: readonly SourceNavigationEntry[], right: readonly SourceNavigationEntry[]): boolean {
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    if (!sameNavigationEntry(left[index]!, right[index]!)) return false
+  }
+  return true
+}
+
 export function useWorkspaceNavigation(options: {
   sessionId: string | undefined
   viewContextKey: string
@@ -90,6 +110,7 @@ export function useWorkspaceNavigation(options: {
   const visibleById = useMemo(() => new Map(visibleSourcePages.map(entry => [entry.id, entry])), [visibleSourcePages])
   const pageEntryById = useMemo(() => new Map(sourcePageEntries.map(entry => [entry.id, entry])), [sourcePageEntries])
   const managedTypeSet = useMemo(() => new Set(managedSourceTypes.map(([sourceTypeId]) => sourceTypeId)), [managedSourceTypes])
+  const previousNavigationEntries = useRef<SourceNavigationEntry[]>([])
   const sourceNavigationEntries = useMemo<SourceNavigationEntry[]>(() => {
     const entries: SourceNavigationEntry[] = []
     const stopped = (sourceTypeId: string, label: string): SourceNavigationEntry => ({
@@ -125,7 +146,12 @@ export function useWorkspaceNavigation(options: {
         label: sourceName(sourceTypeId, instances[0]!.management.label), detail: sourceTypeId, group: 'sources', glyph: '◇', primary: true,
       })
     }
-    return disabledTypes.size === 0 ? entries : entries.filter(entry => entry.sourceTypeId === undefined || !disabledTypes.has(entry.sourceTypeId))
+    const filtered = disabledTypes.size === 0 ? entries : entries.filter(entry => entry.sourceTypeId === undefined || !disabledTypes.has(entry.sourceTypeId))
+    if (sameNavigationEntries(previousNavigationEntries.current, filtered)) {
+      return previousNavigationEntries.current
+    }
+    previousNavigationEntries.current = filtered
+    return filtered
   }, [dashboard, disabledTypes, managedSourceTypes, sourceName, sourcePageEntries, stoppedTypes, visibleSet])
 
   useEffect(() => {

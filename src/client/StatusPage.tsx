@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { memo, useEffect, useState, type ReactNode } from 'react'
 import type { MemoryProviderRuntimeStatus, StatusView, StorageAreaInventory, StorageScopeInventory, StorageScopeKind } from '../host/protocol.ts'
 import type { MnemonClient } from './api.ts'
 import { VersionDialog } from './VersionDialog.tsx'
@@ -21,7 +21,7 @@ export interface ComponentCard {
   onSelect?: (() => void) | undefined
 }
 
-export function StatusPage(props: {
+export const StatusPage = memo(function StatusPage(props: {
   client: MnemonClient
   status: StatusView | null
   loading: boolean
@@ -80,7 +80,7 @@ export function StatusPage(props: {
       {versionsOpen && <VersionDialog client={props.client} writeEnabled={props.writeEnabled} resumedUpdate={resumedUpdate} onClose={() => { setResumedUpdate(undefined); setVersionsOpen(false) }} onRefreshStatus={props.onRefresh} />}
     </div>
   )
-}
+})
 
 function nativeInUse(status: StatusView): boolean {
   return status.commandFound || (status.memoryBodies ?? []).some(body => body.provider.origin === 'native')
@@ -119,7 +119,7 @@ function NativeProviderRow({ status }: { status: StatusView }): JSX.Element {
   </article>
 }
 
-function ProviderHealth({ status, services, onOpenConfiguration }: { status: StatusView; services: MemoryProviderRuntimeStatus[]; onOpenConfiguration?: (() => void) | undefined }): JSX.Element {
+const ProviderHealth = memo(function ProviderHealth({ status, services, onOpenConfiguration }: { status: StatusView; services: MemoryProviderRuntimeStatus[]; onOpenConfiguration?: (() => void) | undefined }): JSX.Element {
   const t = useT()
   const native = status.memoryBodies !== undefined && nativeInUse(status)
   const running = services.filter(service => service.enabled)
@@ -151,7 +151,7 @@ function ProviderHealth({ status, services, onOpenConfiguration }: { status: Sta
       {onOpenConfiguration !== undefined && <Button variant="ghost" size="sm" onClick={onOpenConfiguration}>{t('common.openConfiguration')}</Button>}
     </div>}
   </section>
-}
+})
 
 export function storageScopeLabel(t: MnemonTranslate, kind: StorageScopeKind): string {
   return t(kind === 'global' ? 'status.storageGlobal' : kind === 'workspace' ? 'status.storageWorkspace' : kind === 'workspaces' ? 'status.storageWorkspaces' : 'status.storageCustom')
@@ -164,7 +164,7 @@ function storageAreaDetails(t: MnemonTranslate, area: StorageAreaInventory): str
   return area.details.reviewLedger === true ? t('status.storageStateReady') : t('status.storageStateVolatile')
 }
 
-function StorageDomains(props: {
+const StorageDomains = memo(function StorageDomains(props: {
   catalog: StatusView['storage']
   selected: StorageScopeInventory | undefined
   selectedKind: StorageScopeKind
@@ -195,4 +195,4 @@ function StorageDomains(props: {
       </>}
     </section>
   )
-}
+})

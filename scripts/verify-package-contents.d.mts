@@ -1,0 +1,2 @@
+export const MAXIMUM_UNPACKED_BYTES: number
+export function auditPackageContents(options: { projectRoot?: string; pack: { files: ReadonlyArray<{ path: string }>; unpackedSize: number }; manifest?: Record<string, unknown>; maximumUnpackedBytes?: number }): { ok: boolean; missing: string[]; unexpected: string[]; hostLeaks: string[]; dynamicEvalHits: string[]; relativeReadmeImages: string[]; unpackedTooLarge: boolean; maximumUnpackedBytes: number }

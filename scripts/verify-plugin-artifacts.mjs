@@ -160,13 +160,26 @@ let succeeded = false
 try {
   if (!args.has('--skip-build')) {
     await run('pnpm', ['build'], root, 'build default distribution and public SDK')
-    await Promise.all([
-      parallel(names.filter(name => name.startsWith('dsh-mnemon-source-')), concurrency,
-        name => run('pnpm', ['build'], join(root, 'plugins', name), `build ${name}`)),
-      run('pnpm', ['build'], join(root, 'plugins/dsh-mnemon-strategy-default-three-tier'), 'build Strategy-owned extension SDK'),
-    ])
-    await parallel(names.filter(name => !name.startsWith('dsh-mnemon-source-') && name !== 'dsh-mnemon-strategy-default-three-tier'), concurrency,
-      name => run('pnpm', ['build'], join(root, 'plugins', name), `build ${name}`))
+    const sdkPlugins = [
+      ...names.filter(name => name.startsWith('dsh-mnemon-source-')),
+      'dsh-mnemon-strategy-default-three-tier',
+    ]
+    const sdkPluginSet = new Set(sdkPlugins)
+    const dependentPlugins = names.filter(name => !sdkPluginSet.has(name))
+    await run(
+      'pnpm',
+      [`--workspace-concurrency=${concurrency}`, ...sdkPlugins.flatMap(name => ['--filter', name]), '--parallel', 'run', 'build'],
+      root,
+      `build ${sdkPlugins.length} public Source and Strategy SDK packages`,
+    )
+    if (dependentPlugins.length > 0) {
+      await run(
+        'pnpm',
+        [`--workspace-concurrency=${concurrency}`, ...dependentPlugins.flatMap(name => ['--filter', name]), '--parallel', 'run', 'build'],
+        root,
+        `build ${dependentPlugins.length} Strategy and Provider packages`,
+      )
+    }
   }
   await mkdir(join(temporary, 'tarballs'))
   const packages = [

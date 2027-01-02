@@ -16,6 +16,7 @@ jobs:
   enforce:
     name: 提示缺失的 Issue 信息 / Request missing issue information
     runs-on: ubuntu-latest
+    timeout-minutes: 5
 
     steps:
       - name: 校验 Issue 模板 / Validate issue template

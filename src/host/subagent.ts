@@ -13,6 +13,7 @@ import { allowsParticipation, assertParticipation } from './access.ts'
 import { namedToolInstance, type CoordinatedDocumentResult, type CoordinatedRuntimeMemoryResult, type DelegatedAnswerResult, type DelegatedWriteResult, type MemorySpaceMetadataMaintenanceResult, type MemorySpaceMetadataUpdate, type MemoryPlacementDecision, type MnemonReconcileOptions, type MnemonReconcileResult, type SubagentCounters } from './protocol.ts'
 import { emptyDocumentSnapshot, foreignMachines, parseReconcileResult, pendingOpinions, RECONCILE_PERSONA, RECONCILE_SCHEMA, reconcilePrompt, type MnemonReconcileEvidence } from './reconcile.ts'
 import { DEFAULT_MEMORY_VIEW_BUDGET, type ComposableMemoryView, type MemoryEvidence, type MemoryJsonValue, type MemoryMutationReceipt, type MemoryOperationScope, type MemorySourceManagementRequest, type MemorySourceManagementResult } from '../core/contracts/index.ts'
+import { normalizeMemoryJson } from '../core/json.ts'
 import { agentScope, type MnemonAgentRuntimeSource, type MnemonRuntimeGraph } from './runtime.ts'
 import type { ComposableMemoryTurn } from '../core/turns.ts'
 import { confineReadOnlyPolicy, idleReviewBlockReason, presentNativeTools, ReviewExecutionBudget, reviewLayerPolicy, startGuardedChild, startGuardedReview, type ReviewToolHost } from './review-tools.ts'
@@ -659,7 +660,7 @@ export class MnemonSubagentCoordinator {
   }
 
   private async viewAction(parent: HostAgent, authority: { graph: MnemonRuntimeGraph; context: ComposableMemoryTurn }, offerId: string, input: MemoryJsonValue, signal: AbortSignal): Promise<MemoryMutationReceipt> {
-    input = JSON.parse(JSON.stringify(input)) as MemoryJsonValue
+    input = normalizeMemoryJson(input)
     const { graph, context: turn } = authority
     const lease = graph.memoryComposition.acquire(turn.view.runtimeGeneration)
     try {
@@ -693,7 +694,7 @@ export class MnemonSubagentCoordinator {
   }
 
   async manageSource(graph: MnemonRuntimeGraph, request: MemorySourceManagementRequest): Promise<MemorySourceManagementResult> {
-    request = { ...request, scope: { ...request.scope }, input: JSON.parse(JSON.stringify(request.input)) as MemoryJsonValue }
+    request = { ...request, scope: { ...request.scope }, input: normalizeMemoryJson(request.input) }
     const signal = request.signal ?? new AbortController().signal
     const lease = graph.memoryComposition.acquire()
     try {

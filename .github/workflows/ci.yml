@@ -6,8 +6,9 @@ on:
   pull_request:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  # Cancel superseded pull request runs, but never abort main branch verification mid-flight.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -16,7 +17,7 @@ jobs:
   verify-windows-workspace:
     name: Verify Windows workspace paths (Node ${{ matrix.node }})
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -32,51 +33,76 @@ jobs:
           package-manager-cache: false
 
       - name: Install pnpm
-        run: npm install --global pnpm@10.13.1
+        run: npm install --global pnpm@10.13.1 --no-fund --no-audit
+
+      - name: Resolve pnpm store path
+        id: pnpm-cache
+        shell: bash
+        run: echo "path=$(pnpm store path --silent | tr -d '\r')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-cache.outputs.path }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --prefer-offline
 
-      - name: Test workspace identities, platform paths and ByteRover CLI
-        run: pnpm exec vitest run tests/workspace-storage.spec.ts tests/client-platform-boundary.spec.ts tests/async-subagent-memory.spec.ts plugins/dsh-mnemon-provider-byterover/tests/windows-cli.spec.ts
+      - name: Test workspace paths, ByteRover CLI, desktop CLI ownership and native launches
+        run: >-
+          pnpm exec vitest run
+          tests/workspace-storage.spec.ts
+          tests/client-platform-boundary.spec.ts
+          tests/async-subagent-memory.spec.ts
+          plugins/dsh-mnemon-provider-byterover/tests/windows-cli.spec.ts
+          tests/host-process.spec.ts
+          tests/version-updates.spec.ts
+          plugins/dsh-mnemon-source-memory-spaces/tests/npm-native-cli.spec.ts
+          plugins/dsh-mnemon-source-memory-spaces/tests/runner.spec.ts
+          plugins/dsh-mnemon-source-memory-spaces/tests/process.spec.ts
+
       - name: Test interrupted Runtime Memory writes and recovery
         run: pnpm --filter dsh-mnemon-source-runtime exec vitest run tests/controller.spec.ts -t "930"
 
       - name: Test linked skill junction boundaries
         run: pnpm exec vitest run tests/skill-evolution.spec.ts plugins/dsh-mnemon-source-skills/tests/service.spec.ts -t "linked"
 
-
-      - name: Test desktop CLI process ownership and hidden native launches
-        run: >-
-          pnpm exec vitest run tests/host-process.spec.ts tests/version-updates.spec.ts
-          plugins/dsh-mnemon-source-memory-spaces/tests/npm-native-cli.spec.ts
-          plugins/dsh-mnemon-source-memory-spaces/tests/runner.spec.ts
-          plugins/dsh-mnemon-source-memory-spaces/tests/process.spec.ts
+      - name: Test read-only Git mirror recovery and junction boundaries
+        run: pnpm exec vitest run tests/disposable-directory.spec.ts tests/git-sync.spec.ts tests/sync-config.spec.ts -t "read-only"
 
       - name: Test duplicate optional strategy bundles
         run: pnpm exec vitest run tests/bundle-activation.spec.mjs -t "standalone bundle|custom configuration"
 
       - name: Verify real pnpm global shims outside the Desktop PATH
+        shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           pnpm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --filter dsh-mnemon-source-memory-spaces build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm run verify:windows-pnpm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Check DSH 0.4 previews on Windows
         if: matrix.node == '24'
+        shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           foreach ($version in '0.4.0-alpha.1', '0.4.0-rc.1', '0.4.0-rc.2', '0.4.1-alpha.1', '0.4.1-alpha.2') {
             $prefix = "$env:RUNNER_TEMP/dsh-$version"
             $env:DSH_HOME = "$env:RUNNER_TEMP/mnemon-dsh-home-$version"
             $env:DSH_HOST_ROOT = "$prefix/node_modules/@deepseek-ai/dsh"
-            npm install --global --prefix "$prefix" "@deepseek-ai/dsh@$version" --no-fund --no-audit &&
-              pnpm run test:installed-dsh tests/dsh-host-compatibility.spec.ts &&
-              node "$env:DSH_HOST_ROOT/lib/bin.js" plugin --profile headless add "link:$env:GITHUB_WORKSPACE"
+            npm install --global --prefix "$prefix" "@deepseek-ai/dsh@$version" --no-fund --no-audit
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            pnpm run test:installed-dsh tests/dsh-host-compatibility.spec.ts
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            node "$env:DSH_HOST_ROOT/lib/bin.js" plugin --profile headless add "link:$env:GITHUB_WORKSPACE"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-
-      - name: Test read-only Git mirror recovery and junction boundaries
-        run: pnpm exec vitest run tests/disposable-directory.spec.ts tests/git-sync.spec.ts tests/sync-config.spec.ts -t "read-only"
 
   verify-source:
     name: Verify source (Node 22.19)
@@ -96,10 +122,23 @@ jobs:
           package-manager-cache: false
 
       - name: Install pnpm
-        run: npm install --global pnpm@10.13.1
+        run: npm install --global pnpm@10.13.1 --no-fund --no-audit
+
+      - name: Resolve pnpm store path
+        id: pnpm-cache
+        shell: bash
+        run: echo "path=$(pnpm store path --silent | tr -d '\r')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-cache.outputs.path }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --prefer-offline
 
       - name: Validate release intent
         if: github.event_name == 'pull_request'
@@ -108,18 +147,18 @@ jobs:
           CHANGESET_REVISION: ${{ github.sha }}
         run: pnpm run release:intent
 
-      - name: Type-check integrated source
-        run: pnpm run typecheck
-
       - name: Check documentation links and public plugin catalog
         run: pnpm run verify:docs
+
+      - name: Type-check integrated source
+        run: pnpm run typecheck
 
       - name: Verify deterministic root build
         run: pnpm run verify:build
 
       - name: Build public plugin SDK entries
         run: >-
-          pnpm --workspace-concurrency=2
+          pnpm --workspace-concurrency=4
           --filter dsh-mnemon-source-memory-spaces
           --filter dsh-mnemon-source-documents
           --filter dsh-mnemon-source-runtime
@@ -179,10 +218,23 @@ jobs:
           package-manager-cache: false
 
       - name: Install pnpm
-        run: npm install --global pnpm@10.13.1
+        run: npm install --global pnpm@10.13.1 --no-fund --no-audit
+
+      - name: Resolve pnpm store path
+        id: pnpm-cache
+        shell: bash
+        run: echo "path=$(pnpm store path --silent | tr -d '\r')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-cache.outputs.path }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --prefer-offline
 
       - name: Install DSH ${{ matrix.dsh }}
         env:
@@ -192,7 +244,7 @@ jobs:
       - name: Build root and public plugin SDK entries
         run: >-
           pnpm run build &&
-          pnpm --workspace-concurrency=2
+          pnpm --workspace-concurrency=4
           --filter dsh-mnemon-source-memory-spaces
           --filter dsh-mnemon-source-documents
           --filter dsh-mnemon-source-runtime
@@ -228,10 +280,23 @@ jobs:
           package-manager-cache: false
 
       - name: Install pnpm
-        run: npm install --global pnpm@10.13.1
+        run: npm install --global pnpm@10.13.1 --no-fund --no-audit
+
+      - name: Resolve pnpm store path
+        id: pnpm-cache
+        shell: bash
+        run: echo "path=$(pnpm store path --silent | tr -d '\r')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-cache.outputs.path }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --prefer-offline
 
       - name: Install published DSH for packed Starter acceptance
         id: installed_dsh

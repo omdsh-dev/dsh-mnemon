@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { request as httpRequest } from 'node:http'
+import { type IncomingMessage, request as httpRequest } from 'node:http'
 import { Agent, request as httpsRequest } from 'node:https'
 import type { Duplex } from 'node:stream'
 import { connect as tlsConnect, type TLSSocket } from 'node:tls'
@@ -165,12 +165,12 @@ export function discoverGitHubProxy(options: {
   }
 }
 
+export interface MnemonGitHubTunnelTlsOptions {
+  ca?: string | Buffer | Array<string | Buffer>
+}
+
 function connectThroughProxy(
-  proxy: URL,
-  host: string,
-  port: number,
-  signal?: AbortSignal,
-  timeoutMs = MNEMON_GITHUB_TUNNEL_TIMEOUT_MS,
+  proxy: URL, host: string, port: number, signal?: AbortSignal, timeoutMs = MNEMON_GITHUB_TUNNEL_TIMEOUT_MS, tlsOptions?: MnemonGitHubTunnelTlsOptions,
 ): Promise<TLSSocket> {
   return new Promise<TLSSocket>((resolve, reject) => {
     if (signal?.aborted) {
@@ -181,16 +181,8 @@ function connectThroughProxy(
     const authorization = proxy.username === ''
       ? {}
       : { 'proxy-authorization': 'Basic ' + Buffer.from(decodeURIComponent(proxy.username) + ':' + decodeURIComponent(proxy.password)).toString('base64') }
-    let rawSocket: Duplex | undefined
-    let tlsSocket: TLSSocket | undefined
-    let handshakeTimer: NodeJS.Timeout | undefined
-    let settled = false
-    const clearHandshake = (): void => {
-      if (handshakeTimer !== undefined) {
-        clearTimeout(handshakeTimer)
-        handshakeTimer = undefined
-      }
-    }
+    let rawSocket: Duplex | undefined, tlsSocket: TLSSocket | undefined, handshakeTimer: NodeJS.Timeout | undefined, settled = false
+    const clearHandshake = (): void => { if (handshakeTimer !== undefined) { clearTimeout(handshakeTimer); handshakeTimer = undefined } }
     const fail = (error: unknown): void => {
       if (settled) return
       settled = true
@@ -201,41 +193,27 @@ function connectThroughProxy(
       connect.destroy()
       reject(error instanceof Error ? error : new Error(String(error)))
     }
-    const onAbort = (): void => {
-      fail(signal?.reason instanceof Error ? signal.reason : new Error(String(signal?.reason ?? 'aborted')))
-    }
+    const onAbort = (): void => { fail(signal?.reason instanceof Error ? signal.reason : new Error(String(signal?.reason ?? 'aborted'))) }
+    const onConnectTimeout = (): void => { fail(new Error('the proxy did not answer within ' + String(timeoutMs) + 'ms')) }
     signal?.addEventListener('abort', onAbort, { once: true })
     const connect = httpRequest({
-      host: proxy.hostname,
-      port: proxy.port === '' ? 80 : Number(proxy.port),
-      method: 'CONNECT',
-      path: authority,
-      headers: { host: authority, ...authorization },
-      agent: false,
-      timeout: timeoutMs,
+      host: proxy.hostname, port: proxy.port === '' ? 80 : Number(proxy.port),
+      method: 'CONNECT', path: authority, headers: { host: authority, ...authorization }, agent: false, timeout: timeoutMs,
     })
     connect.once('connect', (response, socket) => {
       rawSocket = socket
-      if (settled) {
-        socket.destroy()
-        return
-      }
-      if (response.statusCode !== 200) {
-        fail(new Error('the proxy refused the tunnel with HTTP ' + String(response.statusCode)))
-        return
-      }
-      const secured = tlsConnect({ socket, servername: host })
+      socket.setTimeout(0)
+      connect.removeListener('timeout', onConnectTimeout)
+      connect.removeListener('error', fail)
+      if (settled) { socket.destroy(); return }
+      if (response.statusCode !== 200) { fail(new Error('the proxy refused the tunnel with HTTP ' + String(response.statusCode))); return }
+      const secured = tlsConnect({ socket, servername: host, ...(tlsOptions?.ca === undefined ? {} : { ca: tlsOptions.ca }) })
       tlsSocket = secured
-      handshakeTimer = setTimeout(() => {
-        fail(new Error('the TLS handshake through the proxy did not finish within ' + String(timeoutMs) + 'ms'))
-      }, timeoutMs)
+      handshakeTimer = setTimeout(() => { fail(new Error('the TLS handshake through the proxy did not finish within ' + String(timeoutMs) + 'ms')) }, timeoutMs)
       handshakeTimer.unref?.()
       secured.once('secureConnect', () => {
-        if (settled) {
-          secured.destroy()
-          socket.destroy()
-          return
-        }
+        secured.removeListener('error', fail)
+        if (settled) { secured.destroy(); socket.destroy(); return }
         settled = true
         clearHandshake()
         signal?.removeEventListener('abort', onAbort)
@@ -243,9 +221,7 @@ function connectThroughProxy(
       })
       secured.once('error', fail)
     })
-    connect.once('timeout', () => {
-      fail(new Error('the proxy did not answer within ' + String(timeoutMs) + 'ms'))
-    })
+    connect.once('timeout', onConnectTimeout)
     connect.once('error', fail)
     connect.end()
   })
@@ -256,9 +232,8 @@ class TunnelAgent extends Agent {
     private readonly proxy: URL,
     private readonly signal?: AbortSignal,
     private readonly timeoutMs = MNEMON_GITHUB_TUNNEL_TIMEOUT_MS,
-  ) {
-    super({ keepAlive: false })
-  }
+    private readonly tlsOptions?: MnemonGitHubTunnelTlsOptions,
+  ) { super({ keepAlive: false }) }
 
   override createConnection(options: unknown, callback?: (error: Error | null, socket: Duplex) => void): Duplex | null | undefined {
     const fields = (options ?? {}) as { host?: unknown; port?: unknown }
@@ -268,7 +243,7 @@ class TunnelAgent extends Agent {
       callback?.(new Error('the tunnel needs a destination host'), undefined as unknown as Duplex)
       return undefined
     }
-    connectThroughProxy(this.proxy, host, Number.isFinite(port) ? port : 443, this.signal, this.timeoutMs).then(
+    connectThroughProxy(this.proxy, host, Number.isFinite(port) ? port : 443, this.signal, this.timeoutMs, this.tlsOptions).then(
       socket => {
         if (this.signal?.aborted) {
           socket.destroy()
@@ -301,42 +276,81 @@ export function tunnelAnswer(status: number, type: string | undefined, text: str
   return new Response(body, { status, ...(type === undefined ? {} : { headers: { 'content-type': type } }) })
 }
 
-function tunnelRequest(target: URL, url: string, init: RequestInit, timeoutMs = MNEMON_GITHUB_TUNNEL_TIMEOUT_MS): Promise<Response> {
+function absorbCloseErrors(stream: { closed: boolean; on(e: 'error', fn: () => void): unknown; once(e: 'close', fn: () => void): unknown; removeListener(e: 'error', fn: () => void): unknown } | undefined): void {
+  if (stream === undefined || stream.closed) return
+  const noop = (): void => {}
+  stream.on('error', noop)
+  stream.once('close', () => { stream.removeListener('error', noop) })
+}
+
+function tunnelRequest(
+  target: URL, url: string, init: RequestInit, timeoutMs = MNEMON_GITHUB_TUNNEL_TIMEOUT_MS, tlsOptions?: MnemonGitHubTunnelTlsOptions,
+): Promise<Response> {
   return new Promise<Response>((resolve, reject) => {
     const signal = init.signal ?? undefined
-    const agent = new TunnelAgent(target, signal, timeoutMs)
+    let settled = false, timer: ReturnType<typeof setTimeout> | undefined, activeResponse: IncomingMessage | undefined
+    let onData: ((chunk: Buffer) => void) | undefined, onResponseEnd: (() => void) | undefined, onResponseClose: (() => void) | undefined
+
+    const clearTimer = (): void => { if (timer !== undefined) { clearTimeout(timer); timer = undefined } }
+    const refreshTimer = (): void => {
+      if (settled || request.destroyed || signal?.aborted) return
+      clearTimer()
+      timer = setTimeout(() => { fail(new Error('the proxy tunnel timed out after ' + String(timeoutMs) + 'ms')) }, timeoutMs)
+      timer.unref?.()
+    }
+    const cleanup = (errored: boolean): void => {
+      clearTimer()
+      request.removeListener('socket', onSocket)
+      request.removeListener('error', fail)
+      request.removeListener('response', onResponse)
+      request.removeListener('close', onRequestClose)
+      if (activeResponse !== undefined) {
+        if (onData !== undefined) activeResponse.removeListener('data', onData)
+        activeResponse.removeListener('error', fail)
+        if (onResponseEnd !== undefined) activeResponse.removeListener('end', onResponseEnd)
+        if (onResponseClose !== undefined) activeResponse.removeListener('close', onResponseClose)
+      }
+      if (errored) {
+        absorbCloseErrors(request)
+        absorbCloseErrors(activeResponse)
+        if (!request.destroyed) request.destroy()
+      }
+    }
+    const done = (answer: Response): void => { if (!settled) { settled = true; cleanup(false); resolve(answer) } }
+    const fail = (error: unknown): void => { if (!settled) { settled = true; cleanup(true); reject(error instanceof Error ? error : new Error(String(error))) } }
     const request = httpsRequest(url, {
-      agent,
+      agent: new TunnelAgent(target, signal, timeoutMs, tlsOptions),
       method: init.method ?? 'GET',
       headers: headerRecord(init.headers),
       ...(signal === undefined ? {} : { signal }),
     })
-    request.on('socket', socket => {
-      if (request.destroyed || signal?.aborted) socket.destroy()
-    })
-    request.once('error', reject)
-    request.once('response', response => {
+    const onSocket = (socket: Duplex): void => { if (request.destroyed || signal?.aborted) socket.destroy(); else refreshTimer() }
+    const onResponse = (response: IncomingMessage): void => {
+      activeResponse = response
+      refreshTimer()
       const chunks: Buffer[] = []
-      response.on('data', (chunk: Buffer) => { chunks.push(chunk) })
-      response.once('error', reject)
-      response.once('end', () => {
-        const type = response.headers['content-type']
-        resolve(tunnelAnswer(response.statusCode ?? 502, type, Buffer.concat(chunks).toString('utf8')))
-      })
-    })
+      onData = (chunk: Buffer) => { refreshTimer(); chunks.push(chunk) }
+      onResponseEnd = () => { done(tunnelAnswer(response.statusCode ?? 502, response.headers['content-type'], Buffer.concat(chunks).toString('utf8'))) }
+      onResponseClose = () => { if (!response.complete) fail(new Error('the proxy tunnel closed before the response completed')) }
+      response.on('data', onData)
+      response.once('error', fail)
+      response.once('end', onResponseEnd)
+      response.once('close', onResponseClose)
+    }
+    const onRequestClose = (): void => { if (!settled) fail(new Error('the proxy tunnel closed before receiving a response')) }
+    request.on('socket', onSocket)
+    request.once('error', fail)
+    request.once('response', onResponse)
+    request.once('close', onRequestClose)
     if (typeof init.body === 'string') request.write(init.body)
     request.end()
   })
 }
 
-export function createTunnelFetch(proxy: MnemonGitHubProxy, timeoutMs = MNEMON_GITHUB_TUNNEL_TIMEOUT_MS): MnemonGitHubFetch {
+export function createTunnelFetch(proxy: MnemonGitHubProxy, timeoutMs = MNEMON_GITHUB_TUNNEL_TIMEOUT_MS, tlsOptions?: MnemonGitHubTunnelTlsOptions): MnemonGitHubFetch {
   let target: URL
-  try {
-    target = new URL(proxy.url)
-  } catch {
-    throw new Error('the proxy address could not be read: ' + proxy.url)
-  }
-  return (async (input: RequestInfo | URL, init: RequestInit = {}) => tunnelRequest(target, urlOf(input), init, timeoutMs)) as MnemonGitHubFetch
+  try { target = new URL(proxy.url) } catch { throw new Error('the proxy address could not be read: ' + proxy.url) }
+  return (async (input: RequestInfo | URL, init: RequestInit = {}) => tunnelRequest(target, urlOf(input), init, timeoutMs, tlsOptions)) as MnemonGitHubFetch
 }
 
 export function describeTransportError(error: unknown): string {

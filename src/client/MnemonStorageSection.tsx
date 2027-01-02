@@ -13,7 +13,7 @@ import { MnemonReviewSection } from './MnemonReviewSection.tsx'
 import { MnemonSyncSection } from './MnemonSyncSection.tsx'
 import { useLocalePreference } from './page-kit.tsx'
 import { AdvancedSection, SelectRow, SettingRow } from './settings-controls.tsx'
-import { PanelActions, useLive, WriteFailure, useStaged } from './settings-panel.tsx'
+import { PanelActions, stagedInputKeyDown, useLive, WriteFailure, useStaged } from './settings-panel.tsx'
 import type { MnemonClient } from './api.ts'
 import type { MnemonDirectoryPicker } from './picker.ts'
 import { Heading } from './heading-level.tsx'
@@ -179,7 +179,8 @@ export function MnemonStorageSection(props: MnemonStorageSectionProps): JSX.Elem
     placeholder={t('storage.directoryExample')}
     disabled={props.disabled} autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off"
     ref={element => { if (element !== null && focusDirectory.current) { focusDirectory.current = false; element.focus() } }}
-    onChange={event => storage.edit({ dataDir: event.target.value })} />
+    onChange={event => storage.edit({ dataDir: event.target.value })}
+    onKeyDown={stagedInputKeyDown(storage, { canApply: !props.disabled && problem === null && !storageMissing(draft) })} />
   const pending = storage.dirty || exclusion.dirty
   const onDraftChange = props.onDraftChange
   useEffect(() => { onDraftChange?.(pending) }, [onDraftChange, pending])
@@ -236,7 +237,8 @@ export function MnemonStorageSection(props: MnemonStorageSectionProps): JSX.Elem
         <textarea id="mnemon-excluded-workspaces" className={css.workspacePaths} rows={3}
           aria-label={t('workspace.excludeTitle')} placeholder={t('workspace.excludePlaceholder')}
           value={exclusion.draft.paths} disabled={props.disabled || exclusion.saving}
-          spellCheck={false} autoCapitalize="none" onChange={event => exclusion.edit({ paths: event.target.value })} />
+          spellCheck={false} autoCapitalize="none" onChange={event => exclusion.edit({ paths: event.target.value })}
+          onKeyDown={stagedInputKeyDown(exclusion, { canApply: !props.disabled, multiline: true })} />
         <PanelActions dirty={exclusion.dirty} saving={exclusion.saving} invalid={null} failed={exclusion.failed} applied={exclusion.applied} disabled={props.disabled}
           note={t('workspace.excludeNote')} t={t} onDiscard={exclusion.discard} onApply={() => { void exclusion.apply() }} />
       </AdvancedSection>

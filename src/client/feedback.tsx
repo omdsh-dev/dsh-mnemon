@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { Button, IconWarningOutlineRegular, StateDot, TextShimmer, Toast, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './MnemonFeedback.module.css'
 
@@ -31,38 +31,43 @@ export function useToast(): { show: (toast: MnemonToast) => void; element: React
 
 const REVEAL_MS = 220
 
-export function Reveal({ children, className }: { children: ReactNode; className?: string | undefined }): JSX.Element | null {
-  const open = children !== null && children !== undefined && children !== false
-  const last = useRef<ReactNode>(null)
-  if (open) last.current = children
-  const [closing, setClosing] = useState(false)
-  const wasOpen = useRef(open)
-  useEffect(() => {
-    if (open) {
-      wasOpen.current = true
-      setClosing(false)
-      return
-    }
-    if (!wasOpen.current) return
-    wasOpen.current = false
-    setClosing(true)
-    const timer = setTimeout(() => {
-      last.current = null
-      setClosing(false)
-    }, REVEAL_MS)
-    return () => clearTimeout(timer)
-  }, [open])
-  if (!open && !closing) return null
-  return <div className={[css.reveal, className].filter(Boolean).join(' ')} data-state={open ? 'open' : 'closing'} aria-hidden={open ? undefined : true}>
-    <div className={css.revealBody}>{open ? children : last.current}</div>
-  </div>
-}
-
 function reducedMotion(): boolean {
   return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 }
 
+export function Reveal({ children, className }: { children: ReactNode; className?: string | undefined }): JSX.Element | null {
+  const open = children !== null && children !== undefined && children !== false
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const last = useRef<ReactNode>(null)
+  if (open) last.current = children
+  const [phase, setPhase] = useState<'closed' | 'open' | 'closing'>(() => (open ? 'open' : 'closed'))
+  const phaseRef = useRef(phase)
+  phaseRef.current = phase
+  const effectivePhase = open ? 'open' : phase === 'open' ? (reducedMotion() ? 'closed' : 'closing') : phase
+  const isClosing = effectivePhase === 'closing'
+
+  useLayoutEffect(() => {
+    const el = rootRef.current
+    if (el !== null) { el.inert = isClosing; el.toggleAttribute('inert', isClosing) }
+  }, [isClosing])
+
+  useEffect(() => {
+    if (open) { if (phaseRef.current !== 'open') setPhase('open'); return }
+    if (phaseRef.current === 'closed') { last.current = null; return }
+    if (reducedMotion()) { last.current = null; setPhase('closed'); return }
+    setPhase('closing')
+    const timer = setTimeout(() => { last.current = null; setPhase('closed') }, REVEAL_MS)
+    return () => clearTimeout(timer)
+  }, [open])
+
+  if (effectivePhase === 'closed') return null
+  return <div ref={rootRef} className={[css.reveal, className].filter(Boolean).join(' ')} data-state={isClosing ? 'closing' : 'open'} aria-hidden={isClosing ? true : undefined}>
+    <div className={css.revealBody}>{open ? children : last.current}</div>
+  </div>
+}
+
 export const TARGET = 'data-mnemon-target'
+const flashTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>()
 
 export function locate(root: HTMLElement | null, targets: readonly string[], options: { scroll?: boolean } = {}): void {
   if (root === null) return
@@ -73,10 +78,12 @@ export function locate(root: HTMLElement | null, targets: readonly string[], opt
   if (options.scroll === true) elements[0]!.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' })
   if (still) return
   for (const element of elements) {
+    const existing = flashTimers.get(element)
+    if (existing !== undefined) clearTimeout(existing)
     element.removeAttribute('data-mnemon-flash')
     void element.offsetWidth
     element.setAttribute('data-mnemon-flash', '')
-    setTimeout(() => { element.removeAttribute('data-mnemon-flash') }, 1400)
+    flashTimers.set(element, setTimeout(() => { flashTimers.delete(element); element.removeAttribute('data-mnemon-flash') }, 1400))
   }
 }
 

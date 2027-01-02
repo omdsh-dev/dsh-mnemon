@@ -80,7 +80,7 @@ function dataRelevantConfigKey(status: 'loading' | 'ready' | 'unavailable', valu
 
 export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractionScope, connection, directoryPicker, sessionId, workspaceId, workspaceLabel, language = 'zh', t: translate, componentChanges = NO_CHANGE_SIGNAL, componentSettings, component, componentList = NO_COMPONENT_LIST, rowHead, settingsTab }: MnemonSettingsCardProps): JSX.Element | null {
   const localePreference = useLocalePreference(language)
-  const t = translate ?? translateFor(localePreference)
+  const t = useMemo(() => translate ?? translateFor(localePreference), [translate, localePreference])
   const interactionScope = suppliedInteractionScope ?? scope as unknown as ClientSettingsScope<InteractionConfig>
   const coreSnapshot = useScope(scope)
   const interactionSnapshot = useScope(interactionScope)
@@ -116,9 +116,19 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
     },
   }), [scope])
   const root = useRef<HTMLElement | null>(null)
-  const [tab, setLocalTab] = useState<SettingsTab>(() => settingsTab?.getSnapshot() ?? 'composition')
+  const [localTab, setLocalTab] = useState<SettingsTab>(() => settingsTab?.getSnapshot() ?? 'composition')
+  const subscribeTab = useCallback((listener: () => void) => settingsTab?.subscribe(listener) ?? (() => {}), [settingsTab])
+  const getSeatTab = useCallback(() => settingsTab?.getSnapshot(), [settingsTab])
+  const seatTab = useSyncExternalStore(subscribeTab, getSeatTab, getSeatTab)
+  const tab = seatTab ?? localTab
   const setTab = useCallback((next: SettingsTab) => { setLocalTab(next); settingsTab?.choose(next) }, [settingsTab])
   const [storagePending, setStoragePending] = useState(false)
+  const handleOpenComponent = useCallback((entry: MemoryPluginEntryView, section?: string) => {
+    openPage(entry.entryId, 'configuration', section)
+  }, [openPage])
+  const handleStorageSaved = useCallback(() => {
+    setTargetRevision(revision => revision + 1)
+  }, [])
   const tabsId = useId()
   const revealBoard = useCallback(() => {
     flushSync(() => setTab('composition'))
@@ -235,7 +245,7 @@ export function MnemonSettingsCard({ scope, interactionScope: suppliedInteractio
             {...(sharedClient === undefined ? {} : { client: sharedClient })}
             {...(directoryPicker === undefined ? {} : { directoryPicker })}
             {...(connection === undefined ? {} : { connection })} {...(sessionId === undefined ? {} : { sessionId })} {...(workspaceId === undefined ? {} : { workspaceId })}
-            language={language} t={t} onOpen={(entry, section) => pages.open(entry.entryId, 'configuration', section)} onSaved={() => setTargetRevision(revision => revision + 1)}
+            language={language} t={t} onOpen={handleOpenComponent} onSaved={handleStorageSaved}
             onDataChanged={componentChanges.bump} onDraftChange={setStoragePending} />
         </div>
 

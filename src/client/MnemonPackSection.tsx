@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type JSX } from
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ClientConnectionHandle, MnemonPackExport, MnemonPackPreview, MnemonPackTarget } from "../host/protocol.ts"
 import { MnemonClient } from './api.ts'
+import { useBusyAction } from './async-guard.ts'
+import { handleInputKeyDown } from './ime.ts'
 import type { MnemonTranslate } from './locales.ts'
 import { humanBytes, message } from './page-kit.tsx'
 import css from './MnemonSettingsCard.module.css'
@@ -72,9 +74,7 @@ export function bytesFromBase64(base64: string): ArrayBuffer {
   for (let readOffset = 0; readOffset < clean.length; readOffset += BASE64_DECODE_CHUNK_CHARS) {
     const slice = clean.slice(readOffset, Math.min(readOffset + BASE64_DECODE_CHUNK_CHARS, clean.length))
     const decoded = atob(slice)
-    for (let index = 0; index < decoded.length; index += 1) {
-      bytes[writeOffset + index] = decoded.charCodeAt(index)
-    }
+    for (let index = 0; index < decoded.length; index += 1) bytes[writeOffset + index] = decoded.charCodeAt(index)
     writeOffset += decoded.length
   }
   return buffer
@@ -114,32 +114,47 @@ export function MnemonPackSection({ client: sharedClient, connection, sessionId,
   )
   const input = useRef<HTMLInputElement | null>(null)
   const [pending, setPending] = useState<PendingZip | null>(null)
-  const [busy, setBusy] = useState<'export' | 'inspect' | 'import' | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const lock = useBusyAction<'export' | 'inspect' | 'import'>()
+  const { busy, busyRef } = lock
+  const prevClientRef = useRef(client)
+
+  useEffect(() => {
+    if (prevClientRef.current === client) return
+    prevClientRef.current = client
+    lock.reset()
+    setPending(null); setFailed(null); setNotice(null)
+  }, [client, lock.reset])
 
   const exportZip = async (): Promise<void> => {
-    if (client === null || busy !== null) return
-    setBusy('export'); setFailed(null); setNotice(null)
-    try {
-      const result = await client.exportPack()
-      download(result)
-      setNotice(t('config.packExported', { file: result.fileName, size: humanBytes(result.bytes) }))
-    } catch (reason) {
-      setFailed(message(reason))
-    } finally { setBusy(null) }
+    if (client === null) return
+    await lock.run('export', async current => {
+      setFailed(null); setNotice(null)
+      try {
+        const result = await client.exportPack()
+        if (!current()) return
+        download(result)
+        setNotice(t('config.packExported', { file: result.fileName, size: humanBytes(result.bytes) }))
+      } catch (reason) {
+        if (current()) setFailed(message(reason))
+      }
+    })
   }
 
   const inspectZip = async (file: File): Promise<void> => {
-    if (client === null || busy !== null) return
-    setBusy('inspect'); setFailed(null); setNotice(null); setPending(null)
-    try {
-      const base64 = await fileBase64(file)
-      const preview = await client.inspectPack(base64, file.name)
-      setPending({ base64, preview })
-    } catch (reason) {
-      setFailed(message(reason))
-    } finally { setBusy(null) }
+    if (client === null) return
+    await lock.run('inspect', async current => {
+      setFailed(null); setNotice(null); setPending(null)
+      try {
+        const base64 = await fileBase64(file)
+        if (!current()) return
+        const preview = await client.inspectPack(base64, file.name)
+        if (current()) setPending({ base64, preview })
+      } catch (reason) {
+        if (current()) setFailed(message(reason))
+      }
+    })
   }
 
   const chooseFile = (event: ChangeEvent<HTMLInputElement>): void => {
@@ -149,18 +164,21 @@ export function MnemonPackSection({ client: sharedClient, connection, sessionId,
   }
 
   const importZip = async (): Promise<void> => {
-    if (client === null || pending === null || busy !== null) return
-    setBusy('import'); setFailed(null); setNotice(null)
-    try {
-      const result = await client.importPack(pending.base64)
-      setNotice(t('config.packImportedWhole', { root: result.targetRoot }) + runtimeArchiveNotice(t, result.runtime?.archived))
-      setPending(null)
-    } catch (reason) {
-      setFailed(message(reason))
-    } finally {
-      setBusy(null)
-      onImported?.()
-    }
+    if (client === null || pending === null) return
+    const ran = await lock.run('import', async current => {
+      setFailed(null); setNotice(null)
+      try {
+        const result = await client.importPack(pending.base64)
+        if (current()) {
+          setNotice(t('config.packImportedWhole', { root: result.targetRoot }) + runtimeArchiveNotice(t, result.runtime?.archived))
+          setPending(null)
+        }
+      } catch (reason) {
+        if (current()) setFailed(message(reason))
+      }
+      return true
+    })
+    if (ran) onImported?.()
   }
 
   const items = pending?.preview.manifest.summary.reduce((sum, component) => sum + component.items, 0) ?? 0
@@ -173,7 +191,8 @@ export function MnemonPackSection({ client: sharedClient, connection, sessionId,
       </div>
       <input ref={input} className={css.visuallyHidden} type="file" accept={ZIP_ACCEPT} aria-label={t('config.packChooseZip')} onChange={chooseFile} />
     </SettingRow>
-    {pending !== null && <div className={css.importBar} role="status">
+    {pending !== null && <div className={css.importBar} role="status"
+      onKeyDown={event => handleInputKeyDown(event, { onEscape: () => busyRef.current === null ? setPending(null) : false })}>
       <div><strong>{pending.preview.fileName ?? t('config.packUnnamedZip')}</strong><small>{t('config.packZipReady', { components: pending.preview.manifest.components.length, items, size: humanBytes(pending.preview.archiveBytes) })}</small></div>
       <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => setPending(null)}>{t('common.cancel')}</Button>
       <Button variant="primary" size="sm" disabled={busy !== null} onClick={() => void importZip()}>{busy === 'import' ? t('config.packImporting') : t('config.packImportZipAction')}</Button>

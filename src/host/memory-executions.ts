@@ -36,6 +36,7 @@ export class MemoryExecutions {
     try {
       const execution = await slot.ready
       signal.throwIfAborted()
+      this.assertSlotActive(slot)
       return { ...execution, release: () => { signal.removeEventListener('abort', abort); slot.close() } }
     } catch (error) {
       signal.removeEventListener('abort', abort)
@@ -59,6 +60,7 @@ export class MemoryExecutions {
     const current = slot
     if (current.kind === 'turn') {
       const execution = await untilAborted(current.ready, signal)
+      this.assertSlotActive(current)
       return { ...execution, signal, release() {} }
     }
     current.users += 1
@@ -70,6 +72,7 @@ export class MemoryExecutions {
     }
     try {
       const execution = await untilAborted(current.ready, signal)
+      this.assertSlotActive(current, 'Mnemon runtime is disposed')
       return { ...execution, signal: AbortSignal.any([signal, current.controller.signal]), release }
     } catch (error) { release(); throw error }
   }
@@ -138,9 +141,26 @@ export class MemoryExecutions {
         execution = { graph, context, release }
         return execution
       } catch (error) { release(); throw error }
-    })().then(ready.resolve, error => { finish(); ready.reject(error) })
+    })().then(
+      resolved => {
+        if (slot.closing || slot.controller.signal.aborted) {
+          try { resolved.release() } finally { finish() }
+          ready.reject(slot.controller.signal.reason instanceof Error ? slot.controller.signal.reason : new Error('memory execution ended'))
+          return
+        }
+        ready.resolve(resolved)
+      },
+      error => { finish(); ready.reject(error) },
+    )
     void slot.ready.catch(() => {})
     return slot
+  }
+
+  private assertSlotActive(slot: ExecutionSlot, endedMessage = 'memory execution ended'): void {
+    if (!this.closed && !slot.closing) return
+    throw slot.controller.signal.reason instanceof Error
+      ? slot.controller.signal.reason
+      : new Error(this.closed ? 'Mnemon runtime is disposed' : endedMessage)
   }
 
   private assertOpen(): void {

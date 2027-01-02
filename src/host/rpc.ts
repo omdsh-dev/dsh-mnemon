@@ -5,11 +5,13 @@ import type { LiveMnemonRuntime } from './runtime.ts'
 import type { MnemonGitHubAuth } from './github-auth.ts'
 import { assertParticipation } from './access.ts'
 import { WORKSPACE_MEMORY_EXCLUDED } from './workspace-exclusion.ts'
-import { sourceFailure } from './source-session.ts'
+import { generationSourceIndex, sourceFailure } from './source-session.ts'
 import { errorMessage } from './error-message.ts'
 import { mainStrategyTypeId } from './main-strategy.ts'
 import { strategyDrives } from './strategy-workflows.ts'
 import { isVersionComponentId, VersionUpdateManager } from './version-updates.ts'
+import type { MemoryCompositionGeneration } from '../core/composition.ts'
+import { isMemoryCompositionUnavailable } from '../core/generation.ts'
 import type { MemoryCapability, MemoryJsonValue, MemoryOperationScope, MemorySourceManagementInstance, MemorySourceManagementRequest } from '../core/contracts/index.ts'
 import type { CreateMemorySpaceRequest, Insight, MemorySpaceCatalog, PreparedMemoryPlacement, RememberRequest } from 'dsh-mnemon-source-memory-spaces/contracts'
 import type { RuntimeMemoryMutation } from 'dsh-mnemon-source-runtime/contracts'
@@ -114,24 +116,42 @@ function assistance(source: MemorySourceManagementInstance, lifecycle?: MnemonLi
   const taskAvailable = lifecycle.snapshot(runtime?.scope.sessionId, runtime?.scope.workspaceId).taskAgentAvailable
   return [...controls, ...(ASSISTANCE[source.sourceTypeId] ?? []).filter(operation => operation === 'mutate' || taskAvailable)]
 }
-async function catalog(runtime: ScopedRuntime, lifecycle?: MnemonLifecycle) {
-  if (runtime.graph.memoryComposition.current() === undefined) return { generationId: 'unavailable', sources: [] }
-  const lease = runtime.graph.memoryComposition.acquire()
+function tryAcquireGeneration(runtime: ScopedRuntime) {
+  try { return runtime.graph.memoryComposition.acquire() }
+  catch (error) { if (isMemoryCompositionUnavailable(error)) return undefined; throw error }
+}
+async function catalog(runtime: ScopedRuntime, lifecycle?: MnemonLifecycle, pinnedGeneration?: MemoryCompositionGeneration) {
+  const lease = pinnedGeneration === undefined ? tryAcquireGeneration(runtime) : undefined
+  const generation = pinnedGeneration ?? lease?.generation
+  if (generation === undefined) return { generationId: 'unavailable', sources: [] }
   try {
-    const value = await lease.generation.managementCatalog(runtime.scope)
+    const value = await generation.managementCatalog(runtime.scope)
     return { ...value, sources: value.sources.map(source => ({ ...source, assistance: assistance(source, lifecycle, runtime) })) }
+  } finally { lease?.release() }
+}
+async function sourceRevision(runtime: ScopedRuntime, sourceInstanceKey: string, fallback: string, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted()
+  const lease = tryAcquireGeneration(runtime)
+  if (lease === undefined) return fallback
+  try { return await lease.generation.managementRevision(sourceInstanceKey, runtime.scope, signal) }
+  catch {
+    signal?.throwIfAborted()
+    const current = (await catalog(runtime)).sources.find(item => item.sourceInstanceKey === sourceInstanceKey)
+    signal?.throwIfAborted()
+    return current?.revision ?? fallback
   } finally { lease.release() }
 }
-async function compositionStatus(runtime: ScopedRuntime): Promise<MemoryCompositionStatus> {
+async function compositionStatus(runtime: ScopedRuntime, pinnedGeneration?: MemoryCompositionGeneration): Promise<MemoryCompositionStatus> {
   const composition = runtime.graph.memoryComposition.inspect()
-  const strategy = runtime.graph.memoryComposition.current()?.strategy.definition.manifest
+  const generation = pinnedGeneration ?? runtime.graph.memoryComposition.current()
+  const strategy = generation?.strategy.definition.manifest
   return {
     serving: composition.servingGenerationId !== undefined,
     ...(strategy === undefined ? {} : { strategyTypeId: strategy.typeId, workflows: {
       idleReview: strategy.typeId === mainStrategyTypeId(runtime.graph.config) && strategyDrives(strategy, 'idle-review'),
       runtimeCapacity: strategyDrives(strategy, 'runtime-capacity'),
     } }),
-    evaluation: composition.evaluation, sources: (await catalog(runtime)).sources, configuration: runtime.graph.config.memoryTopology,
+    evaluation: composition.evaluation, sources: (await catalog(runtime, undefined, pinnedGeneration)).sources, configuration: runtime.graph.config.memoryTopology,
   }
 }
 
@@ -302,8 +322,7 @@ export function createReadHandler(input: LiveMnemonRuntime, lifecycle?: MnemonLi
           const source = (await catalog(runtime, lifecycle)).sources.find(item => item.sourceInstanceKey === payload.sourceInstanceKey)
           if (source === undefined || !source.assistance.includes('agent-search')) throw new Error('Host assistance is not available for this Source instance')
           const value = await assisted(runtime, lifecycle, source.sourceTypeId, 'agent-search', object(payload.input), signal)
-          const current = (await catalog(runtime)).sources.find(item => item.sourceInstanceKey === source.sourceInstanceKey)
-          return success({ revision: current?.revision ?? source.revision, value })
+          return success({ revision: await sourceRevision(runtime, source.sourceInstanceKey, source.revision, signal), value })
         }
         case 'source-management-read': {
           const lease = runtime.graph.memoryComposition.acquire()
@@ -327,20 +346,44 @@ export function createReadHandler(input: LiveMnemonRuntime, lifecycle?: MnemonLi
           return success(await runtime.source('documents').read(endpoint === 'documents' ? 'snapshot' : endpoint === 'document' ? 'document' : 'search', payload, signal))
         case 'status':
         case 'status-summary': {
-          let documents
-          try { documents = await runtime.source('documents').read('snapshot', null, signal) } catch { }
-          const composition = await compositionStatus(runtime)
+          const lease = tryAcquireGeneration(runtime)
+          let documents: unknown
+          let composition: MemoryCompositionStatus
+          let skillsOverview: { counts: { skills: number; pending: number; drafts: number } } | undefined
+          let spacesStatus: Record<string, unknown> | undefined
+          try {
+            const generation = lease?.generation
+            const sourceIndex = generation === undefined ? undefined : generationSourceIndex(generation)
+            const managedSource = (typeId: string) => {
+              const selected = sourceIndex?.named(typeId)
+              if (generation === undefined || selected === undefined) return undefined
+              if (typeof generation.sourceRuntime === 'function' && generation.sourceRuntime(selected.sourceInstanceKey)?.manage === undefined) return undefined
+              let session = runtime.source(typeId)
+              if (typeof session.forGeneration === 'function') session = session.forGeneration(generation)
+              if (typeof session.forInstance === 'function') session = session.forInstance(selected.sourceInstanceKey)
+              return session
+            }
+            const docs = managedSource('documents'), skillsSrc = managedSource('skills'), spaces = managedSource('memory-spaces')
+            let spacesError: unknown
+            ;[documents, composition, skillsOverview, spacesStatus] = await Promise.all([
+              docs ? docs.read('snapshot', null, signal).catch(() => undefined) : undefined,
+              compositionStatus(runtime, generation),
+              skillsSrc ? skillsSrc.read<{ counts: { skills: number; pending: number; drafts: number } }>('overview', null, signal).catch(() => undefined) : undefined,
+              spaces ? spaces.read<Record<string, unknown>>(endpoint, payload, signal).catch((error: unknown) => { spacesError = error; return undefined }) : undefined,
+            ])
+            if (spaces !== undefined && spacesError !== undefined && composition.sources.some(s => s.sourceTypeId === 'memory-spaces')) {
+              const message = spacesError instanceof Error ? spacesError.message : String(spacesError)
+              if (!message.startsWith('memory Source does not expose management operations:')) throw spacesError
+            }
+          } finally { lease?.release() }
           let restartPending
           try { restartPending = versions?.restartStatus() } catch { }
-          let skills: SkillsStatusSummary | undefined
-          if (composition.sources.some(source => source.sourceTypeId === 'skills')) {
-            try {
-              const overview = await runtime.source('skills').read<{ counts: { skills: number; pending: number; drafts: number } }>('overview', null, signal)
-              skills = { evolution: lifecycle?.skills?.config().evolution ?? false, skills: overview.counts.skills, waiting: overview.counts.pending + overview.counts.drafts }
-            } catch { }
-          }
+          const hasSkills = composition.sources.some(source => source.sourceTypeId === 'skills')
+          const skills: SkillsStatusSummary | undefined = hasSkills && skillsOverview !== undefined
+            ? { evolution: lifecycle?.skills?.config().evolution ?? false, skills: skillsOverview.counts.skills, waiting: skillsOverview.counts.pending + skillsOverview.counts.drafts }
+            : undefined
           const hasSpaces = composition.sources.some(source => source.sourceTypeId === 'memory-spaces')
-          const status = hasSpaces ? await runtime.source('memory-spaces').read<Record<string, unknown>>(endpoint, payload, signal) : {
+          const status = hasSpaces && spacesStatus !== undefined ? spacesStatus : {
             healthy: composition.evaluation.state === 'ready', commandFound: false, cliPath: runtime.graph.config.cliPath ?? '',
             dataDir: runtime.graph.directory, mnemonDefaultStore: '', dshActiveStores: [],
             writeEnabled: runtime.graph.config.writeEnabled, defaultRecallLimit: runtime.graph.config.defaultRecallLimit,
@@ -457,8 +500,7 @@ export function createWriteHandler(input: LiveMnemonRuntime, lifecycle?: MnemonL
         if (operation !== 'agent-search' && (payload.confirmed !== true || payload.expectedRevision !== source.revision)) throw new Error('Host assistance requires confirmation of the current Source revision')
         const value = await assisted(runtime, lifecycle, source.sourceTypeId, operation, object(payload.input), signal, { sourceInstanceKey: source.sourceInstanceKey, expectedRevision: source.revision })
         if (source.sourceTypeId === 'runtime') return success({ revision: object(value).revision, value })
-        const current = (await catalog(runtime)).sources.find(item => item.sourceInstanceKey === source.sourceInstanceKey)
-        return success({ revision: current?.revision ?? source.revision, value })
+        return success({ revision: await sourceRevision(runtime, source.sourceInstanceKey, source.revision, signal), value })
       }
       if (endpoint === 'runtime-memory') {
         if (lifecycle !== undefined) return success(await assisted(runtime, lifecycle, 'runtime', 'mutate', payload, signal))

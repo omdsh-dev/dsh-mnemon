@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { join, resolve } from 'node:path'
+import { withImmediateDirectoryLock } from './directory-lock.ts'
 import { writeAtomicJsonSync } from './fs-atomic.ts'
 
 export interface IdleReviewWatermark {
@@ -98,18 +99,11 @@ export class IdleReviewWatermarkStore {
   }
 
   private withLock<T>(operation: () => T): T {
-    const lock = this.path + '.lock'
-    let held = false
     try {
       fs.mkdirSync(this.directory, { recursive: true, mode: 0o700 })
-      try { fs.mkdirSync(lock, { mode: 0o700 }) } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw Object.assign(new Error('busy'), { code: 'EBUSY' })
-        throw error
-      }
-      held = true
-      return operation()
-    } catch (error) { throw failure(error) } finally {
-      if (held) { try { fs.rmdirSync(lock) } catch (error) { throw failure(error) } }
+      return withImmediateDirectoryLock(this.path + '.lock', operation)
+    } catch (error) {
+      throw failure(error)
     }
   }
 }

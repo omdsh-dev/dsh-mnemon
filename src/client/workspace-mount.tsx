@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ClientSettingsScope, Config, SkillsConfig } from "../host/protocol.ts"
@@ -12,11 +12,14 @@ import type { MnemonBetterSidebarSeat } from './better-sidebar-seat.ts'
 import type { MnemonNativeSidebarSeat } from './native-sidebar-seat.ts'
 import type { MnemonActionSeat } from './action-seat.ts'
 import type { MnemonChangeSignal } from './change-signal.ts'
-import { MnemonWorkspaceController } from './workspace-controller.ts'
+import { MnemonWorkspaceController, useWorkspaceOpen } from './workspace-controller.ts'
 import { useMnemonSessionId, type MnemonSessionBinding } from './session-binding.ts'
 import css from './MnemonWorkspace.module.css'
 import { MemoryComposerToggle, type MemoryComposer } from './memory-composer.tsx'
+import { isImeComposing, OPEN_MENU_SELECTOR } from './ime.ts'
 import { createRafCoalescer } from './shared/dom-seat.ts'
+
+const OPEN_OVERLAY_SELECTOR = `[role="dialog"], [role="alertdialog"], ${OPEN_MENU_SELECTOR}`
 
 const ACTIVE_ATTR = 'data-dsh-mnemon-active'
 const TASKBOARD_ACTIVE_ATTR = 'data-dsh-taskboard-active'
@@ -104,6 +107,23 @@ export function MnemonBuiltinWorkspaceHost(props: MnemonBuiltinWorkspaceHostProp
   />
 }
 
+interface NormalizedWorkspaceOption {
+  id: string
+  normalizedPath: string
+  title: string
+  path: string
+}
+
+function sameWorkspaceOptions(left: readonly NormalizedWorkspaceOption[], right: ReadonlyArray<{ workspaceId: string | number; title: string; path: string }>): boolean {
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    const prev = left[index]!
+    const next = right[index]!
+    if (prev.id !== String(next.workspaceId) || prev.title !== next.title || prev.path !== next.path) return false
+  }
+  return true
+}
+
 export function MnemonWorkspaceHost(props: MnemonWorkspaceHostProps): JSX.Element {
   const subscribeLocale = useCallback((listener: () => void) => props.localeRuntime.subscribe(listener), [props.localeRuntime])
   const getLocale = useCallback(() => props.localeRuntime.getSnapshot(), [props.localeRuntime])
@@ -117,35 +137,58 @@ export function MnemonWorkspaceHost(props: MnemonWorkspaceHostProps): JSX.Elemen
     if (sessionId === undefined || !Object.hasOwn(byId, sessionId)) return null
     return byId[sessionId]?.cwd ?? null
   }, [explicitCwd, props.sessions.list, sessionId])
+  const workspacesCache = useRef<{ raw: unknown; options: readonly NormalizedWorkspaceOption[] } | undefined>(undefined)
   const subscribeWorkspaces = useCallback((listener: () => void) => props.workspaces.list.subscribe(listener), [props.workspaces.list])
-  const getWorkspaces = useCallback(() => props.workspaces.list.getSnapshot(), [props.workspaces.list])
+  const getWorkspaces = useCallback((): readonly NormalizedWorkspaceOption[] => {
+    const snapshot = props.workspaces.list.getSnapshot()
+    const cached = workspacesCache.current
+    if (cached !== undefined) {
+      if (Object.is(cached.raw, snapshot)) return cached.options
+      if (sameWorkspaceOptions(cached.options, snapshot.items)) {
+        workspacesCache.current = { raw: snapshot, options: cached.options }
+        return cached.options
+      }
+    }
+    const options = snapshot.items.map(workspace => ({
+      id: String(workspace.workspaceId),
+      normalizedPath: normalizePath(workspace.path),
+      title: workspace.title,
+      path: workspace.path,
+    }))
+    workspacesCache.current = { raw: snapshot, options }
+    return options
+  }, [props.workspaces.list])
   const locale = useSyncExternalStore(subscribeLocale, getLocale, getLocale)
   const localeFallbacks = useMemo(() => localeFallbackChain(locale), [locale])
   const currentCwd = useSyncExternalStore(subscribeSessions, getSessionCwd, getSessionCwd) ?? undefined
-  const workspaces = useSyncExternalStore(subscribeWorkspaces, getWorkspaces, getWorkspaces)
+  const workspaceItems = useSyncExternalStore(subscribeWorkspaces, getWorkspaces, getWorkspaces)
   const hidden = useHiddenSourceTypes(props.skillsPanel)
   const hiddenSourceTypes = props.focus === undefined ? hidden : undefined
-  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>()
-  const effectiveWorkspace = currentCwd === undefined
+  const normalizedCurrentCwd = currentCwd === undefined ? undefined : normalizePath(currentCwd)
+  const effectiveWorkspace = normalizedCurrentCwd === undefined
     ? undefined
-    : workspaces.items.find(workspace => normalizePath(workspace.path) === normalizePath(currentCwd))
-  const fallbackWorkspace = effectiveWorkspace ?? workspaces.items[0]
-  const selectedExists = selectedWorkspaceId !== undefined && workspaces.items.some(workspace => String(workspace.workspaceId) === selectedWorkspaceId)
-  const resolvedSelectedId = selectedExists ? selectedWorkspaceId : fallbackWorkspace === undefined ? undefined : String(fallbackWorkspace.workspaceId)
+    : workspaceItems.find(workspace => workspace.normalizedPath === normalizedCurrentCwd)
+  const fallbackWorkspace = effectiveWorkspace ?? workspaceItems[0]
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | undefined>(() => fallbackWorkspace?.id)
+  const selectedExists = selectedWorkspaceId !== undefined && workspaceItems.some(workspace => workspace.id === selectedWorkspaceId)
+  const resolvedSelectedId = selectedExists ? selectedWorkspaceId : fallbackWorkspace?.id
 
   useEffect(() => {
     if (resolvedSelectedId !== selectedWorkspaceId) setSelectedWorkspaceId(resolvedSelectedId)
   }, [resolvedSelectedId, selectedWorkspaceId])
 
+  const effectiveWorkspaceId = effectiveWorkspace?.id
+  const alignWorkspace = useCallback(() => {
+    if (effectiveWorkspaceId !== undefined) setSelectedWorkspaceId(effectiveWorkspaceId)
+  }, [effectiveWorkspaceId])
+
   const selection = useMemo<MnemonWorkspaceSelection>(() => ({
-    options: workspaces.items.map(workspace => ({ id: String(workspace.workspaceId), title: workspace.title, path: workspace.path })),
+    options: workspaceItems.map(({ id, title, path }) => ({ id, title, path })),
     ...(resolvedSelectedId === undefined ? {} : { selectedWorkspaceId: resolvedSelectedId }),
-    ...(effectiveWorkspace === undefined ? {} : { effectiveWorkspaceId: String(effectiveWorkspace.workspaceId) }),
+    ...(effectiveWorkspaceId === undefined ? {} : { effectiveWorkspaceId }),
     onSelect: setSelectedWorkspaceId,
-    onAlign: () => {
-      if (effectiveWorkspace !== undefined) setSelectedWorkspaceId(String(effectiveWorkspace.workspaceId))
-    },
-  }), [effectiveWorkspace, resolvedSelectedId, workspaces.items])
+    onAlign: alignWorkspace,
+  }), [alignWorkspace, effectiveWorkspaceId, resolvedSelectedId, workspaceItems])
 
   return <MnemonWorkbench
     connection={props.connection}
@@ -170,7 +213,7 @@ export function MnemonWorkspaceHost(props: MnemonWorkspaceHostProps): JSX.Elemen
 }
 
 export function MnemonSidebarWorkspaceHost(props: MnemonWorkspaceHostProps & { controller: MnemonWorkspaceController; betterSidebarSeat?: MnemonBetterSidebarSeat; nativeSidebarSeat?: MnemonNativeSidebarSeat }): JSX.Element {
-  const state = useSyncExternalStore(props.controller.subscribe, props.controller.getSnapshot, props.controller.getSnapshot)
+  const isOpen = useWorkspaceOpen(props.controller)
   const subscribeBetterSidebar = useCallback((listener: () => void) => props.betterSidebarSeat?.subscribe(listener) ?? (() => {}), [props.betterSidebarSeat])
   const getBetterSidebar = useCallback(() => props.betterSidebarSeat?.getSnapshot(), [props.betterSidebarSeat])
   const betterSidebar = useSyncExternalStore(subscribeBetterSidebar, getBetterSidebar, getBetterSidebar)
@@ -179,7 +222,7 @@ export function MnemonSidebarWorkspaceHost(props: MnemonWorkspaceHostProps & { c
   const nativeSidebar = useSyncExternalStore(subscribeNativeSidebar, getNativeSidebar, getNativeSidebar)
   const [bounds, setBounds] = useState<{ left: number; top: number; width: number; height: number }>()
   useEffect(() => {
-    if (!state.open || nativeSidebar?.available) return
+    if (!isOpen || nativeSidebar?.available) return
     let column: HTMLElement | undefined
     let previousInert = false
     const update = (): void => {
@@ -223,18 +266,23 @@ export function MnemonSidebarWorkspaceHost(props: MnemonWorkspaceHostProps & { c
       window.removeEventListener('resize', scheduleUpdate)
       detach()
     }
-  }, [state.open, props.controller, nativeSidebar?.available])
+  }, [isOpen, props.controller, nativeSidebar?.available])
   useEffect(() => {
-    if (!state.open) return
+    if (!isOpen) return
     const escape = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !event.defaultPrevented && document.querySelector('[role="dialog"]') === null) {
+      if (
+        event.key === 'Escape'
+        && !event.defaultPrevented
+        && !isImeComposing(event)
+        && document.querySelector(OPEN_OVERLAY_SELECTOR) === null
+      ) {
         if (props.navigation !== undefined) props.navigation.close()
         else props.controller.close()
       }
     }
     window.addEventListener('keydown', escape)
     return () => { window.removeEventListener('keydown', escape) }
-  }, [state.open, props.controller, props.navigation])
+  }, [isOpen, props.controller, props.navigation])
   const betterSidebarView = betterSidebar === undefined ? null : createPortal(<MnemonWorkspaceHost
     connection={props.connection}
     settingsScope={props.settingsScope}
@@ -255,11 +303,11 @@ export function MnemonSidebarWorkspaceHost(props: MnemonWorkspaceHostProps & { c
   />, betterSidebar.target)
   return <>
     {betterSidebarView}
-    {nativeSidebar?.target !== undefined && nativeSidebar.available && createPortal(<section data-dsh-mnemon-view className={css.nativeWorkspace} hidden={!state.open} aria-label={props.t('tab.label')}>
-      <MnemonWorkspaceHost {...props} active={state.open} titleBar />
+    {nativeSidebar?.target !== undefined && nativeSidebar.available && createPortal(<section data-dsh-mnemon-view className={css.nativeWorkspace} hidden={!isOpen} aria-label={props.t('tab.label')}>
+      <MnemonWorkspaceHost {...props} active={isOpen} titleBar />
     </section>, nativeSidebar.target)}
-    {!nativeSidebar?.available && bounds !== undefined && <section data-dsh-mnemon-view hidden={!state.open} className={css.workspacePanel} style={{ ...bounds, display: state.open ? undefined : 'none' }} aria-label={props.t('tab.label')}>
-      <MnemonWorkspaceHost {...props} active={state.open} />
+    {!nativeSidebar?.available && bounds !== undefined && <section data-dsh-mnemon-view hidden={!isOpen} className={css.workspacePanel} style={{ ...bounds, display: isOpen ? undefined : 'none' }} aria-label={props.t('tab.label')}>
+      <MnemonWorkspaceHost {...props} active={isOpen} />
     </section>}
   </>
 }

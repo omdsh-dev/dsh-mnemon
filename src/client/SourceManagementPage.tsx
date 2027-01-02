@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Checkbox } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { JsonValue, MemorySourceManagementInstance } from '../host/protocol.ts'
 import type { MnemonKey } from './locales.ts'
@@ -8,10 +8,11 @@ import { SelectField } from './page-controls.tsx'
 import { jsonRecord } from './is-record.ts'
 import css from './MnemonView.module.css'
 import { useT, message, short, PageHeader } from './page-kit.tsx'
+import { useRequestVersion } from './use-request-version.ts'
 
 const EMPTY_SOURCE_MANAGEMENT_FIELDS: NonNullable<MemorySourceManagementInstance['management']['fields']> = []
 
-export function SourceManagementPage(props: {
+export const SourceManagementPage = memo(function SourceManagementPage(props: {
   instance: MemorySourceManagementInstance
   instances: readonly MemorySourceManagementInstance[]
   management?: MnemonSourceManagementClient
@@ -20,6 +21,18 @@ export function SourceManagementPage(props: {
 }): JSX.Element {
   const t = useT()
   const fields = props.instance.management.fields ?? EMPTY_SOURCE_MANAGEMENT_FIELDS
+  const fieldsSignature = useMemo(() => fields.map(f => `${f.key}\u0000${f.input}\u0000${Boolean(f.secret)}`).join('\n'), [fields])
+  const fieldsRef = useRef(fields)
+  fieldsRef.current = fields
+  const managementRef = useRef(props.management)
+  managementRef.current = props.management
+  const hasManagement = props.management !== undefined
+  const dirtyRef = useRef(false)
+  const savingRef = useRef(false)
+  const editSeqRef = useRef(0)
+  const hasLoadedRef = useRef(false)
+  const loadedScopeRef = useRef<{ sourceInstanceKey: string; fieldsSignature: string } | null>(null)
+  const submitRequests = useRequestVersion()
   const [draft, setDraft] = useState<Record<string, JsonValue>>({})
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -28,52 +41,78 @@ export function SourceManagementPage(props: {
 
   useEffect(() => {
     let active = true
-    setDraft({})
-    setError(null)
-    setSaved(false)
-    if (fields.length === 0 || props.management === undefined) {
+    const prevScope = loadedScopeRef.current
+    const scopeChanged = prevScope === null || prevScope.sourceInstanceKey !== props.instance.sourceInstanceKey || prevScope.fieldsSignature !== fieldsSignature
+    loadedScopeRef.current = { sourceInstanceKey: props.instance.sourceInstanceKey, fieldsSignature }
+
+    if (scopeChanged) {
+      submitRequests.begin()
+      savingRef.current = false; dirtyRef.current = false; editSeqRef.current += 1; hasLoadedRef.current = false
+      setSaving(false); setDraft({}); setError(null); setSaved(false)
+    } else if (dirtyRef.current || savingRef.current) {
+      return () => { active = false }
+    }
+
+    const management = managementRef.current
+    if (fieldsRef.current.length === 0 || management === undefined) {
       setLoading(false)
       return () => { active = false }
     }
-    setLoading(true)
-    void props.management.read(MNEMON_SOURCE_CONFIGURATION_READ).then(result => {
+    const showLoading = scopeChanged || !hasLoadedRef.current
+    if (showLoading) setLoading(true)
+    void management.read(MNEMON_SOURCE_CONFIGURATION_READ).then(result => {
       if (!active) return
+      hasLoadedRef.current = true
+      if (dirtyRef.current || savingRef.current) return
       const root = jsonRecord(result.value)
       const values = jsonRecord(root?.values ?? result.value) ?? {}
-      setDraft(Object.fromEntries(fields.flatMap(field => {
+      setDraft(Object.fromEntries(fieldsRef.current.flatMap(field => {
         if (field.secret === true || field.input === 'secret') return []
         const value = values[field.key]
         return value === undefined ? [] : [[field.key, value]]
       })))
+      if (!scopeChanged) setError(null)
     }).catch(reason => {
-      if (active) setError(message(reason))
+      if (active && (scopeChanged || !hasLoadedRef.current)) setError(message(reason))
     }).finally(() => {
-      if (active) setLoading(false)
+      if (active && showLoading) setLoading(false)
     })
     return () => { active = false }
-  }, [fields, props.instance.revision, props.instance.sourceInstanceKey, props.management])
+  }, [fieldsSignature, hasManagement, props.instance.revision, props.instance.sourceInstanceKey, submitRequests])
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (props.management === undefined) return
-    setSaving(true)
-    setSaved(false)
-    setError(null)
+    if (saving || savingRef.current || loading || props.management === undefined || props.instance.availability === 'unavailable') return
+    const version = submitRequests.begin()
+    const submittedEditSeq = editSeqRef.current
+    savingRef.current = true; setSaving(true); setSaved(false); setError(null)
     try {
       const input = Object.fromEntries(fields.flatMap(field => {
         const value = draft[field.key]
         if ((field.secret === true || field.input === 'secret') && (value === undefined || value === '')) return []
-        if (field.input === 'number' && value !== undefined && value !== '') return [[field.key, Number(value)]]
+        if (field.input === 'number' && value !== undefined && value !== '') {
+          const numeric = Number(value)
+          return Number.isFinite(numeric) ? [[field.key, numeric]] : []
+        }
         if (field.input === 'boolean') return [[field.key, value === true]]
         return value === undefined || value === '' ? [] : [[field.key, value]]
       }))
       await props.management.mutate(MNEMON_SOURCE_CONFIGURATION_MUTATE, input, { confirmed: true })
-      setSaved(true)
+      if (!submitRequests.isCurrent(version)) return
+      setDraft(current => {
+        const secretKeys = fields.filter(f => (f.secret === true || f.input === 'secret') && Object.hasOwn(current, f.key)).map(f => f.key)
+        if (secretKeys.length === 0) return current
+        const next = { ...current }
+        for (const key of secretKeys) delete next[key]
+        return next
+      })
+      if (editSeqRef.current === submittedEditSeq) dirtyRef.current = false
+      savingRef.current = false; setSaving(false); setSaved(true)
       props.onMutate()
     } catch (reason) {
-      setError(message(reason))
+      if (submitRequests.isCurrent(version)) setError(message(reason))
     } finally {
-      setSaving(false)
+      if (submitRequests.isCurrent(version)) { savingRef.current = false; setSaving(false) }
     }
   }
 
@@ -100,7 +139,12 @@ export function SourceManagementPage(props: {
       <div><h3>{t('sourcePage.configuration')}</h3><p>{t('sourcePage.configurationDescription')}</p></div>
       <div className={css.formGrid}>{fields.map(field => {
         const value = draft[field.key]
-        const update = (next: JsonValue): void => setDraft(current => ({ ...current, [field.key]: next }))
+        const update = (next: JsonValue): void => {
+          editSeqRef.current += 1
+          dirtyRef.current = true
+          setSaved(false)
+          setDraft(current => ({ ...current, [field.key]: next }))
+        }
         if (field.input === 'boolean') {
           return <div key={field.key} className={css.providerFieldControl}>
             <Checkbox checked={value === true} label={field.label} onChange={next => update(next)} />
@@ -120,4 +164,4 @@ export function SourceManagementPage(props: {
     </form>}
     {fields.length === 0 && props.instance.availability === 'unavailable' && <div className={css.emptyState}><span className={css.emptyGlyph}>!</span><div><h3>{t('sourcePage.unavailable')}</h3><p>{t('sourcePage.unavailableDescription')}</p></div></div>}
   </div>
-}
+})

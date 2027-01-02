@@ -1,11 +1,13 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
+    "incremental": true,
+    "tsBuildInfoFile": ".tmp/tsconfig.types.tsbuildinfo",
     "noEmit": false,
     "declaration": true,
     "declarationMap": false,
     "emitDeclarationOnly": true,
-    "outDir": "lib/types",
+    "outDir": ".tmp/types",
     "rootDir": ".",
     "allowImportingTsExtensions": false,
     "rewriteRelativeImportExtensions": true,
@@ -14,9 +16,15 @@
     ]
   },
   "include": [
-    "src/**/*.ts",
-    "src/**/*.tsx",
-    "plugins/*/src/**/*.ts",
-    "plugins/*/src/**/*.tsx"
+    "src/**/*.d.ts",
+    "src/index.ts",
+    "src/starter.ts",
+    "src/bundle.ts",
+    "src/compaction.ts",
+    "src/core/plugin.ts",
+    "src/core/contracts/index.ts",
+    "src/sdk/index.ts",
+    "src/sdk/testing.ts",
+    "src/client/index.ts"
   ]
 }

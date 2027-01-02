@@ -1,4 +1,4 @@
-import type { MemoryPackageProvenance, MemoryPluginDescriptor, MemoryPluginLocalizedText, MemorySourceActionManifest, MemorySourceDefinition, MemorySourceManifest, MemorySourceRouteManifest, MemoryStrategyDefinition, MemoryStrategyExtensionDefinition, MemoryStrategyWorkflow } from './contracts/index.ts'
+import type { MemoryJsonValue, MemoryPackageProvenance, MemoryPluginDescriptor, MemoryPluginLocalizedText, MemorySourceActionManifest, MemorySourceDefinition, MemorySourceManifest, MemorySourceRouteManifest, MemoryStrategyDefinition, MemoryStrategyExtensionDefinition, MemoryStrategyWorkflow } from './contracts/index.ts'
 import { ANY_MEMORY_SOURCE_ROLE, ANY_MEMORY_STRATEGY, COMPOSABLE_MEMORY_API_VERSION, MEMORY_CAPABILITIES, MEMORY_PLUGIN_API_VERSION, MEMORY_VIEW_EXTENSION_SLOTS } from './contracts/index.ts'
 
 const ID = /^[a-z][a-z0-9-]{0,127}$/u
@@ -219,9 +219,10 @@ function cloneJsonNode(
   try {
     if (Array.isArray(node)) {
       const length = node.length
+      const nextDepth = depth + 1
+      if (length > 0 && nextDepth > MAX_JSON_DEPTH) throw new Error(`${label} is nested too deeply`)
       const copy = new Array<unknown>(length)
       let maxChildSpan = -1
-      const nextDepth = depth + 1
       for (let index = 0; index < length; index++) {
         if (index in node) {
           const element = node[index]
@@ -333,6 +334,84 @@ export function jsonClone<T>(value: T, label: string): T {
   }
   if (typeof value === 'object' && VALIDATED_FROZEN_SPAN.has(value)) return value
   return cloneJsonNode(value, label, new Set<object>(), new Map<object, ClonedNode>(), 0).value as T
+}
+
+const FALLBACK_TO_NATIVE_JSON = Symbol('fallback-to-native-json')
+const isOmittedJsonValue = (v: unknown): boolean => v === undefined || typeof v === 'function' || typeof v === 'symbol'
+
+function normalizeJsonNode(node: unknown, label: string, ancestors: Set<object>, clones: Map<object, ClonedNode>, depth: number): ClonedNode {
+  if (depth > MAX_JSON_DEPTH) throw new Error(`${label} is nested too deeply`)
+  if (node === null || typeof node === 'boolean' || typeof node === 'string') return { value: node, span: 0 }
+  if (typeof node === 'number') return { value: Number.isFinite(node) ? (Object.is(node, -0) ? 0 : node) : null, span: 0 }
+  if (typeof node === 'bigint') throw new TypeError(`${label} contains a BigInt value`)
+  if (typeof node !== 'object') return { value: null, span: 0 }
+
+  const frozenSpan = VALIDATED_FROZEN_SPAN.get(node)
+  if (frozenSpan !== undefined) {
+    if (depth + frozenSpan > MAX_JSON_DEPTH) throw new Error(`${label} is nested too deeply`)
+    return { value: node, span: frozenSpan }
+  }
+  if (typeof (node as { toJSON?: unknown }).toJSON === 'function') throw FALLBACK_TO_NATIVE_JSON
+  if (ancestors.has(node)) throw new TypeError(`${label} contains a cycle`)
+  const existing = clones.get(node)
+  if (existing !== undefined) {
+    if (depth + existing.span > MAX_JSON_DEPTH) throw new Error(`${label} is nested too deeply`)
+    return existing
+  }
+
+  const finish = (value: object, span: number): ClonedNode => {
+    markValidatedFrozenJson(value, span)
+    const result: ClonedNode = { value, span }
+    clones.set(node, result)
+    return result
+  }
+  ancestors.add(node)
+  try {
+    const nextDepth = depth + 1
+    if (Array.isArray(node)) {
+      if (node.length > 0 && nextDepth > MAX_JSON_DEPTH) throw new Error(`${label} is nested too deeply`)
+      const copy = new Array<unknown>(node.length)
+      let maxChildSpan = -1
+      for (let i = 0; i < node.length; i++) {
+        const element = node[i]
+        if (isOmittedJsonValue(element)) { copy[i] = null; if (0 > maxChildSpan) maxChildSpan = 0 }
+        else { const child = normalizeJsonNode(element, label, ancestors, clones, nextDepth); copy[i] = child.value; if (child.span > maxChildSpan) maxChildSpan = child.span }
+      }
+      return finish(copy, maxChildSpan < 0 ? 0 : 1 + maxChildSpan)
+    }
+    const prototype = Object.getPrototypeOf(node)
+    if (prototype !== Object.prototype && prototype !== null) throw FALLBACK_TO_NATIVE_JSON
+    const record = node as Record<string, unknown>, keys = Object.keys(record), copy: Record<string, unknown> = {}
+    let maxChildSpan = -1, written = 0
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]!, raw = record[key]
+      if (isOmittedJsonValue(raw)) continue
+      if (nextDepth > MAX_JSON_DEPTH) throw new Error(`${label} is nested too deeply`)
+      const child = normalizeJsonNode(raw, label, ancestors, clones, nextDepth)
+      setOwnDataProperty(copy, key, child.value)
+      written += 1
+      if (child.span > maxChildSpan) maxChildSpan = child.span
+    }
+    return finish(copy, written === 0 ? 0 : 1 + maxChildSpan)
+  } finally {
+    ancestors.delete(node)
+  }
+}
+
+export function normalizeMemoryJson(value: unknown, label = 'memory JSON'): MemoryJsonValue {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return value
+  if (typeof value === 'number') return Number.isFinite(value) ? (Object.is(value, -0) ? 0 : value) : null
+  if (isOmittedJsonValue(value)) throw new TypeError(`${label} must be a JSON-serializable value`)
+  if (typeof value === 'bigint') throw new TypeError(`${label} contains a BigInt value`)
+  if (typeof value === 'object' && VALIDATED_FROZEN_SPAN.has(value)) return value as MemoryJsonValue
+  try {
+    return normalizeJsonNode(value, label, new Set<object>(), new Map<object, ClonedNode>(), 0).value as MemoryJsonValue
+  } catch (error) {
+    if (error !== FALLBACK_TO_NATIVE_JSON) throw error
+    const serialized = JSON.stringify(value)
+    if (serialized === undefined) throw new TypeError(`${label} must be a JSON-serializable value`)
+    return jsonClone(JSON.parse(serialized) as MemoryJsonValue, label)
+  }
 }
 
 export function uniqueIds(values: readonly string[], label: string): string[] {

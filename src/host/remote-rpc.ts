@@ -14,7 +14,7 @@ export interface MnemonRemoteHandlers {
   readonly settings: HostRpcHandler
   readonly view: HostRpcHandler
   readonly viewWrite: HostRpcHandler
-  readonly management: boolean
+  readonly management: boolean | (() => boolean)
 }
 
 function denied(): RpcResult<unknown> {
@@ -55,6 +55,10 @@ export class MnemonRemoteService {
     }
   }
 
+  private get managementAllowed(): boolean {
+    return typeof this.handlers.management === 'function' ? this.handlers.management() : this.handlers.management
+  }
+
   @Remote('read')
   read(endpoint: string, payload: unknown, signal: AbortSignal): Promise<RpcResult<unknown>> {
     return this.handlers.read(endpoint, payload, signal)
@@ -67,35 +71,36 @@ export class MnemonRemoteService {
 
   @Remote('write')
   write(endpoint: string, payload: unknown, signal: AbortSignal): Promise<RpcResult<unknown>> {
-    if (!this.handlers.management) return Promise.resolve(denied())
+    if (!this.managementAllowed) return Promise.resolve(denied())
     return this.handlers.write(endpoint, payload, signal)
   }
 
   @Remote('pack')
   pack(endpoint: string, payload: unknown, signal: AbortSignal): Promise<RpcResult<unknown>> {
-    if (!this.handlers.management) return Promise.resolve(denied())
+    if (!this.managementAllowed) return Promise.resolve(denied())
     return this.handlers.pack(endpoint, payload, signal)
   }
 
   @Remote('sync')
   sync(endpoint: string, payload: unknown, signal: AbortSignal): Promise<RpcResult<unknown>> {
-    if (!this.handlers.management) return Promise.resolve(denied())
+    if (!this.managementAllowed) return Promise.resolve(denied())
     return this.handlers.sync(endpoint, payload, signal)
   }
 
   @Remote('review')
   review(endpoint: string, payload: unknown, signal: AbortSignal): Promise<RpcResult<unknown>> {
-    if (!this.handlers.management) return Promise.resolve(denied())
+    if (!this.managementAllowed) return Promise.resolve(denied())
     return this.handlers.review(endpoint, payload, signal)
   }
 
   @Remote('settings')
   async settings(endpoint: string, payload: unknown, signal: AbortSignal): Promise<RpcResult<unknown>> {
+    const management = this.managementAllowed
     const access = typeof endpoint === 'string' && Object.hasOwn(REMOTE_SETTINGS, endpoint) ? REMOTE_SETTINGS[endpoint as keyof typeof REMOTE_SETTINGS] : undefined
-    if (access === 'management' && !this.handlers.management) return denied()
+    if (access === 'management' && !management) return denied()
     if (access === undefined) return unknownSettingsEndpoint(endpoint)
     const response = await this.handlers.settings(endpoint, payload, signal)
-    if (endpoint !== 'get' || this.handlers.management || !response.ok || typeof response.value !== 'object' || response.value === null || Array.isArray(response.value)) return response
+    if (endpoint !== 'get' || management || !response.ok || typeof response.value !== 'object' || response.value === null || Array.isArray(response.value)) return response
     const value = response.value as Record<string, unknown>
     const rawIncluded = value.included
     const included = typeof rawIncluded === 'object' && rawIncluded !== null && !Array.isArray(rawIncluded)
@@ -116,7 +121,7 @@ export class MnemonRemoteService {
 
   @Remote('viewWrite')
   viewWrite(endpoint: string, payload: unknown, signal: AbortSignal): Promise<RpcResult<unknown>> {
-    if (!this.handlers.management) return Promise.resolve(denied())
+    if (!this.managementAllowed) return Promise.resolve(denied())
     return this.handlers.viewWrite(endpoint, payload, signal)
   }
 }

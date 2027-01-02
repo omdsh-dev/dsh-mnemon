@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
 import { memoryTool, type ClientConnectionHandle, type MemoryActivityItem, type TurnMemoryActivity } from "../host/protocol.ts"
 import { MnemonClient } from './api.ts'
 import { dispatchMnemonAnchor, type MnemonAnchorPage } from './anchor.ts'
@@ -6,7 +6,8 @@ import { Reveal } from './feedback.tsx'
 import type { MnemonKey } from './locales.ts'
 import type { MnemonClientContext } from './dsh-context.ts'
 import css from './MnemonTurnTail.module.css'
-import { IconChevronDownOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { handleInputKeyDown } from './ime.ts'
 import { MemoryIcon } from './memory-icon.tsx'
 import { MnemonTooltip } from './tooltip.tsx'
 
@@ -91,13 +92,24 @@ export const MnemonTurnTail = memo(function MnemonTurnTail({ turn, seq, sessionI
   useSyncExternalStore(subscribeLocale, getLocale, getLocale)
   const [activity, setActivity] = useState<TurnMemoryActivity | null | undefined>(undefined)
   const [open, setOpen] = useState(false)
+  const barRef = useRef<HTMLButtonElement | null>(null)
+  const detailsId = useId()
   const number = turnNumber(turn)
   const closed = isClosedTurn(turn)
+  const identityRef = useRef<{ connection: ClientConnectionHandle; sessionId: string | undefined; number: number | undefined } | null>(null)
 
   useEffect(() => {
+    const prev = identityRef.current
+    const switchedTurn = prev === null || prev.connection !== connection || prev.sessionId !== sessionId || prev.number !== number
+    identityRef.current = { connection, sessionId, number }
     if (!closed || number === undefined) {
       setActivity(null)
+      if (switchedTurn) setOpen(false)
       return
+    }
+    if (switchedTurn) {
+      setActivity(undefined)
+      setOpen(false)
     }
     let alive = true
     const client = new MnemonClient(connection, sessionId)
@@ -126,7 +138,7 @@ export const MnemonTurnTail = memo(function MnemonTurnTail({ turn, seq, sessionI
 
   return (
     <div className={css.root} data-open={open || undefined}>
-      <button type="button" className={css.bar} aria-expanded={open} onClick={() => setOpen(value => !value)}>
+      <button ref={barRef} type="button" className={css.bar} aria-expanded={open} {...(open ? { 'aria-controls': detailsId } : {})} onClick={() => setOpen(value => !value)}>
         <span className={css.mark}><MemoryIcon size={14} /></span>
         <span className={css.label}>{t('turnTail.label')}</span>
         <span className={css.metrics}>
@@ -139,14 +151,15 @@ export const MnemonTurnTail = memo(function MnemonTurnTail({ turn, seq, sessionI
         <IconChevronDownOutlineRegular size={12} className={`${css.chevron} ${open ? css.chevronOpen : ''}`} />
       </button>
       <Reveal>{open && (
-        <ul className={css.details} aria-label={t('turnTail.toolList')}>
+        <ul id={detailsId} className={css.details} aria-label={t('turnTail.toolList')}
+          onKeyDown={event => handleInputKeyDown(event, { onEscape: () => { setOpen(false); barRef.current?.focus() } })}>
           {tools.map(({ name, count }) => {
             const key = memoryTool(name)?.label
             const label = key === undefined ? name : t(key)
             const used = items.get(name) ?? []
             return (
               <li key={name} className={css.toolRow}>
-                <Tooltip label={name} side="bottom">
+                <MnemonTooltip label={name} side="bottom">
                   <button
                     type="button"
                     className={css.toolChip}
@@ -155,7 +168,7 @@ export const MnemonTurnTail = memo(function MnemonTurnTail({ turn, seq, sessionI
                   >
                     {label}{count > 1 && <span className={css.toolCount}>×{count}</span>}
                   </button>
-                </Tooltip>
+                </MnemonTooltip>
                 {used.length > 0 && (
                   <span className={css.items}>
                     {used.slice(0, ITEMS_PER_TOOL).map(item => (

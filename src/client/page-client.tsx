@@ -19,14 +19,19 @@ export function createMemorySourcePageClient(management: MnemonSourceManagementC
   let sequence = 0
   let accepted = 0
   async function request<T>(mode: 'read' | 'mutate' | 'assist', operation: string, input: MemoryJsonValue, confirmed = true, options?: { coalesce?: boolean }): Promise<T> {
-    const ticket = ++sequence
+    const startTicket = ++sequence
     if (mode === 'assist' && !management.assistance?.operations.includes(operation)) throw new Error('Host assistance is unavailable for this Source instance: ' + operation)
+    const expectedRevision = accepted === 0 ? management.revision : revision
     const result = mode === 'assist'
-      ? await management.assistance!.execute(operation, input, { expectedRevision: revision, confirmed })
+      ? await management.assistance!.execute(operation, input, { expectedRevision, confirmed })
       : mode === 'read'
       ? await (options === undefined ? management.read(operation, input) : management.read(operation, input, options))
-      : await management.mutate(operation, input, { confirmed: true, expectedRevision: revision })
-    if (ticket >= accepted) { accepted = ticket; revision = result.revision }
+      : await management.mutate(operation, input, { confirmed: true, expectedRevision })
+    const commitTicket = mode === 'read' ? startTicket : ++sequence
+    if (commitTicket >= accepted && typeof result?.revision === 'string' && result.revision !== '') {
+      accepted = commitTicket
+      revision = result.revision
+    }
     return result.value as T
   }
   return {

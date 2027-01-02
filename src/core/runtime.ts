@@ -42,17 +42,26 @@ export class MemoryRuntime {
         this.batchSnapshot = undefined
         const pending = [...this.reconciliations]
         this.reconciliations.clear()
-        for (const [host, snapshot] of pending) {
-          if (host.isDisposed) continue
-          try {
-            host.reconcile(snapshot)
-          } catch (error) {
-            if (!host.isDisposed) throw error
+        let firstError: unknown
+        let failed = false
+        try {
+          for (const [host, snapshot] of pending) {
+            if (host.isDisposed) continue
+            try {
+              host.reconcile(snapshot)
+            } catch (error) {
+              if (!host.isDisposed && !failed) {
+                failed = true
+                firstError = error
+              }
+            }
           }
-        }
-        if (this.contributionsPending) {
-          this.contributionsPending = false
-          this.notifyCommitted()
+          if (failed) throw firstError
+        } finally {
+          if (this.contributionsPending) {
+            this.contributionsPending = false
+            this.notifyCommitted()
+          }
         }
       }
     }
@@ -102,8 +111,11 @@ export class MemoryRuntime {
   attachGeneration(options: CompileMemoryGenerationOptions = {}): MemoryGenerationAttachment {
     if (this.closed) throw new Error('Memory Runtime is disposed')
     const host = new MemoryGenerationHost(options)
-    host.reconcile(this.batchSnapshot ?? this.contributions.snapshot())
-    if (this.batchSnapshot !== undefined) this.reconciliations.set(host, this.contributions.snapshot())
+    const currentSnapshot = this.contributions.snapshot()
+    host.reconcile(this.batchSnapshot ?? currentSnapshot)
+    if (this.batchSnapshot !== undefined && currentSnapshot !== this.batchSnapshot) {
+      this.reconciliations.set(host, currentSnapshot)
+    }
     let attached = true
     let unsubscribe: () => void = () => {}
     const release = (): void => {

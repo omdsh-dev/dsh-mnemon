@@ -99,12 +99,19 @@ export function useTaskAgentModel(options: {
     })
   }, [client])
   useEffect(() => () => { request.current += 1 }, [])
+  const [choosing, setChoosing] = useState(false)
   const fullFixed = saved.mode === 'fixed'
   useEffect(() => {
+    if (client === undefined) {
+      request.current += 1
+      loaded.current = { client: undefined, level: 'none' }
+      setChoosing(false)
+      setCatalog({ state: 'unavailable', value: null, error: null, full: false })
+      return
+    }
     if (fullFixed ? level() === 'full' : level() !== 'none') return
     load(fullFixed)
-  }, [fullFixed, load])
-  const [choosing, setChoosing] = useState(false)
+  }, [client, fullFixed, load])
   useEffect(() => {
     if (!choosing) return
     if (catalog.state === 'error') { setChoosing(false); return }

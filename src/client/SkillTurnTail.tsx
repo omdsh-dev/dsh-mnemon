@@ -138,6 +138,7 @@ function entryOf(connection: ClientConnectionHandle, sessionId: string): Entry {
   if (sessions.size > MAX_SKILL_ACTIVITY_SESSIONS) {
     for (const [candidateId, candidate] of sessions) {
       if (candidateId !== sessionId && candidate.listenerCount === 0 && candidate.loading === undefined) {
+        candidate.revision += 1
         cancelScheduled(candidate)
         sessions.delete(candidateId)
         if (sessions.size <= MAX_SKILL_ACTIVITY_SESSIONS) break
@@ -147,7 +148,10 @@ function entryOf(connection: ClientConnectionHandle, sessionId: string): Entry {
       const oldest = sessions.keys().next().value
       if (oldest === undefined || oldest === sessionId) break
       const victim = sessions.get(oldest)
-      if (victim !== undefined) cancelScheduled(victim)
+      if (victim !== undefined) {
+        victim.revision += 1
+        cancelScheduled(victim)
+      }
       sessions.delete(oldest)
     }
   }
@@ -175,6 +179,7 @@ export function invalidateSkillActivity(connection: ClientConnectionHandle): voi
 
 function schedule(connection: ClientConnectionHandle, sessionId: string, entry: Entry, delay = 0, idle = false): void {
   if (entry.loading !== undefined || entry.cancelScheduled !== undefined || entry.listenerCount === 0) return
+  if (entries.get(connection)?.get(sessionId) !== entry) return
   const run = (): void => { delete entry.cancelScheduled; load(connection, sessionId, entry) }
   if (idle && typeof requestIdleCallback === 'function') {
     const id = requestIdleCallback(run, { timeout: 1_000 })

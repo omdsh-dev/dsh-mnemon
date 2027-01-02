@@ -4,6 +4,7 @@
 }
 
 .button {
+  position: relative;
   display: inline-flex;
   width: 28px;
   height: 28px;
@@ -21,6 +22,27 @@
 .button:hover, .button[aria-expanded="true"] {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-secondary);
+}
+.button[data-status="pending"], .button[data-status="done"] {
+  color: var(--dsw-alias-state-business-primary, var(--dsw-alias-label-secondary));
+}
+.button[data-status="error"] {
+  color: var(--dsw-alias-state-error-primary, var(--dsw-alias-label-secondary));
+}
+.button[data-status]::after {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  corner-shape: round;
+  content: '';
+  background: currentColor;
+  pointer-events: none;
+}
+.button[data-status="pending"]::after {
+  animation: save-action-pulse 1.2s ease-in-out infinite;
 }
 .button:active {
   background: var(--dsw-alias-interactive-bg-active);
@@ -189,6 +211,9 @@
 @keyframes save-action-spin {
   to { transform: rotate(360deg); }
 }
+@keyframes save-action-pulse {
+  50% { opacity: .35; }
+}
 
 @media (max-width: 640px), (max-height: 560px) {
   .modal.modal {
@@ -224,5 +249,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .button { transition: none; }
+  .button[data-status="pending"]::after,
   .spinner { animation: none; }
 }

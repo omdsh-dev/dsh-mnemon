@@ -215,7 +215,7 @@ export function apply(rawContext: unknown, rawConfig: MnemonConfig | LiveHostCon
         settings,
         view: view.read,
         viewWrite: view.write,
-        management: resolved.remoteAccess === 'trusted-host',
+        management: () => runtime.config.remoteAccess === 'trusted-host',
       })
     }
   })

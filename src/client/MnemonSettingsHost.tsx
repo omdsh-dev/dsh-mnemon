@@ -55,11 +55,14 @@ export function MnemonSettingsHost({ view, currentSession, sessions, workspaces,
       return renderSlot !== undefined ? renderSlot(MNEMON_COMPONENT_SETTINGS_SLOT, owner, { entryKey: entry.packageName, fallback: null }) : renderContributed!(entry.packageName, owner)
     },
   }, [renderSlot, renderContributed, contributed, componentHost])
+  const workspace = useMemo(() => {
+    if (sessionId === undefined) return workspaceList.items[0]
+    if (cwd === undefined) return undefined
+    const normalizePath = (value: string): string => value.replace(/[\\/]+$/u, '')
+    const targetPath = normalizePath(cwd)
+    return workspaceList.items.find(candidate => normalizePath(candidate.path) === targetPath)
+  }, [sessionId, cwd, workspaceList.items])
   if (view !== 'page') return null
-  const normalizePath = (value: string): string => value.replace(/[\\/]+$/u, '')
-  const workspace = sessionId === undefined
-    ? workspaceList.items[0]
-    : cwd === undefined ? undefined : workspaceList.items.find(candidate => normalizePath(candidate.path) === normalizePath(cwd))
   return <LocaleFallbackContext.Provider value={localeFallbacks}>
     <MnemonSettingsCard
       {...props}

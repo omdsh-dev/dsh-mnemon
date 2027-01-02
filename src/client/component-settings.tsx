@@ -27,7 +27,7 @@ import { MemorySpacesSettings } from './memory-spaces-client.ts'
 import css from './MnemonSettingsCard.module.css'
 import type { MnemonDirectoryPicker } from './picker.ts'
 import { AdvancedSection, SelectRow, SettingRow, ToggleRow } from './settings-controls.tsx'
-import { PanelActions, useLive, useScope, useStaged, WriteFailure } from './settings-panel.tsx'
+import { PanelActions, stagedInputKeyDown, useLive, useScope, useStaged, WriteFailure } from './settings-panel.tsx'
 import { SKILLS_PACKAGE, SkillsSettings } from './skills-settings.tsx'
 import { TaskAgentModelRows, useTaskAgentModel } from './task-agent-model.tsx'
 import { Heading } from './heading-level.tsx'
@@ -135,7 +135,8 @@ function RuntimeCaptureSettings({ scope, saved, disabled, t }: Pick<ShippedSetti
       </div>
       <textarea className={css.workspacePaths} id={`${id}-instructions`} rows={3} disabled={locked} maxLength={MAX_RUNTIME_CAPTURE_INSTRUCTIONS}
         aria-describedby={`${id}-detail ${id}-count`} aria-invalid={invalid !== null} placeholder={t('config.runtimeCaptureExample')}
-        value={instructions} onChange={event => capture.edit({ instructions: event.target.value })} />
+        value={instructions} onChange={event => capture.edit({ instructions: event.target.value })}
+        onKeyDown={stagedInputKeyDown(capture, { canApply: !disabled && !empty && invalid === null && (mode === 'custom' || mode !== savedMode), multiline: true })} />
     </>}
     <PanelActions dirty={capture.dirty && (mode === 'custom' || mode !== savedMode)} saving={capture.saving} applied={capture.applied} failed={capture.failed}
       disabled={disabled || empty} t={t} invalid={invalid} onDiscard={capture.discard} onApply={() => { void capture.apply() }} />
@@ -247,7 +248,8 @@ export function RuntimeSettings(props: ShippedSettingsServices & { page: MemoryC
             <input id={`${baseId}-${key}`} className={css.numberInput} type="number" min="1" max={RUNTIME_MEMORY_LIMIT_MAX_BYTES} step="1" inputMode="numeric"
               value={limits.draft[key]} disabled={disabled || limits.saving} aria-describedby="mnemon-runtime-limits-hint"
               aria-invalid={parsed === undefined}
-              onChange={event => limits.edit({ [key]: event.target.value })} />
+              onChange={event => limits.edit({ [key]: event.target.value })}
+              onKeyDown={stagedInputKeyDown(limits, { canApply: !disabled && invalid === undefined })} />
           </SettingRow>
         })}
       </div>
@@ -263,7 +265,8 @@ export function RuntimeSettings(props: ShippedSettingsServices & { page: MemoryC
               <input id={`${baseId}-maintenance`} type="number" min={RUNTIME_MAINTENANCE_MIN_TOKENS} max={RUNTIME_MAINTENANCE_MAX_TOKENS} step="1" inputMode="numeric"
                 value={maintenance.draft.maintenanceMaxTokens} disabled={disabled || maintenance.saving}
                 aria-invalid={invalidMaintenance}
-                onChange={event => maintenance.edit({ maintenanceMaxTokens: event.target.value })} />
+                onChange={event => maintenance.edit({ maintenanceMaxTokens: event.target.value })}
+                onKeyDown={stagedInputKeyDown(maintenance, { canApply: !disabled && !invalidMaintenance })} />
               <span className={css.unitSuffix} aria-hidden="true">tok</span>
             </span>
           </SettingRow>
@@ -318,7 +321,8 @@ export function DocumentsSettings(props: ShippedSettingsServices & { page: Memor
           <input id={`${baseId}-limit`} className={css.numberInput} type="number" min="1" max={DOCUMENTS_MAX_LIMIT_BYTES} step="1" inputMode="numeric"
             value={capacity.draft.limitBytes} disabled={disabled || capacity.saving} aria-describedby={`${baseId}-limit-hint`}
             aria-invalid={invalid}
-            onChange={event => capacity.edit({ limitBytes: event.target.value })} />
+            onChange={event => capacity.edit({ limitBytes: event.target.value })}
+            onKeyDown={stagedInputKeyDown(capacity, { canApply: !disabled && !invalid })} />
         </SettingRow>
       </div>
     </div>
@@ -468,7 +472,8 @@ function IdleReviewRows(props: {
             <span className={css.unitInput}>
               <input id={`${baseId}-${limit.key}`} type="number" step="1" inputMode="numeric" value={limits.draft[limit.key]} disabled={props.disabled}
                 aria-invalid={limitValue(limit, limits.draft[limit.key]) === undefined}
-                onChange={event => limits.edit({ [limit.key]: event.target.value })} />
+                onChange={event => limits.edit({ [limit.key]: event.target.value })}
+                onKeyDown={stagedInputKeyDown(limits, { canApply: !props.disabled && invalid === undefined })} />
               <span className={css.unitSuffix} aria-hidden="true">{limit.unit}</span>
             </span>
           </SettingRow>)}
