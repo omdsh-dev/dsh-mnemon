@@ -1080,7 +1080,9 @@ describe('Settings deep-linking, error banner placement, and reduced-motion poli
       setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(), save: vi.fn(), restore: vi.fn(), translate: vi.fn(),
       beginPath: vi.fn(), roundRect: vi.fn(), closePath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), arc: vi.fn(),
       fill: vi.fn(), stroke: vi.fn(), setLineDash: vi.fn(), quadraticCurveTo: curve, fillText: text,
+      rotate: vi.fn(), ellipse: vi.fn(), clip: vi.fn(),
       measureText: () => ({ width: 100 }), createRadialGradient: () => ({ addColorStop: vi.fn() }),
+      createLinearGradient: () => ({ addColorStop: vi.fn() }),
     } as unknown as CanvasRenderingContext2D
     const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context)
     const media = window.matchMedia
