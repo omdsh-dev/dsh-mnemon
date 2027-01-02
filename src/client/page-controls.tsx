@@ -1,11 +1,32 @@
-import { useId, useState, type InputHTMLAttributes, type JSX } from 'react'
+import { useId, useState, type InputHTMLAttributes, type JSX, type KeyboardEvent } from 'react'
 import { Button, IconChevronDownOutlineRegular, IconSearchOutlineRegular, Input, Menu, Tag, type TagTone } from '@deepseek-ai/dsh-client-ui-primitives'
+import { isImeComposing } from './ime.ts'
 import { useT } from './page-kit.tsx'
 import type { MnemonKey, MnemonTranslate } from './locales.ts'
 import css from './PageControls.module.css'
 
-export function SearchField({ label, className, ...input }: { label: string; className?: string | undefined } & InputHTMLAttributes<HTMLInputElement>): JSX.Element {
-  return <Input {...input} aria-label={label} icon={<IconSearchOutlineRegular size={16} />} className={[css.search, className].filter(Boolean).join(' ')} />
+function clearNativeInputValue(input: HTMLInputElement): void {
+  const prototypeSetter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')?.set
+    ?? Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+  if (prototypeSetter !== undefined) prototypeSetter.call(input, '')
+  else input.value = ''
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+export function SearchField({ label, className, onKeyDown, ...input }: { label: string; className?: string | undefined } & InputHTMLAttributes<HTMLInputElement>): JSX.Element {
+  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
+    onKeyDown?.(event)
+    if (isImeComposing(event) || event.key !== 'Escape') return
+    if (event.defaultPrevented) {
+      event.stopPropagation()
+      return
+    }
+    if (input.disabled === true || input.readOnly === true || event.currentTarget.value === '') return
+    event.preventDefault()
+    event.stopPropagation()
+    clearNativeInputValue(event.currentTarget)
+  }
+  return <Input {...input} onKeyDown={handleKeyDown} aria-label={label} icon={<IconSearchOutlineRegular size={16} />} className={[css.search, className].filter(Boolean).join(' ')} />
 }
 
 export interface FieldOption<T extends string> {
@@ -35,6 +56,19 @@ export function SelectField<T extends string>(props: {
   const valueId = useId()
   const current = props.options.find(option => option.value === props.value)
   const detail = props.triggerDetail === true && current?.detail !== undefined
+  const openMenu = (button: HTMLButtonElement): void => {
+    const rect = button.getBoundingClientRect()
+    const below = Math.floor(window.innerHeight - rect.bottom - 4 - 12)
+    const above = Math.floor(rect.top - 4 - 12)
+    const flip = below < 220 && above > below
+    const nextValue = `${Math.max(160, flip ? above : below)}px`
+    const root = document.documentElement
+    if (root.style.getPropertyValue('--dsh-select-menu-max').trim() !== nextValue) {
+      root.style.setProperty('--dsh-select-menu-max', nextValue)
+    }
+    setSide(flip ? 'top' : 'bottom')
+    setOpen(true)
+  }
   return <span className={[css.field, props.className].filter(Boolean).join(' ')} data-inline={props.inline === true ? '' : undefined} data-size={props.size === 'sm' ? 'sm' : undefined}>
     <span id={labelId} data-part="label" className={props.hideLabel === true ? css.hiddenLabel : css.fieldLabel} aria-hidden={props.ariaLabel === undefined ? undefined : true}>{props.label}</span>
     {props.ariaLabel !== undefined && <span id={nameId} className={css.hiddenLabel}>{props.ariaLabel}</span>}
@@ -61,22 +95,19 @@ export function SelectField<T extends string>(props: {
         aria-expanded={open}
         aria-labelledby={`${props.ariaLabel === undefined ? labelId : nameId} ${valueId}`}
         disabled={props.disabled === true}
+        onKeyDown={event => {
+          if (open || props.disabled === true || isImeComposing(event) || event.altKey || event.ctrlKey || event.metaKey) return
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault()
+            openMenu(event.currentTarget)
+          }
+        }}
         onClick={event => {
           if (open) {
             setOpen(false)
             return
           }
-          const rect = event.currentTarget.getBoundingClientRect()
-          const below = Math.floor(window.innerHeight - rect.bottom - 4 - 12)
-          const above = Math.floor(rect.top - 4 - 12)
-          const flip = below < 220 && above > below
-          const nextValue = `${Math.max(160, flip ? above : below)}px`
-          const root = document.documentElement
-          if (root.style.getPropertyValue('--dsh-select-menu-max').trim() !== nextValue) {
-            root.style.setProperty('--dsh-select-menu-max', nextValue)
-          }
-          setSide(flip ? 'top' : 'bottom')
-          setOpen(true)
+          openMenu(event.currentTarget)
         }}
       >
         {detail

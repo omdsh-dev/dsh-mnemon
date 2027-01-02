@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { StatusView } from '../host/protocol.ts'
 import type { MnemonClient } from './api.ts'
+import { useMountedRef } from './async-guard.ts'
 import { message } from './page-kit.tsx'
+import { configEqual } from './view-store.ts'
 
 interface WorkspaceStatusState {
   contextKey: string
@@ -11,6 +13,10 @@ interface WorkspaceStatusState {
   error: string | null
 }
 
+const requiresDeepStatus = (summary: StatusView): boolean =>
+  summary.memoryBodies?.some(body => body.statusLoading === true) === true
+  || (summary.commandFound === true && summary.version === undefined)
+
 export function useWorkspaceStatus(client: MnemonClient, viewContextKey: string, active = true): {
   status: StatusView | null
   statusLoading: boolean
@@ -18,67 +24,93 @@ export function useWorkspaceStatus(client: MnemonClient, viewContextKey: string,
   loadStatus: (includeFull?: boolean | (() => boolean)) => Promise<void>
   ensureFullStatus: () => void
 } {
-  const [statusState, setStatusState] = useState<WorkspaceStatusState>(() => ({ contextKey: viewContextKey, value: null, loading: true, needsFullStatus: false, error: null }))
+  const [statusState, setStatusState] = useState<WorkspaceStatusState>(() => ({
+    contextKey: viewContextKey, value: null, loading: true, needsFullStatus: false, error: null,
+  }))
   const currentStatusState: WorkspaceStatusState = statusState.contextKey === viewContextKey
     ? statusState
     : { contextKey: viewContextKey, value: null, loading: true, needsFullStatus: false, error: null }
-  const status = currentStatusState.value
-  const statusLoading = currentStatusState.loading
-  const statusError = currentStatusState.error
   const statusRequest = useRef(0)
-
   const current = useRef({ client, viewContextKey, active })
   current.current = { client, viewContextKey, active }
   const stateRef = useRef(currentStatusState)
   stateRef.current = currentStatusState
-  const mounted = useRef(true)
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const mounted = useMountedRef()
+
+  useEffect(() => () => { statusRequest.current += 1 }, [])
+
+  useEffect(() => {
+    if (active) return
+    statusRequest.current += 1
+    setStatusState(previous => previous.contextKey !== viewContextKey || !previous.loading || previous.value === null
+      ? previous
+      : { ...previous, loading: false, needsFullStatus: previous.needsFullStatus || requiresDeepStatus(previous.value) })
+  }, [active, viewContextKey])
+
+  const commitStatus = useCallback((next: StatusView | null, loading: boolean, needsFullStatus: boolean, error: string | null = null): void => {
+    setStatusState(previous => {
+      const prior = previous.contextKey === viewContextKey ? previous.value : null
+      const value = next === null ? null : (prior !== null && configEqual(prior, next) ? prior : next)
+      if (
+        previous.contextKey === viewContextKey
+        && previous.value === value
+        && previous.loading === loading
+        && previous.needsFullStatus === needsFullStatus
+        && previous.error === error
+      ) return previous
+      return { contextKey: viewContextKey, value, loading, needsFullStatus, error }
+    })
+  }, [viewContextKey])
+
+  const canRun = useCallback(() =>
+    mounted.current && current.current.active && current.current.client === client && current.current.viewContextKey === viewContextKey,
+  [client, mounted, viewContextKey])
+
   const loadStatus = useCallback(async (includeFull: boolean | (() => boolean) = true) => {
-    if (!mounted.current || !current.current.active || current.current.client !== client || current.current.viewContextKey !== viewContextKey) return
+    if (!canRun()) return
     const request = ++statusRequest.current
-    const isCurrent = (): boolean => request === statusRequest.current && mounted.current && current.current.active && current.current.client === client && current.current.viewContextKey === viewContextKey
-    setStatusState(previous => ({
-      contextKey: viewContextKey,
-      value: previous.contextKey === viewContextKey ? previous.value : null,
-      loading: true,
-      needsFullStatus: false,
-      error: null,
-    }))
+    const isCurrent = (): boolean => request === statusRequest.current && canRun()
+    setStatusState(prev => prev.contextKey === viewContextKey && prev.loading && !prev.needsFullStatus && prev.error === null
+      ? prev
+      : { contextKey: viewContextKey, value: prev.contextKey === viewContextKey ? prev.value : null, loading: true, needsFullStatus: false, error: null })
     try {
       const summary = await client.statusSummary()
       if (!isCurrent()) return
-      const needsDeepStatus = summary.memoryBodies?.some(body => body.statusLoading === true) === true
-        || summary.commandFound === true && summary.version === undefined
-      const resolveFull = typeof includeFull === 'function' ? includeFull() : includeFull
-      if (!needsDeepStatus || !resolveFull) {
-        setStatusState({ contextKey: viewContextKey, value: summary, loading: false, needsFullStatus: needsDeepStatus, error: null })
+      const needsDeep = requiresDeepStatus(summary)
+      if (!needsDeep || !(typeof includeFull === 'function' ? includeFull() : includeFull)) {
+        commitStatus(summary, false, needsDeep)
         return
       }
-      setStatusState({ contextKey: viewContextKey, value: summary, loading: true, needsFullStatus: false, error: null })
+      commitStatus(summary, true, false)
       try {
         const next = await client.status()
-        if (isCurrent()) setStatusState({ contextKey: viewContextKey, value: next, loading: false, needsFullStatus: false, error: null })
+        if (isCurrent()) commitStatus(next, false, false)
       } catch (reason) {
-        if (isCurrent()) setStatusState({ contextKey: viewContextKey, value: summary, loading: false, needsFullStatus: false, error: message(reason) })
+        if (isCurrent()) commitStatus(summary, false, false, message(reason))
       }
     } catch (reason) {
-      if (isCurrent()) setStatusState({ contextKey: viewContextKey, value: null, loading: false, needsFullStatus: false, error: message(reason) })
+      if (isCurrent()) commitStatus(null, false, false, message(reason))
     }
-  }, [client, viewContextKey])
+  }, [canRun, client, commitStatus, viewContextKey])
 
   const ensureFullStatus = useCallback(() => {
     const snapshot = stateRef.current
-    if (!mounted.current || !current.current.active || current.current.client !== client || current.current.viewContextKey !== viewContextKey) return
-    if (!snapshot.needsFullStatus || snapshot.loading) return
+    if (!canRun() || !snapshot.needsFullStatus || snapshot.loading) return
     const request = ++statusRequest.current
-    const isCurrent = (): boolean => request === statusRequest.current && mounted.current && current.current.active && current.current.client === client && current.current.viewContextKey === viewContextKey
+    const isCurrent = (): boolean => request === statusRequest.current && canRun()
     const summary = snapshot.value
-    setStatusState({ contextKey: viewContextKey, value: summary, loading: true, needsFullStatus: false, error: null })
+    commitStatus(summary, true, false)
     void client.status().then(
-      next => { if (isCurrent()) setStatusState({ contextKey: viewContextKey, value: next, loading: false, needsFullStatus: false, error: null }) },
-      reason => { if (isCurrent()) setStatusState({ contextKey: viewContextKey, value: summary, loading: false, needsFullStatus: false, error: message(reason) }) },
+      next => { if (isCurrent()) commitStatus(next, false, false) },
+      reason => { if (isCurrent()) commitStatus(summary, false, false, message(reason)) },
     )
-  }, [client, viewContextKey])
+  }, [canRun, client, commitStatus])
 
-  return { status, statusLoading, statusError, loadStatus, ensureFullStatus }
+  return {
+    status: currentStatusState.value,
+    statusLoading: currentStatusState.loading,
+    statusError: currentStatusState.error,
+    loadStatus,
+    ensureFullStatus,
+  }
 }

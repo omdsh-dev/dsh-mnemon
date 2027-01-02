@@ -7,6 +7,7 @@ export interface MnemonAnchor {
 }
 
 export const MNEMON_ANCHOR_EVENT = 'mnemon:anchor'
+const MAX_PENDING_ANCHORS = 64
 
 const pendingBySession = new Map<string, MnemonAnchor>()
 
@@ -15,8 +16,17 @@ function keyOf(sessionId?: string): string {
 }
 
 export function dispatchMnemonAnchor(anchor: MnemonAnchor): void {
-  pendingBySession.set(keyOf(anchor.sessionId), anchor)
-  window.dispatchEvent(new CustomEvent<MnemonAnchor>(MNEMON_ANCHOR_EVENT, { detail: anchor }))
+  const key = keyOf(anchor.sessionId)
+  if (pendingBySession.has(key)) {
+    pendingBySession.delete(key)
+  } else if (pendingBySession.size >= MAX_PENDING_ANCHORS) {
+    const oldest = pendingBySession.keys().next().value
+    if (oldest !== undefined) pendingBySession.delete(oldest)
+  }
+  pendingBySession.set(key, anchor)
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<MnemonAnchor>(MNEMON_ANCHOR_EVENT, { detail: anchor }))
+  }
 }
 
 export type MnemonAnchorFilter = (page: MnemonAnchorPage) => boolean
@@ -31,6 +41,7 @@ export function consumeMnemonAnchor(sessionId?: string, accepts: MnemonAnchorFil
 }
 
 export function subscribeMnemonAnchor(sessionId: string | undefined, onAnchor: (anchor: MnemonAnchor) => void, accepts: MnemonAnchorFilter = EVERY_PAGE): () => void {
+  if (typeof window === 'undefined') return () => {}
   const key = keyOf(sessionId)
   const handler = (event: Event): void => {
     const anchor = (event as CustomEvent<MnemonAnchor>).detail

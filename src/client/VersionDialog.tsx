@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { VersionComponentStatus, VersionInstallMode, VersionPackageStatus, VersionStatus, VersionUpdateResult } from '../host/protocol.ts'
 import { MnemonClient } from './api.ts'
+import { useAutoTimer, useMountedRef } from './async-guard.ts'
 import { Reveal } from './feedback.tsx'
 import type { MnemonTranslate } from './locales.ts'
 import { message, SidebarModal, useT } from './page-kit.tsx'
@@ -43,14 +44,21 @@ function versionState(component: VersionComponentStatus): 'missing' | 'unknown' 
   return component.current.replace(/^v/, '') === component.latest.replace(/^v/, '') ? 'current' : 'local'
 }
 
+const COPY_FEEDBACK_MS = 2_000
+
 function CommandSnippet({ command }: { command: string }): JSX.Element {
   const t = useT()
   const [copied, setCopied] = useState(false)
   const [failed, setFailed] = useState(false)
+  const mounted = useMountedRef()
+  const timer = useAutoTimer()
   const copy = async () => {
+    timer.clear()
     const accepted = await writeClipboard(command)
+    if (!mounted.current) return
     setCopied(accepted)
     setFailed(!accepted)
+    if (accepted) timer.set(() => { if (mounted.current) setCopied(false) }, COPY_FEEDBACK_MS)
   }
   return <div className={css.versionCommand}>
     <code>{command}</code>
@@ -98,6 +106,7 @@ export function VersionDialog(props: {
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<VersionUpdateResult | null>(null)
   const [packagesOpen, setPackagesOpen] = useState(false)
+  const mountedRef = useMountedRef()
   const updateInFlight = useRef(false)
   const checkRequestRef = useRef(0)
   const checkTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -138,14 +147,15 @@ export function VersionDialog(props: {
     if (component.id === 'dsh-mnemon') recordStarterUpdate({ from: component.current, to: component.latest })
     try {
       const next = await props.client.updateVersion(component.id)
+      if (!mountedRef.current) return
       setResult(next)
       await check()
-      props.onRefreshStatus()
+      if (mountedRef.current) props.onRefreshStatus()
     } catch (reason) {
       if (component.id === 'dsh-mnemon') clearStarterUpdate()
-      setError(message(reason))
+      if (mountedRef.current) setError(message(reason))
     } finally {
-      setUpdating(null)
+      if (mountedRef.current) setUpdating(null)
       updateInFlight.current = false
     }
   }

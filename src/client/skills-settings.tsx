@@ -17,13 +17,14 @@ import {
 import { MnemonClient } from './api.ts'
 import type { MemoryComponentSettingsProps } from './component-ui.tsx'
 import { ActionButton } from './feedback.tsx'
+import { handleInputKeyDown } from './ime.ts'
 import type { MnemonTranslate } from './locales.ts'
 import { pickLocalizedText, type LocalizedTextInput } from './localized-text.ts'
 import css from './MnemonSettingsCard.module.css'
 import { message, useLocalePreference } from './page-kit.tsx'
 import type { MnemonDirectoryPicker } from './picker.ts'
 import { AdvancedSection, SelectRow, SettingRow, ToggleRow, type SettingOption } from './settings-controls.tsx'
-import { PanelActions, useLive, useScope, useStaged, WriteFailure } from './settings-panel.tsx'
+import { PanelActions, stagedInputKeyDown, useLive, useScope, useStaged, WriteFailure } from './settings-panel.tsx'
 import { Heading } from './heading-level.tsx'
 
 export const SKILLS_PACKAGE = 'dsh-mnemon-source-skills'
@@ -396,9 +397,9 @@ export function SkillsSettings(props: {
     catalog: TaskAgentModelCatalog | null
     draft: string
     run: string
-    savingSlot: 'draft' | 'run' | null
+    savingSlots: { draft: boolean; run: boolean }
     error: string | null
-  }>({ ready: false, catalog: null, draft: AUTO_MODEL, run: AUTO_MODEL, savingSlot: null, error: null })
+  }>({ ready: false, catalog: null, draft: AUTO_MODEL, run: AUTO_MODEL, savingSlots: { draft: false, run: false }, error: null })
   const [marketState, setMarketState] = useState<{
     ready: boolean
     registries: MarketRegistryItem[]
@@ -406,32 +407,47 @@ export function SkillsSettings(props: {
     addInput: string
     error: string | null
   }>({ ready: false, registries: [], busyAction: null, addInput: '', error: null })
+  const savedModelsRef = useRef({ draft: AUTO_MODEL, run: AUTO_MODEL })
+  const modelReqRef = useRef({ draft: 0, run: 0 })
+  const marketReqRef = useRef(0)
+  const marketBusyRef = useRef<string | null>(null)
+  const scopeGenRef = useRef(0)
 
   useEffect(() => {
+    scopeGenRef.current += 1
+    const generation = scopeGenRef.current
+    modelReqRef.current = { draft: modelReqRef.current.draft + 1, run: modelReqRef.current.run + 1 }
+    marketReqRef.current += 1
+    marketBusyRef.current = null
+    setPickerFailed(false)
     if (client === undefined || management === undefined) {
-      setModelsState({ ready: false, catalog: null, draft: AUTO_MODEL, run: AUTO_MODEL, savingSlot: null, error: null })
+      savedModelsRef.current = { draft: AUTO_MODEL, run: AUTO_MODEL }
+      setModelsState({ ready: false, catalog: null, draft: AUTO_MODEL, run: AUTO_MODEL, savingSlots: { draft: false, run: false }, error: null })
       setMarketState({ ready: false, registries: [], busyAction: null, addInput: '', error: null })
-      return
+      return () => { scopeGenRef.current += 1 }
     }
     let active = true
     void Promise.all([
       client.taskAgentModels(true).catch(() => null),
       management.read<DraftPreferencesPayload>(SKILLS_MANAGEMENT_INSTANCE, 'draft-preferences', {}),
     ]).then(([catalog, prefs]) => {
-      if (!active) return
+      if (!active || scopeGenRef.current !== generation) return
+      const nextDraft = encodeModelChoice(prefs?.model ?? prefs?.draftModel)
+      const nextRun = encodeModelChoice(prefs?.runModel)
+      savedModelsRef.current = { draft: nextDraft, run: nextRun }
       setModelsState({
         ready: true,
         catalog,
-        draft: encodeModelChoice(prefs?.model ?? prefs?.draftModel),
-        run: encodeModelChoice(prefs?.runModel),
-        savingSlot: null,
+        draft: nextDraft,
+        run: nextRun,
+        savingSlots: { draft: false, run: false },
         error: null,
       })
     }, () => {
-      if (active) setModelsState(current => ({ ...current, ready: false }))
+      if (active && scopeGenRef.current === generation) setModelsState(current => ({ ...current, ready: false, savingSlots: { draft: false, run: false } }))
     })
     void management.read<MarketPayload>(SKILLS_MANAGEMENT_INSTANCE, 'market', {}).then(market => {
-      if (!active) return
+      if (!active || scopeGenRef.current !== generation) return
       setMarketState({
         ready: true,
         registries: normalizeMarketRegistries(market),
@@ -440,9 +456,13 @@ export function SkillsSettings(props: {
         error: null,
       })
     }, () => {
-      if (active) setMarketState(current => ({ ...current, ready: false }))
+      if (active && scopeGenRef.current === generation) setMarketState(current => ({ ...current, ready: false, busyAction: null }))
     })
-    return () => { active = false }
+    return () => {
+      active = false
+      scopeGenRef.current += 1
+      marketBusyRef.current = null
+    }
   }, [client, management])
 
   const modelOptions = (selectedValue: string): SettingOption<string>[] => {
@@ -465,50 +485,46 @@ export function SkillsSettings(props: {
 
   const updateModelSlot = (slot: 'draft' | 'run', nextValue: string): void => {
     if (management === undefined) return
-    const previous = modelsState[slot]
-    setModelsState(current => ({ ...current, [slot]: nextValue, savingSlot: slot, error: null }))
+    const generation = scopeGenRef.current
+    const requestId = ++modelReqRef.current[slot]
+    const fallbackValue = savedModelsRef.current[slot]
+    setModelsState(current => ({ ...current, [slot]: nextValue, savingSlots: { ...current.savingSlots, [slot]: true }, error: null }))
     void management.mutate<DraftPreferencesPayload>(SKILLS_MANAGEMENT_INSTANCE, 'draft-preference', {
-      slot,
-      model: decodeModelChoice(nextValue),
+      slot, model: decodeModelChoice(nextValue),
     }).then(updated => {
-      setModelsState(current => ({
-        ...current,
-        draft: updated !== undefined && ('model' in updated || 'draftModel' in updated) ? encodeModelChoice(updated.model ?? updated.draftModel) : (slot === 'draft' ? nextValue : current.draft),
-        run: updated !== undefined && 'runModel' in updated ? encodeModelChoice(updated.runModel) : (slot === 'run' ? nextValue : current.run),
-        savingSlot: current.savingSlot === slot ? null : current.savingSlot,
-      }))
+      if (scopeGenRef.current !== generation || modelReqRef.current[slot] !== requestId) return
+      const resolvedValue = slot === 'draft'
+        ? (updated !== undefined && ('model' in updated || 'draftModel' in updated) ? encodeModelChoice(updated.model ?? updated.draftModel) : nextValue)
+        : (updated !== undefined && 'runModel' in updated ? encodeModelChoice(updated.runModel) : nextValue)
+      savedModelsRef.current = { ...savedModelsRef.current, [slot]: resolvedValue }
+      setModelsState(current => ({ ...current, [slot]: resolvedValue, savingSlots: { ...current.savingSlots, [slot]: false } }))
     }, reason => {
-      setModelsState(current => ({
-        ...current,
-        [slot]: previous,
-        savingSlot: current.savingSlot === slot ? null : current.savingSlot,
-        error: message(reason),
-      }))
+      if (scopeGenRef.current !== generation || modelReqRef.current[slot] !== requestId) return
+      setModelsState(current => ({ ...current, [slot]: fallbackValue, savingSlots: { ...current.savingSlots, [slot]: false }, error: message(reason) }))
     })
   }
 
   const runMarketMutation = (busyKey: string, operation: string, input: Record<string, string | boolean>, clearInput = false): void => {
-    if (management === undefined) return
+    if (management === undefined || marketBusyRef.current !== null) return
+    const generation = scopeGenRef.current
+    const requestId = ++marketReqRef.current
+    const applyMarket = (payload: MarketPayload | undefined): void => {
+      marketBusyRef.current = null
+      setMarketState(current => ({
+        ...current, registries: normalizeMarketRegistries(payload), busyAction: null, ...(clearInput ? { addInput: '' } : {}),
+      }))
+    }
+    marketBusyRef.current = busyKey
     setMarketState(current => ({ ...current, busyAction: busyKey, error: null }))
     void management.mutate<MarketPayload>(SKILLS_MANAGEMENT_INSTANCE, operation, input).then(updated => {
-      if (Array.isArray(updated?.registries)) {
-        setMarketState(current => ({
-          ...current,
-          registries: normalizeMarketRegistries(updated),
-          busyAction: null,
-          ...(clearInput ? { addInput: '' } : {}),
-        }))
-        return
-      }
+      if (scopeGenRef.current !== generation || marketReqRef.current !== requestId) return
+      if (Array.isArray(updated?.registries)) { applyMarket(updated); return }
       return management.read<MarketPayload>(SKILLS_MANAGEMENT_INSTANCE, 'market', {}).then(reloaded => {
-        setMarketState(current => ({
-          ...current,
-          registries: normalizeMarketRegistries(reloaded),
-          busyAction: null,
-          ...(clearInput ? { addInput: '' } : {}),
-        }))
+        if (scopeGenRef.current === generation && marketReqRef.current === requestId) applyMarket(reloaded)
       })
     }).catch(reason => {
+      if (scopeGenRef.current !== generation || marketReqRef.current !== requestId) return
+      marketBusyRef.current = null
       setMarketState(current => ({ ...current, busyAction: null, error: message(reason) }))
     })
   }
@@ -548,20 +564,20 @@ export function SkillsSettings(props: {
           <ToggleRow id="mnemon-skills-roots" label={t('skills.roots.enabled')} hint="" checked={creation.draft.enabled} disabled={disabled || creation.saving} onChange={enabled => creation.edit({ enabled })} />
           {creation.draft.enabled && <>
             <SettingRow htmlFor={`${baseId}-custom-root`} title={t('skills.roots.customRoot')} hint={t('skills.roots.customRootHint')}>
-              {canPickDirectory ? <span className={css.directoryPickerRow}>
-                <input id={`${baseId}-custom-root`} className={css.directoryInput} type="text" value={creation.draft.customRoot}
+              {(() => {
+                const input = <input id={`${baseId}-custom-root`} className={css.directoryInput} type="text" value={creation.draft.customRoot}
                   placeholder={t('skills.roots.customRootPlaceholder')} disabled={disabled || creation.saving}
                   autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off"
                   aria-invalid={customRootNeedsPath || customRootInvalidPath}
-                  onChange={event => creation.edit({ customRoot: event.target.value })} />
-                <Button variant="outline" size="sm" disabled={disabled || creation.saving || pickingKey !== null}
-                  aria-busy={pickingKey === 'customRoot' || undefined} aria-label={`${t('storage.chooseDirectory')} · ${t('skills.roots.customRoot')}`}
-                  onClick={() => { void pickDirectory('customRoot') }}>{t('storage.chooseDirectory')}</Button>
-              </span> : <input id={`${baseId}-custom-root`} className={css.directoryInput} type="text" value={creation.draft.customRoot}
-                placeholder={t('skills.roots.customRootPlaceholder')} disabled={disabled || creation.saving}
-                autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off"
-                aria-invalid={customRootNeedsPath || customRootInvalidPath}
-                onChange={event => creation.edit({ customRoot: event.target.value })} />}
+                  onChange={event => creation.edit({ customRoot: event.target.value })}
+                  onKeyDown={stagedInputKeyDown(creation, { canApply: !disabled && creationInvalid === null })} />
+                return canPickDirectory ? <span className={css.directoryPickerRow}>
+                  {input}
+                  <Button variant="outline" size="sm" disabled={disabled || creation.saving || pickingKey !== null}
+                    aria-busy={pickingKey === 'customRoot' || undefined} aria-label={`${t('storage.chooseDirectory')} · ${t('skills.roots.customRoot')}`}
+                    onClick={() => { void pickDirectory('customRoot') }}>{t('storage.chooseDirectory')}</Button>
+                </span> : input
+              })()}
             </SettingRow>
             {CREATION_ROOTS.map(kind => <ToggleRow key={kind} id={`mnemon-skills-root-${kind}`} label={t(`skills.root.${kind}`)} hint=""
               checked={creation.draft.create.includes(kind)} disabled={disabled || creation.saving}
@@ -588,13 +604,15 @@ export function SkillsSettings(props: {
             <input id={`${baseId}-adopt-limit`} className={`${css.numberInput} ${css.alignedNumberInput}`} type="number" min={0} max={100} step={1} inputMode="numeric"
               value={adoptionBudget.draft.limit} disabled={disabled || adoptionBudget.saving}
               aria-invalid={parameterValue({ min: 0, max: 100, integer: true }, adoptionBudget.draft.limit) === undefined}
-              onChange={event => adoptionBudget.edit({ limit: event.target.value })} />
+              onChange={event => adoptionBudget.edit({ limit: event.target.value })}
+              onKeyDown={stagedInputKeyDown(adoptionBudget, { canApply: !disabled && !invalidAdoption })} />
           </SettingRow>
           <SettingRow htmlFor={`${baseId}-adopt-tz`} title={t('skills.autoAdoptTimeZone')}>
             <input id={`${baseId}-adopt-tz`} className={css.compactTextInput} type="text" value={adoptionBudget.draft.timeZone}
               placeholder="local / Asia/Shanghai" disabled={disabled || adoptionBudget.saving}
               aria-invalid={!validSkillsTimeZone(adoptionBudget.draft.timeZone.trim())}
-              onChange={event => adoptionBudget.edit({ timeZone: event.target.value })} />
+              onChange={event => adoptionBudget.edit({ timeZone: event.target.value })}
+              onKeyDown={stagedInputKeyDown(adoptionBudget, { canApply: !disabled && !invalidAdoption })} />
           </SettingRow>
           <PanelActions dirty={adoptionBudget.dirty} saving={adoptionBudget.saving} applied={adoptionBudget.applied} failed={adoptionBudget.failed} disabled={disabled} t={t}
             invalid={invalidAdoption ? t('skills.autoBudgetInvalid') : null} onDiscard={adoptionBudget.discard} onApply={() => { void adoptionBudget.apply() }} />
@@ -607,13 +625,15 @@ export function SkillsSettings(props: {
                   <input id={`${baseId}-param-${field.key}`} type="number" step={field.integer ? 1 : 0.05} inputMode={field.integer ? 'numeric' : 'decimal'}
                     value={parameters.draft[field.key]} disabled={disabled}
                     aria-invalid={parameterValue(field, parameters.draft[field.key]) === undefined}
-                    onChange={event => parameters.edit({ [field.key]: event.target.value })} />
+                    onChange={event => parameters.edit({ [field.key]: event.target.value })}
+                    onKeyDown={stagedInputKeyDown(parameters, { canApply: !disabled && invalid === undefined })} />
                   <span className={css.unitSuffix} aria-hidden="true">{field.unit}</span>
                 </span>
                 : <input id={`${baseId}-param-${field.key}`} className={css.numberInput} type="number" step={field.integer ? 1 : 0.05} inputMode={field.integer ? 'numeric' : 'decimal'}
                   value={parameters.draft[field.key]} disabled={disabled}
                   aria-invalid={parameterValue(field, parameters.draft[field.key]) === undefined}
-                  onChange={event => parameters.edit({ [field.key]: event.target.value })} />}
+                  onChange={event => parameters.edit({ [field.key]: event.target.value })}
+                  onKeyDown={stagedInputKeyDown(parameters, { canApply: !disabled && invalid === undefined })} />}
             </SettingRow>)}
           </div>
           <PanelActions dirty={parameters.dirty} saving={parameters.saving} applied={parameters.applied} failed={parameters.failed} disabled={disabled} t={t}
@@ -626,10 +646,10 @@ export function SkillsSettings(props: {
       {modelsState.ready && <div className={css.skillsSubgroup} data-settings-section="models">
         <SelectRow id="mnemon-skills-draft-model" label={t('skills.draftModel')} hint={t('skills.draftModelHint')}
           value={modelsState.draft} options={modelOptions(modelsState.draft)}
-          disabled={disabled || modelsState.savingSlot === 'draft'} onChange={value => updateModelSlot('draft', value)} />
+          disabled={disabled || modelsState.savingSlots.draft} onChange={value => updateModelSlot('draft', value)} />
         <SelectRow id="mnemon-skills-run-model" label={t('skills.runModel')} hint={t('skills.runModelHint')}
           value={modelsState.run} options={modelOptions(modelsState.run)}
-          disabled={disabled || modelsState.savingSlot === 'run'} onChange={value => updateModelSlot('run', value)} />
+          disabled={disabled || modelsState.savingSlots.run} onChange={value => updateModelSlot('run', value)} />
         <WriteFailure error={modelsState.error} t={t} />
       </div>}
 
@@ -640,7 +660,8 @@ export function SkillsSettings(props: {
               <input id={`${baseId}-${field.key}`} type="number" step={1} min={field.min} max={field.max} inputMode="numeric"
                 value={draftBudgets.draft[field.key]} disabled={disabled || draftBudgets.saving}
                 aria-invalid={parameterValue(field, draftBudgets.draft[field.key]) === undefined}
-                onChange={event => draftBudgets.edit({ [field.key]: event.target.value })} />
+                onChange={event => draftBudgets.edit({ [field.key]: event.target.value })}
+                onKeyDown={stagedInputKeyDown(draftBudgets, { canApply: !disabled && invalidDraft === undefined })} />
               <span className={css.unitSuffix} aria-hidden="true">tok</span>
             </span>
           </SettingRow>)}
@@ -688,13 +709,14 @@ export function SkillsSettings(props: {
             placeholder={t('skills.marketAddPlaceholder')} aria-label={t('skills.marketAddPlaceholder')}
             disabled={disabled || marketState.busyAction !== null} autoComplete="off" spellCheck={false}
             onChange={event => setMarketState(current => ({ ...current, addInput: event.target.value, error: null }))}
-            onKeyDown={event => {
-              const trimmed = marketState.addInput.trim()
-              if (event.key === 'Enter' && trimmed !== '' && !disabled && marketState.busyAction === null) {
-                event.preventDefault()
-                runMarketMutation('add', 'registry-add', { location: trimmed }, true)
-              }
-            }} />
+            onKeyDown={event => handleInputKeyDown(event, {
+              onEscape: () => marketState.addInput !== '' && marketBusyRef.current === null
+                ? setMarketState(current => ({ ...current, addInput: '', error: null }))
+                : false,
+              ...(marketState.addInput.trim() !== '' && !disabled && marketBusyRef.current === null
+                ? { onEnter: () => runMarketMutation('add', 'registry-add', { location: marketState.addInput.trim() }, true) }
+                : {}),
+            })} />
           <ActionButton primary label={t('skills.marketAdd')} pendingLabel={t('skills.marketAdding')}
             pending={marketState.busyAction === 'add'}
             disabled={disabled || marketState.busyAction !== null || marketState.addInput.trim() === ''}
@@ -706,18 +728,20 @@ export function SkillsSettings(props: {
       <AdvancedSection title={t('skills.directories')} hint={t('skills.directoriesHint')} badge={directoriesBadge}
         defaultOpen={configuredDirectoriesCount > 0} section="directories" activeSection={page.section}>
         <div className={`${css.fieldGrid} ${css.directoryFields}`}>
-          {DIRECTORY_FIELDS.map(({ key, placeholder }) => <label key={key}>{t(`skills.${key}`)}
-            {canPickDirectory ? <span className={css.directoryPickerRow}>
-              <input className={css.directoryInput} type="text" value={directories.draft[key]} placeholder={placeholder}
-                disabled={disabled || directories.saving} autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off"
-                onChange={event => directories.edit({ [key]: event.target.value })} />
-              <Button variant="outline" size="sm" disabled={disabled || directories.saving || pickingKey !== null}
-                aria-busy={pickingKey === key || undefined} aria-label={`${t('storage.chooseDirectory')} · ${t(`skills.${key}`)}`}
-                onClick={() => { void pickDirectory(key) }}>{t('storage.chooseDirectory')}</Button>
-            </span> : <input className={css.directoryInput} type="text" value={directories.draft[key]} placeholder={placeholder}
+          {DIRECTORY_FIELDS.map(({ key, placeholder }) => {
+            const input = <input className={css.directoryInput} type="text" value={directories.draft[key]} placeholder={placeholder}
               disabled={disabled || directories.saving} autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off"
-              onChange={event => directories.edit({ [key]: event.target.value })} />}
-          </label>)}
+              onChange={event => directories.edit({ [key]: event.target.value })}
+              onKeyDown={stagedInputKeyDown(directories, { canApply: !disabled })} />
+            return <label key={key}>{t(`skills.${key}`)}
+              {canPickDirectory ? <span className={css.directoryPickerRow}>
+                {input}
+                <Button variant="outline" size="sm" disabled={disabled || directories.saving || pickingKey !== null}
+                  aria-busy={pickingKey === key || undefined} aria-label={`${t('storage.chooseDirectory')} · ${t(`skills.${key}`)}`}
+                  onClick={() => { void pickDirectory(key) }}>{t('storage.chooseDirectory')}</Button>
+              </span> : input}
+            </label>
+          })}
         </div>
         {pickerFailed && <p className={css.panelError} role="alert">{t('storage.pickFailed')}</p>}
         <PanelActions dirty={directories.dirty} saving={directories.saving} applied={directories.applied} failed={directories.failed}

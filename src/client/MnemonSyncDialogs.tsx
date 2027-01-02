@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type JSX } from 'react'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MnemonPackComponent, MnemonPackComponentSummary, MnemonSyncBackupList, MnemonSyncCredentialSource, MnemonSyncDiff, MnemonSyncPreview } from '../host/protocol.ts'
 import type { MnemonClient } from './api.ts'
+import { useMountedRef } from './async-guard.ts'
 import { Reveal } from './feedback.tsx'
 import type { MnemonTranslate } from './locales.ts'
 import { MnemonDialog } from './MnemonDialog.tsx'
@@ -48,22 +49,42 @@ export function SyncHistoryDialog({ client, repoUrl, credential, t, onClose }: S
   const [busy, setBusy] = useState(true)
   const [failed, setFailed] = useState<string | null>(null)
   const [capped, setCapped] = useState(false)
+  const historyRef = useRef<MnemonSyncBackupList | null>(null)
+  historyRef.current = history
+  const loadingRef = useRef(false)
+  const requestRef = useRef(0)
+  const mounted = useMountedRef()
+
+  useEffect(() => () => { loadingRef.current = false; requestRef.current += 1 }, [])
 
   const load = useCallback(async (limit?: number): Promise<void> => {
+    if (limit !== undefined && loadingRef.current) return
+    const req = ++requestRef.current
+    loadingRef.current = true
+    if (limit === undefined) setCapped(false)
     setBusy(true); setFailed(null)
     try {
       const page = await client.syncBackups(limit)
-      setHistory(current => {
-        if (current === null || limit === undefined) return page
-        const heldCommits = new Set(current.commits.map(held => held.commit))
-        const fresh = page.commits.filter(commit => !heldCommits.has(commit.commit))
+      if (!mounted.current || requestRef.current !== req) return
+      const current = historyRef.current
+      if (current === null || limit === undefined) {
+        historyRef.current = page; setHistory(page)
+      } else {
+        const held = new Set(current.commits.map(item => item.commit))
+        const fresh = page.commits.filter(commit => !held.has(commit.commit))
         if (fresh.length === 0) setCapped(true)
-        return { ...page, commits: [...current.commits, ...fresh] }
-      })
+        const merged = { ...page, commits: [...current.commits, ...fresh] }
+        historyRef.current = merged; setHistory(merged)
+      }
     } catch (reason) {
-      setFailed(failureText(t, reasonOf(reason), message(reason), repoUrl, credential))
-    } finally { setBusy(false) }
-  }, [client, repoUrl, credential, t])
+      if (mounted.current && requestRef.current === req) setFailed(failureText(t, reasonOf(reason), message(reason), repoUrl, credential))
+    } finally {
+      if (requestRef.current === req) {
+        loadingRef.current = false
+        if (mounted.current) setBusy(false)
+      }
+    }
+  }, [client, credential, mounted, repoUrl, t])
 
   useEffect(() => { void load() }, [load])
 
@@ -107,52 +128,80 @@ export function SyncCompareDialog({ client, repoUrl, credential, writable, t, on
   const [empty, setEmpty] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [showConflicts, setShowConflicts] = useState(false)
+  const busyRef = useRef<'read' | 'merge' | 'revive' | 'sync' | null>(null)
+  const readReqRef = useRef(0)
+  const mounted = useMountedRef()
+
+  useEffect(() => () => { busyRef.current = null; readReqRef.current += 1 }, [])
 
   const read = useCallback(async (): Promise<void> => {
+    const req = ++readReqRef.current
+    busyRef.current = 'read'
     setBusy('read'); setFailed(null); setEmpty(false)
     try {
       const nextPreview = await client.previewSync()
       const nextDifference = await client.syncDiff()
+      if (!mounted.current || readReqRef.current !== req) return
       setPreview(nextPreview); setDifference(nextDifference)
     } catch (reason) {
+      if (!mounted.current || readReqRef.current !== req) return
       setPreview(null); setDifference(null)
       setEmpty(reasonOf(reason) === 'remote-empty')
       setFailed(failureText(t, reasonOf(reason), message(reason), repoUrl, credential))
-    } finally { setBusy(null) }
-  }, [client, repoUrl, credential, t])
+    } finally {
+      if (readReqRef.current === req) {
+        if (busyRef.current === 'read') busyRef.current = null
+        if (mounted.current) setBusy(null)
+      }
+    }
+  }, [client, credential, mounted, repoUrl, t])
 
   useEffect(() => { void read() }, [read])
 
   const merge = async (revive: boolean): Promise<void> => {
-    if (busy !== null) return
-    setBusy(revive ? 'revive' : 'merge'); setFailed(null); setNotice(null)
+    if (busyRef.current !== null) return
+    readReqRef.current += 1
+    const mode = revive ? 'revive' : 'merge'
+    busyRef.current = mode; setBusy(mode); setFailed(null); setNotice(null)
     let failure: string | null = null
     try {
       const result = await client.pullSync(undefined, revive)
       const added = result.runtime?.added ?? 0
-      setNotice((revive ? t('config.syncCompareRevived', { count: added }) : added > 0 ? t('config.syncMergedCount', { count: added }) : t('config.syncMerged', { commit: result.commit.slice(0, 8) })) + runtimeArchiveNotice(t, result.runtime?.archived))
+      if (mounted.current) {
+        setNotice((revive ? t('config.syncCompareRevived', { count: added }) : added > 0 ? t('config.syncMergedCount', { count: added }) : t('config.syncMerged', { commit: result.commit.slice(0, 8) })) + runtimeArchiveNotice(t, result.runtime?.archived))
+      }
     } catch (reason) {
       failure = failureText(t, reasonOf(reason), message(reason), repoUrl, credential)
-    } finally { setBusy(null) }
+    } finally {
+      busyRef.current = null
+      if (mounted.current) setBusy(null)
+    }
     onChanged()
+    if (!mounted.current) return
     await read()
-    if (failure !== null) setFailed(failure)
+    if (mounted.current && failure !== null) setFailed(failure)
   }
 
   const sync = async (): Promise<void> => {
-    if (busy !== null) return
+    if (busyRef.current !== null) return
+    readReqRef.current += 1; busyRef.current = 'sync'
     setBusy('sync'); setFailed(null); setNotice(null)
     const failure = await onSync()
+    busyRef.current = null
+    if (!mounted.current) return
     setBusy(null)
     if (failure === null) { onClose(); return }
     await read()
-    setFailed(failure)
+    if (mounted.current) setFailed(failure)
   }
 
   const goToReview = (): void => {
     onClose()
     const heading = document.getElementById('mnemon-review-heading')
-    if (heading !== null && typeof heading.scrollIntoView === 'function') heading.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    if (heading !== null && typeof heading.scrollIntoView === 'function') {
+      const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+      heading.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' })
+    }
   }
 
   const conflicts = difference?.conflicts ?? []

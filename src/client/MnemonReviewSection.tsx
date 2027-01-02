@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
+import { useEffect, useMemo, useState, type JSX } from 'react'
 import { Button, Checkbox, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { type ClientConnectionHandle, type MnemonReconcileOperation, type MnemonReviewEntry, type MnemonReviewLedgerView, type MnemonReviewStatus } from '../host/protocol.ts'
 import { MnemonClient } from './api.ts'
+import { useBusyAction } from './async-guard.ts'
 import { Reveal } from './feedback.tsx'
+import { handleInputKeyDown } from './ime.ts'
 import type { MnemonTranslate } from './locales.ts'
 import { MnemonDialog } from './MnemonDialog.tsx'
 import css from './MnemonSettingsCard.module.css'
@@ -62,36 +64,37 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
   )
   const [ledger, setLedger] = useState<MnemonReviewLedgerView | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [complaint, setComplaint] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [opinion, setOpinion] = useState('')
+  const [opinions, setOpinions] = useState<Record<string, string>>({})
   const [guidance, setGuidance] = useState('')
   const [chosen, setChosen] = useState<Record<string, number[]>>({})
   const [historyOpen, setHistoryOpen] = useState(false)
-
-  const refresh = useCallback(async (): Promise<void> => {
-    if (client === null) return
-    setLedger(await client.reviewLedger())
-  }, [client])
+  const lock = useBusyAction<string>()
+  const { busy, isCurrent, reset } = lock
 
   useEffect(() => {
+    const gen = reset()
     if (client === null) return
-    let active = true
     client.reviewLedger()
-      .then(value => { if (active) setLedger(value) })
-      .catch(reason => { if (active) setFailed(message(reason)) })
-    return () => { active = false }
-  }, [client])
+      .then(value => { if (isCurrent(gen)) setLedger(value) })
+      .catch(reason => { if (isCurrent(gen)) setFailed(message(reason)) })
+  }, [client, isCurrent, reset])
 
-  const submit = (id: string, work: (api: MnemonClient) => Promise<unknown>): void => {
+  const submit = (id: string, work?: (api: MnemonClient, current: () => boolean) => Promise<unknown>): void => {
     if (client === null) return
-    setBusy(id)
-    setFailed(null)
-    setComplaint(null)
-    setNotice(null)
-    void work(client).then(refresh).catch(reason => setFailed(message(reason))).finally(() => setBusy(null))
+    void lock.run(id, async current => {
+      setFailed(null); setComplaint(null); setNotice(null)
+      try {
+        if (work !== undefined) await work(client, current)
+        if (!current()) return
+        const next = await client.reviewLedger()
+        if (current()) setLedger(next)
+      } catch (reason) {
+        if (current()) setFailed(message(reason))
+      }
+    })
   }
 
   const restOf = (entry: MnemonReviewEntry): number[] => {
@@ -118,42 +121,40 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
   }
 
   const runReconcile = (): void => {
-    if (client === null) return
-    setBusy('reconcile')
-    setFailed(null)
-    setComplaint(null)
-    setNotice(null)
-    void client.reconcile(guidance)
-      .then(async result => {
-        const parts = [result.action === 'planned' ? t('review.planned', { operations: result.operations }) : t('review.none')]
-        if (result.guided === true) parts.push(t('review.guided'))
-        if (result.remoteEntries !== undefined && result.remoteEntries > 0) parts.push(t('review.remoteEntries', { count: result.remoteEntries }))
-        setNotice(parts.join(' '))
-        setLedger(await client.reviewLedger())
-      })
-      .catch(reason => setFailed(message(reason)))
-      .finally(() => setBusy(null))
+    if (props.disabled) return
+    submit('reconcile', async (api, current) => {
+      const result = await api.reconcile(guidance)
+      if (!current()) return
+      const parts = [result.action === 'planned' ? t('review.planned', { operations: result.operations }) : t('review.none')]
+      if (result.guided === true) parts.push(t('review.guided'))
+      if (result.remoteEntries !== undefined && result.remoteEntries > 0) parts.push(t('review.remoteEntries', { count: result.remoteEntries }))
+      setNotice(parts.join(' '))
+    })
   }
 
+  const opinionOf = (id: string): string => opinions[id] ?? ''
+  const setEntryOpinion = (id: string, value: string): void => setOpinions(prev => {
+    if (value !== '') return { ...prev, [id]: value }
+    if (!(id in prev)) return prev
+    const { [id]: _removed, ...rest } = prev
+    return rest
+  })
+
   const leaveOpinion = (id: string): void => {
-    const text = opinion.trim()
+    const text = opinionOf(id).trim()
     if (text === '') return
-    submit(id, api => api.reviewOpinion(id, text).then(() => {
-      setOpinion('')
-      setNotice(t('review.opinionAdded'))
+    submit(id, (api, current) => api.reviewOpinion(id, text).then(() => {
+      if (current()) { setEntryOpinion(id, ''); setNotice(t('review.opinionAdded')) }
     }))
   }
 
   const apply = (entry: MnemonReviewEntry): void => {
     const selection = selectionOf(entry)
     if (selection.length === 0) { setComplaint(t('review.noSelection')); return }
-    submit(entry.id, api => api.applyReview(entry.id, selection).finally(() => props.onApplied?.()).then(result => {
+    submit(entry.id, (api, current) => api.applyReview(entry.id, selection).finally(() => props.onApplied?.()).then(result => {
+      if (!current()) return
       setNotice(t('review.applied', { count: result.applied }))
-      setChosen(previous => {
-        const next = { ...previous }
-        delete next[entry.id]
-        return next
-      })
+      setChosen(prev => { const { [entry.id]: _removed, ...rest } = prev; return rest })
     }))
   }
 
@@ -246,10 +247,13 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
               </div>)}
         </div>
         <div className={css.reviewOpinionForm}>
-          <input type="text" value={opinion} placeholder={t('review.opinionPlaceholder')} aria-label={t('review.opinions')}
-            disabled={busy !== null} onChange={event => setOpinion(event.target.value)} />
-          <Button variant="outline" size="sm" disabled={busy !== null || opinion.trim() === ''}
-            onClick={() => { leaveOpinion(entry.id) }}>{t('review.opinionSend')}</Button>
+          <input type="text" value={opinionOf(entry.id)} placeholder={t('review.opinionPlaceholder')} aria-label={t('review.opinions')}
+            disabled={busy !== null} onChange={event => setEntryOpinion(entry.id, event.target.value)}
+            onKeyDown={event => handleInputKeyDown(event, {
+              onEscape: () => opinionOf(entry.id) !== '' ? setEntryOpinion(entry.id, '') : false,
+              ...(opinionOf(entry.id).trim() !== '' && lock.busyRef.current === null ? { onEnter: () => leaveOpinion(entry.id) } : {}),
+            })} />
+          <Button variant="outline" size="sm" disabled={busy !== null || opinionOf(entry.id).trim() === ''} onClick={() => leaveOpinion(entry.id)}>{t('review.opinionSend')}</Button>
         </div>
       </div>}</Reveal>
     </div>
@@ -261,13 +265,17 @@ export function MnemonReviewSection(props: MnemonReviewSectionProps): JSX.Elemen
         <Button variant="outline" size="sm" disabled={props.disabled || client === null || busy !== null}
           onClick={runReconcile}>{busy === 'reconcile' ? t('review.reconciling') : t('review.reconcile')}</Button>
         <Button variant="ghost" size="sm" disabled={client === null || busy !== null}
-          onClick={() => { submit('load', refresh) }}>{t('review.refresh')}</Button>
+          onClick={() => submit('load')}>{t('review.refresh')}</Button>
       </div>
     </SettingRow>
     <div className={css.reviewGuidance}>
       <label htmlFor="mnemon-review-guidance">{t('review.guidanceLabel')}</label>
       <input id="mnemon-review-guidance" type="text" value={guidance} placeholder={t('review.guidancePlaceholder')}
-        disabled={busy !== null} onChange={event => setGuidance(event.target.value)} />
+        disabled={busy !== null} onChange={event => setGuidance(event.target.value)}
+        onKeyDown={event => handleInputKeyDown(event, {
+          onEscape: () => guidance !== '' ? setGuidance('') : false,
+          ...(!props.disabled && client !== null && lock.busyRef.current === null ? { onEnter: runReconcile } : {}),
+        })} />
       <small>{t('review.guidanceHint')}</small>
     </div>
     <div className={css.syncState} aria-live="polite">

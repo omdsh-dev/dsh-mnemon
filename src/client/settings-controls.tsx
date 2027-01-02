@@ -45,6 +45,9 @@ export function SettingRow(props: { title: string; titleId?: string | undefined;
 export function SettingSelect<T extends string>(props: { labelledBy: string; value: T; options: readonly SettingOption<T>[]; disabled?: boolean | undefined; onChange: (value: T) => void }): JSX.Element {
   const [open, setOpen] = useState(false)
   const valueId = useId()
+  useEffect(() => {
+    if (props.disabled === true && open) setOpen(false)
+  }, [props.disabled, open])
   const current = props.options.find(option => option.value === props.value)
   return <Menu
     open={open}

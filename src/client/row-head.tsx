@@ -26,7 +26,9 @@ export class MnemonRowHeadSeat extends ExternalStore<ReadonlyMap<string, RowHead
   }
 
   private place(packageName: string, part: RowHeadPart, element: HTMLElement | undefined): void {
-    const { [part]: _replaced, ...rest } = this.targetsOf(packageName)
+    const currentTargets = this.targetsOf(packageName)
+    if (currentTargets[part] === element) return
+    const { [part]: _replaced, ...rest } = currentTargets
     const next = new Map(this.snapshot)
     const targets = element === undefined ? rest : { ...rest, [part]: element }
     if (Object.keys(targets).length === 0) next.delete(packageName)

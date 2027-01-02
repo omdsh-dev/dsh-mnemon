@@ -21,9 +21,15 @@
   line-height: 18px;
   transition: background-color 120ms ease, color 120ms ease;
 }
+.root[data-open] > .bar {
+  color: var(--dsw-alias-label-secondary);
+}
 .bar:hover {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-secondary);
+}
+.bar:active {
+  background: var(--dsw-alias-interactive-bg-active);
 }
 .bar:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
@@ -58,7 +64,7 @@
 .chevron {
   flex: none;
   margin-left: auto;
-  transition: transform .12s;
+  transition: transform 150ms cubic-bezier(.22, 1, .36, 1);
 }
 .chevronOpen {
   transform: rotate(180deg);
@@ -106,8 +112,11 @@
   font-variant-numeric: tabular-nums;
 }
 .toolChip:hover {
-  background: var(--dsw-alias-interactive-bg-active);
+  background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
+}
+.toolChip:active {
+  background: var(--dsw-alias-interactive-bg-active);
 }
 .toolChip:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
@@ -143,6 +152,9 @@
 .item:hover {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
+}
+.item:active {
+  background: var(--dsw-alias-interactive-bg-active);
 }
 .item:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));

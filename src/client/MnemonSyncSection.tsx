@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX, type KeyboardEvent, type ReactNode } from 'react'
 import { Button, PathLabel, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   MNEMON_SYNC_TOKEN_ENV,
@@ -9,6 +9,8 @@ import {
   type MnemonSyncStatus,
 } from '../host/protocol.ts'
 import { MnemonClient } from './api.ts'
+import { useBusyAction } from './async-guard.ts'
+import { handleInputKeyDown } from './ime.ts'
 import type { MnemonTranslate } from './locales.ts'
 import { message } from './page-kit.tsx'
 import css from './MnemonSettingsCard.module.css'
@@ -49,61 +51,89 @@ export function MnemonSyncSection({ client: sharedClient, connection, sessionId,
   const [checking, setChecking] = useState(false)
   const [github, setGithub] = useState<MnemonSyncGitHubStatus | null>(null)
   const [editing, setEditing] = useState(false)
-  const [busy, setBusy] = useState<'sync' | 'disconnect' | 'auto' | null>(null)
   const [syncFeedback, setSyncFeedback] = useState<Feedback | null>(null)
   const [repositoryFeedback, setRepositoryFeedback] = useState<Feedback | null>(null)
   const [autoFeedback, setAutoFeedback] = useState<Feedback | null>(null)
   const [dialog, setDialog] = useState<'compare' | 'history' | 'disconnect' | null>(null)
   const [disconnectFailed, setDisconnectFailed] = useState<string | null>(null)
   const [editMode, setEditMode] = useState<'github' | 'address' | undefined>(undefined)
+  const lock = useBusyAction<'sync' | 'disconnect' | 'auto'>()
+  const { busy, genRef, isCurrent, mounted, reset } = lock
+  const prevClientRef = useRef(client)
+  const statusReqRef = useRef(0)
+  const githubReqRef = useRef(0)
+
+  useEffect(() => () => { statusReqRef.current += 1; githubReqRef.current += 1 }, [])
 
   const readStatus = useCallback(async (): Promise<void> => {
     if (client === null) return
+    const gen = genRef.current
+    const req = ++statusReqRef.current
+    const valid = (): boolean => isCurrent(gen) && statusReqRef.current === req
     setChecking(true)
     try {
-      setStatus(await client.syncStatus())
-      setLoadFailed(null)
+      const next = await client.syncStatus()
+      if (valid()) { setStatus(next); setLoadFailed(null) }
     } catch (reason) {
-      setLoadFailed(message(reason))
+      if (valid()) setLoadFailed(message(reason))
     } finally {
-      setChecking(false)
-      setLoaded(true)
+      if (valid()) { setChecking(false); setLoaded(true) }
     }
-  }, [client])
+  }, [client, genRef, isCurrent])
 
   const readGitHub = useCallback(async (): Promise<void> => {
     if (client === null) return
+    const gen = genRef.current
+    const req = ++githubReqRef.current
+    const valid = (): boolean => isCurrent(gen) && githubReqRef.current === req
     try {
-      setGithub(await client.githubStatus())
+      const next = await client.githubStatus()
+      if (valid()) setGithub(next)
     } catch {
-      setGithub(null)
+      if (valid()) setGithub(null)
     }
-  }, [client])
+  }, [client, genRef, isCurrent])
 
   useEffect(() => {
+    if (prevClientRef.current !== client) {
+      prevClientRef.current = client
+      reset()
+      statusReqRef.current += 1; githubReqRef.current += 1
+      setChecking(false); setDialog(null); setEditing(false); setEditMode(undefined)
+      setStatus(null); setGithub(null); setLoadFailed(null)
+      setSyncFeedback(null); setRepositoryFeedback(null); setAutoFeedback(null); setDisconnectFailed(null)
+    }
     if (client === null) { setLoaded(true); return }
-    if (!enabled) return
+    if (!enabled) {
+      statusReqRef.current += 1; githubReqRef.current += 1
+      setChecking(false); setDialog(null); setEditing(false); setDisconnectFailed(null)
+      return
+    }
     let active = true
+    const gen = genRef.current
+    const statusReq = ++statusReqRef.current
+    const githubReq = ++githubReqRef.current
     setLoaded(false)
     void (async () => {
-      let next = await client.syncStatus()
-      let delayMs = STATUS_SETTLE_INITIAL_MS
-      for (let attempt = 0; active && next.enabled === false && attempt < STATUS_SETTLE_ATTEMPTS; attempt += 1) {
-        await new Promise(settle => setTimeout(settle, delayMs))
-        delayMs = Math.min(delayMs * 2, STATUS_SETTLE_MAX_MS)
-        next = await client.syncStatus()
+      try {
+        let next = await client.syncStatus()
+        let delayMs = STATUS_SETTLE_INITIAL_MS
+        for (let attempt = 0; active && next.enabled === false && attempt < STATUS_SETTLE_ATTEMPTS; attempt += 1) {
+          await new Promise(settle => setTimeout(settle, delayMs))
+          delayMs = Math.min(delayMs * 2, STATUS_SETTLE_MAX_MS)
+          next = await client.syncStatus()
+        }
+        if (active && isCurrent(gen) && statusReqRef.current === statusReq) { setStatus(next); setLoadFailed(null); setLoaded(true) }
+      } catch (reason) {
+        if (active && isCurrent(gen) && statusReqRef.current === statusReq) { setLoadFailed(message(reason)); setLoaded(true) }
       }
-      return next
-    })().then(
-      next => { if (active) { setStatus(next); setLoadFailed(null); setLoaded(true) } },
-      reason => { if (active) { setLoadFailed(message(reason)); setLoaded(true) } },
-    )
+    })()
     void client.githubStatus().then(
-      next => { if (active) setGithub(next) },
-      () => { if (active) setGithub(null) },
+      next => { if (active && isCurrent(gen) && githubReqRef.current === githubReq) setGithub(next) },
+      () => { if (active && isCurrent(gen) && githubReqRef.current === githubReq) setGithub(null) },
     )
     return () => { active = false }
-  }, [client, enabled])
+  }, [client, enabled, genRef, isCurrent, reset])
 
   const repoUrl = status?.config.repoUrl
   const connected = status !== null && status.enabled !== false && repoUrl !== undefined
@@ -112,46 +142,56 @@ export function MnemonSyncSection({ client: sharedClient, connection, sessionId,
   const credential: MnemonSyncCredentialSource = status?.config.credentialSource ?? 'none'
 
   const sync = async (): Promise<string | null> => {
-    if (client === null || busy !== null || repoUrl === undefined) return null
-    setBusy('sync'); setSyncFeedback(null)
+    if (client === null || repoUrl === undefined) return null
+    const gen = genRef.current
     let failure: string | null = null
-    try {
-      const result = await client.pushSync()
-      const feedback = syncResult(t, result, repoUrl, credential)
-      setSyncFeedback(feedback)
-      if (feedback.tone === 'error') failure = feedback.text
-    } catch (reason) {
-      failure = t('config.syncFailed', { error: failureText(t, reasonOf(reason), message(reason), repoUrl, credential) })
-      setSyncFeedback({ tone: 'error', text: failure })
-    } finally { setBusy(null) }
-    onMerged?.()
-    void readStatus()
+    const ran = await lock.run('sync', async current => {
+      setSyncFeedback(null)
+      try {
+        const feedback = syncResult(t, await client.pushSync(), repoUrl, credential)
+        if (current()) setSyncFeedback(feedback)
+        if (feedback.tone === 'error') failure = feedback.text
+      } catch (reason) {
+        failure = t('config.syncFailed', { error: failureText(t, reasonOf(reason), message(reason), repoUrl, credential) })
+        if (current()) setSyncFeedback({ tone: 'error', text: failure })
+      }
+      return true
+    })
+    if (ran && genRef.current === gen) {
+      onMerged?.()
+      if (mounted.current) void readStatus()
+    }
     return failure
   }
 
   const setAutoSync = async (minutes: number): Promise<void> => {
-    if (client === null || busy !== null) return
-    setBusy('auto'); setAutoFeedback(null)
-    try {
-      const next = await client.configureSync({ autoBackupMinutes: minutes })
-      setStatus(current => current === null ? current : { ...current, config: next })
-      void readStatus()
-    } catch (reason) {
-      setAutoFeedback({ tone: 'error', text: message(reason) })
-    } finally { setBusy(null) }
+    if (client === null) return
+    await lock.run('auto', async current => {
+      setAutoFeedback(null)
+      try {
+        const next = await client.configureSync({ autoBackupMinutes: minutes })
+        if (current()) { setStatus(prev => prev === null ? prev : { ...prev, config: next }); void readStatus() }
+      } catch (reason) {
+        if (current()) setAutoFeedback({ tone: 'error', text: message(reason) })
+      }
+    })
   }
 
   const disconnect = async (): Promise<void> => {
-    if (client === null || busy !== null) return
-    setBusy('disconnect'); setRepositoryFeedback(null); setSyncFeedback(null); setDisconnectFailed(null)
-    try {
-      await client.configureSync({ repoUrl: null, token: null, autoBackupMinutes: 0 })
-      setDialog(null); setEditing(false)
-      setRepositoryFeedback({ tone: 'success', text: t('config.syncDisconnected') })
-      void readStatus()
-    } catch (reason) {
-      setDisconnectFailed(message(reason))
-    } finally { setBusy(null) }
+    if (client === null) return
+    await lock.run('disconnect', async current => {
+      setRepositoryFeedback(null); setSyncFeedback(null); setDisconnectFailed(null)
+      try {
+        await client.configureSync({ repoUrl: null, token: null, autoBackupMinutes: 0 })
+        if (current()) {
+          setDialog(null); setEditing(false)
+          setRepositoryFeedback({ tone: 'success', text: t('config.syncDisconnected') })
+          void readStatus()
+        }
+      } catch (reason) {
+        if (current()) setDisconnectFailed(message(reason))
+      }
+    })
   }
 
   const connectedTo = async (): Promise<void> => {
@@ -219,10 +259,10 @@ export function MnemonSyncSection({ client: sharedClient, connection, sessionId,
         <AdvancedSettings client={client} status={status} disabled={!editable} t={t} onSaved={readStatus} />
       </>}
     </div>}
-    {client !== null && repoUrl !== undefined && dialog === 'compare' && <SyncCompareDialog client={client} repoUrl={repoUrl} credential={credential} writable={editable} t={t}
+    {enabled && client !== null && repoUrl !== undefined && dialog === 'compare' && <SyncCompareDialog client={client} repoUrl={repoUrl} credential={credential} writable={editable} t={t}
       onClose={() => setDialog(null)} onSync={sync} onChanged={() => { onMerged?.(); void readStatus() }} />}
-    {client !== null && repoUrl !== undefined && dialog === 'history' && <SyncHistoryDialog client={client} repoUrl={repoUrl} credential={credential} t={t} onClose={() => setDialog(null)} />}
-    {repoUrl !== undefined && dialog === 'disconnect' && <SyncConfirmDialog title={t('config.syncDisconnectTitle')}
+    {enabled && client !== null && repoUrl !== undefined && dialog === 'history' && <SyncHistoryDialog client={client} repoUrl={repoUrl} credential={credential} t={t} onClose={() => setDialog(null)} />}
+    {enabled && repoUrl !== undefined && dialog === 'disconnect' && <SyncConfirmDialog title={t('config.syncDisconnectTitle')}
       body={t('config.syncDisconnectBody', { repository: repositoryName(repoUrl) })} confirm={t('config.syncDisconnect')}
       busy={busy === 'disconnect'} error={disconnectFailed} t={t} onConfirm={() => void disconnect()} onClose={() => { setDialog(null); setDisconnectFailed(null) }} />}
   </div>
@@ -301,10 +341,20 @@ function sameHost(left: string, right: string): boolean {
 function AddressConnect({ client, status, disabled, cancellable, t, onRefresh, onCancel, onConnected }: RepositoryEditorProps): JSX.Element {
   const saved = status.config.repoUrl ?? ''
   const [url, setUrl] = useState(saved)
+  const dirtyUrlRef = useRef(false)
+  const prevSavedRef = useRef(saved)
   const [token, setToken] = useState('')
-  const [busy, setBusy] = useState<'connect' | 'token' | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
+  const lock = useBusyAction<'connect' | 'token'>()
+  const { busy, busyRef } = lock
   const tokenId = useId()
+
+  useEffect(() => {
+    if (prevSavedRef.current === saved) return
+    prevSavedRef.current = saved
+    if (!dirtyUrlRef.current) setUrl(saved)
+  }, [saved])
+
   const problem = repositoryProblem(url)
   const https = transportOf(url) === 'https'
   const environment = status.config.credentialSource === 'environment'
@@ -313,36 +363,56 @@ function AddressConnect({ client, status, disabled, cancellable, t, onRefresh, o
   const ready = url.trim() !== '' && problem === undefined && changed
 
   const connect = async (): Promise<void> => {
-    if (!ready || busy !== null) return
-    setBusy('connect'); setFeedback(null)
-    try {
-      const next = url.trim()
-      await client.configureSync({ repoUrl: next, ...(https && token.trim() !== '' ? { token: token.trim() } : {}), ...(https ? {} : { token: null }) })
-      setToken('')
-      await onConnected()
-    } catch (reason) {
-      setFeedback({ tone: 'error', text: message(reason) })
-    } finally { setBusy(null) }
+    if (!ready || disabled) return
+    await lock.run('connect', async current => {
+      setFeedback(null)
+      try {
+        await client.configureSync({ repoUrl: url.trim(), ...(https && token.trim() !== '' ? { token: token.trim() } : {}), ...(https ? {} : { token: null }) })
+        if (!current()) return
+        dirtyUrlRef.current = false
+        setToken('')
+        await onConnected()
+      } catch (reason) {
+        if (current()) setFeedback({ tone: 'error', text: message(reason) })
+      }
+    })
   }
 
   const removeToken = async (): Promise<void> => {
-    if (busy !== null) return
-    setBusy('token'); setFeedback(null)
-    try {
-      await client.configureSync({ token: null })
-      setFeedback({ tone: 'success', text: t('config.syncTokenRemoved') })
-      void onRefresh()
-    } catch (reason) {
-      setFeedback({ tone: 'error', text: message(reason) })
-    } finally { setBusy(null) }
+    if (disabled) return
+    await lock.run('token', async current => {
+      setFeedback(null)
+      try {
+        await client.configureSync({ token: null })
+        if (!current()) return
+        setFeedback({ tone: 'success', text: t('config.syncTokenRemoved') })
+        void onRefresh()
+      } catch (reason) {
+        if (current()) setFeedback({ tone: 'error', text: message(reason) })
+      }
+    })
   }
+
+  const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => handleInputKeyDown(event, {
+    onEscape: () => {
+      if (busyRef.current !== null) return false
+      if (changed) { dirtyUrlRef.current = false; setUrl(saved); setToken(''); setFeedback(null); return }
+      if (cancellable) { onCancel(); return }
+      return false
+    },
+    ...(ready && !disabled && busyRef.current === null ? { onEnter: () => { void connect() } } : {}),
+  })
 
   return <>
     <div className={css.fieldGrid}>
       <label>{t('config.syncRepoUrl')}
         <input type="text" value={url} aria-label={t('config.syncRepoUrl')} placeholder={t('config.syncRepoUrlPlaceholder')} disabled={disabled || busy !== null}
           aria-invalid={problem === undefined ? undefined : true} autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off"
-          onChange={event => setUrl(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void connect() }} />
+          onChange={event => {
+            const next = event.target.value
+            dirtyUrlRef.current = next.trim() !== saved
+            setUrl(next); setFeedback(null)
+          }} onKeyDown={onInputKeyDown} />
       </label>
       {https && <div className={css.syncFieldBox}>
         <span className={css.syncFieldLabel}>
@@ -351,7 +421,7 @@ function AddressConnect({ client, status, disabled, cancellable, t, onRefresh, o
         </span>
         <input id={tokenId} type="password" value={token} aria-label={t('config.syncToken')} disabled={disabled || busy !== null || environment}
           placeholder={environment ? t('config.syncTokenEnvironment', { env: MNEMON_SYNC_TOKEN_ENV }) : storedToken ? t('config.syncTokenSaved') : t('config.syncTokenOptional')}
-          autoComplete="new-password" spellCheck={false} onChange={event => setToken(event.target.value)} />
+          autoComplete="new-password" spellCheck={false} onChange={event => { setToken(event.target.value); setFeedback(null) }} onKeyDown={onInputKeyDown} />
       </div>}
     </div>
     {problem !== undefined && <p className={css.error}>{problem === 'credentials' ? t('config.syncRepoUrlCredentials') : t('config.syncRepoUrlInvalid')}</p>}

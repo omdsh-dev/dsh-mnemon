@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type JSX } from 'react'
+import { useEffect, useId, useRef, useState, type JSX, type KeyboardEvent } from 'react'
 import { Button, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   MNEMON_SYNC_DEFAULT_AUTHOR_EMAIL,
@@ -9,12 +9,16 @@ import {
   type MnemonSyncStatus,
 } from '../host/protocol.ts'
 import type { MnemonClient } from './api.ts'
+import { useAutoTimer, useBusyAction } from './async-guard.ts'
 import { Reveal } from './feedback.tsx'
+import { handleInputKeyDown } from './ime.ts'
 import type { MnemonTranslate } from './locales.ts'
 import { message } from './page-kit.tsx'
 import css from './MnemonSettingsCard.module.css'
 import { DEFAULT_AUTHOR, authorModeOf, branchValid, directoryValid, emailValid, machineNameValid, type AuthorMode } from './sync-view.ts'
 import { FeedbackLine, type Feedback } from './sync-feedback.tsx'
+
+const FEEDBACK_DISMISS_MS = 4_000
 
 export function AdvancedSettings({ client, status, disabled, t, onSaved }: { client: MnemonClient; status: MnemonSyncStatus; disabled: boolean; t: MnemonTranslate; onSaved: () => Promise<void> }): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -30,20 +34,32 @@ export function AdvancedSettings({ client, status, disabled, t, onSaved }: { cli
   const hostname = status.machineLabel?.hostname ?? savedLabel
   const [nameSource, setNameSource] = useState<MnemonMachineLabelSource>(savedSource)
   const [machineName, setMachineName] = useState(savedSource === 'custom' ? savedLabel : '')
-  const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
+  const lock = useBusyAction<'save'>()
+  const feedbackTimer = useAutoTimer()
+  const busy = lock.busy !== null
   const radio = useId()
   const nameRadio = useId()
 
+  const clearFeedback = (): void => { feedbackTimer.clear(); setFeedback(null) }
+
+  const configKey = `${config.branch}\0${config.subdir}\0${config.authorName}\0${config.authorEmail}`
+  const prevConfigRef = useRef(configKey)
   useEffect(() => {
+    if (prevConfigRef.current === configKey) return
+    prevConfigRef.current = configKey
     setBranch(config.branch); setSubdir(config.subdir)
     const next = authorModeOf(config.authorName, config.authorEmail)
     setMode(next)
     setName(next === 'custom' ? config.authorName : ''); setEmail(next === 'custom' ? config.authorEmail : '')
-  }, [config.branch, config.subdir, config.authorName, config.authorEmail])
+  }, [config.authorEmail, config.authorName, config.branch, config.subdir, configKey])
+  const machineKey = `${savedSource}\0${savedLabel}`
+  const prevMachineRef = useRef(machineKey)
   useEffect(() => {
+    if (prevMachineRef.current === machineKey) return
+    prevMachineRef.current = machineKey
     setNameSource(savedSource); setMachineName(savedSource === 'custom' ? savedLabel : '')
-  }, [savedSource, savedLabel])
+  }, [machineKey, savedLabel, savedSource])
 
   const author = mode === 'default'
     ? { authorName: MNEMON_SYNC_DEFAULT_AUTHOR_NAME, authorEmail: MNEMON_SYNC_DEFAULT_AUTHOR_EMAIL }
@@ -56,24 +72,43 @@ export function AdvancedSettings({ client, status, disabled, t, onSaved }: { cli
   const moved = branch.trim() !== config.branch || normalizedSubdir !== config.subdir
   const nameOk = nameSource === 'hostname' || machineNameValid(machineName)
   const renamed = nameSource !== savedSource || (nameSource === 'custom' && machineName.trim() !== savedLabel)
-  const changed = moved || renamed || author.authorName !== config.authorName || author.authorEmail !== config.authorEmail
+  const changed = moved || renamed || authorChanged
   const ready = changed && branchOk && subdirOk && customOk && nameOk
   const shownName = nameSource === 'hostname' ? hostname : machineName.trim()
 
-  const save = async (): Promise<void> => {
-    if (!ready || busy) return
-    setBusy(true); setFeedback(null)
-    try {
-      await client.configureSync({
-        branch: branch.trim(), subdir: subdir.trim(), ...author,
-        ...(renamed ? { machineLabel: nameSource === 'hostname' ? null : machineName.trim() } : {}),
-      })
-      setFeedback({ tone: 'success', text: t('config.syncAdvancedSaved') })
-      void onSaved()
-    } catch (reason) {
-      setFeedback({ tone: 'error', text: message(reason) })
-    } finally { setBusy(false) }
+  const resetDraft = (): void => {
+    clearFeedback()
+    setBranch(config.branch); setSubdir(config.subdir)
+    const nextMode = authorModeOf(config.authorName, config.authorEmail)
+    setMode(nextMode); setName(nextMode === 'custom' ? config.authorName : ''); setEmail(nextMode === 'custom' ? config.authorEmail : '')
+    setNameSource(savedSource); setMachineName(savedSource === 'custom' ? savedLabel : '')
   }
+
+  const save = async (): Promise<void> => {
+    if (!ready || disabled) return
+    await lock.run('save', async current => {
+      clearFeedback()
+      try {
+        await client.configureSync({
+          branch: branch.trim(), subdir: subdir.trim(), ...author,
+          ...(renamed ? { machineLabel: nameSource === 'hostname' ? null : machineName.trim() } : {}),
+        })
+        if (!current()) return
+        setFeedback({ tone: 'success', text: t('config.syncAdvancedSaved') })
+        feedbackTimer.set(() => {
+          if (lock.mounted.current) setFeedback(prev => prev?.tone === 'success' ? null : prev)
+        }, FEEDBACK_DISMISS_MS)
+        void onSaved()
+      } catch (reason) {
+        if (current()) setFeedback({ tone: 'error', text: message(reason) })
+      }
+    })
+  }
+
+  const onFieldKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => handleInputKeyDown(event, {
+    onEscape: () => changed && lock.busyRef.current === null ? resetDraft() : false,
+    ...(ready && !disabled && lock.busyRef.current === null ? { onEnter: () => { void save() } } : {}),
+  })
 
   return <div className={css.syncAdvanced}>
     <button type="button" className={css.syncDisclosure} aria-expanded={open} onClick={() => setOpen(value => !value)}>
@@ -86,7 +121,7 @@ export function AdvancedSettings({ client, status, disabled, t, onSaved }: { cli
         <span className={css.syncFieldLabel} id={nameRadio + '-label'}>{t('config.syncMachineName')}</span>
         <div className={css.inlineChoices} role="radiogroup" aria-labelledby={nameRadio + '-label'}>
           {(['hostname', 'custom'] as const).map(value => <label key={value}>
-            <input type="radio" name={nameRadio} value={value} checked={nameSource === value} disabled={disabled || busy} onChange={() => setNameSource(value)} />
+            <input type="radio" name={nameRadio} value={value} checked={nameSource === value} disabled={disabled || busy} onChange={() => { clearFeedback(); setNameSource(value) }} />
             <span>{value === 'hostname' ? t('config.syncMachineHostname') : t('config.syncMachineCustom')}</span>
           </label>)}
         </div>
@@ -94,7 +129,7 @@ export function AdvancedSettings({ client, status, disabled, t, onSaved }: { cli
           <label>{t('config.syncMachineNameLabel')}
             <input type="text" value={machineName} aria-label={t('config.syncMachineName')} disabled={disabled || busy}
               aria-invalid={machineName.trim() === '' || nameOk ? undefined : true} autoComplete="off" spellCheck={false}
-              onChange={event => setMachineName(event.target.value)} />
+              onChange={event => { clearFeedback(); setMachineName(event.target.value) }} onKeyDown={onFieldKeyDown} />
             {machineName.trim() !== '' && !nameOk && <small className={css.error}>{t('config.syncMachineNameInvalid')}</small>}
           </label>
         </div>}
@@ -105,12 +140,12 @@ export function AdvancedSettings({ client, status, disabled, t, onSaved }: { cli
       <div className={css.fieldGrid}>
         <label>{t('config.syncBranch')}
           <input type="text" value={branch} aria-label={t('config.syncBranch')} disabled={disabled || busy} aria-invalid={branchOk ? undefined : true}
-            autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" onChange={event => setBranch(event.target.value)} />
+            autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" onChange={event => { clearFeedback(); setBranch(event.target.value) }} onKeyDown={onFieldKeyDown} />
           <small>{branchOk ? t('config.syncDefaultValue', { value: MNEMON_SYNC_DEFAULT_BRANCH }) : t('config.syncBranchInvalid')}</small>
         </label>
         <label>{t('config.syncSubdir')}
           <input type="text" value={subdir} aria-label={t('config.syncSubdir')} disabled={disabled || busy} aria-invalid={subdirOk ? undefined : true}
-            autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" onChange={event => setSubdir(event.target.value)} />
+            autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" onChange={event => { clearFeedback(); setSubdir(event.target.value) }} onKeyDown={onFieldKeyDown} />
           <small>{subdirOk ? t('config.syncDefaultValue', { value: MNEMON_SYNC_DEFAULT_SUBDIR }) : t('config.syncSubdirInvalid')}</small>
         </label>
       </div>
@@ -118,7 +153,7 @@ export function AdvancedSettings({ client, status, disabled, t, onSaved }: { cli
         <span className={css.syncFieldLabel} id={radio + '-label'}>{t('config.syncAuthor')}</span>
         <div className={css.inlineChoices} role="radiogroup" aria-labelledby={radio + '-label'}>
           {(['default', 'machine', 'custom'] as const).map(value => <label key={value}>
-            <input type="radio" name={radio} value={value} checked={mode === value} disabled={disabled || busy} onChange={() => setMode(value)} />
+            <input type="radio" name={radio} value={value} checked={mode === value} disabled={disabled || busy} onChange={() => { clearFeedback(); setMode(value) }} />
             <span>{value === 'default' ? t('config.syncAuthorDefault') : value === 'machine' ? t('config.syncAuthorMachine') : t('config.syncAuthorCustom')}</span>
           </label>)}
         </div>
@@ -126,11 +161,11 @@ export function AdvancedSettings({ client, status, disabled, t, onSaved }: { cli
         {mode === 'machine' && <p className={css.editorNote}>{t('config.syncAuthorMachineNote')}</p>}
         {mode === 'custom' && <div className={css.fieldGrid}>
           <label>{t('config.syncAuthorName')}
-            <input type="text" value={name} aria-label={t('config.syncAuthorName')} disabled={disabled || busy} autoComplete="off" spellCheck={false} onChange={event => setName(event.target.value)} />
+            <input type="text" value={name} aria-label={t('config.syncAuthorName')} disabled={disabled || busy} autoComplete="off" spellCheck={false} onChange={event => { clearFeedback(); setName(event.target.value) }} onKeyDown={onFieldKeyDown} />
           </label>
           <label>{t('config.syncAuthorEmail')}
             <input type="email" value={email} aria-label={t('config.syncAuthorEmail')} disabled={disabled || busy} aria-invalid={email.trim() === '' || emailValid(email) ? undefined : true}
-              autoComplete="off" spellCheck={false} onChange={event => setEmail(event.target.value)} />
+              autoComplete="off" spellCheck={false} onChange={event => { clearFeedback(); setEmail(event.target.value) }} onKeyDown={onFieldKeyDown} />
             {email.trim() !== '' && !emailValid(email) && <small className={css.error}>{t('config.syncAuthorEmailInvalid')}</small>}
           </label>
         </div>}

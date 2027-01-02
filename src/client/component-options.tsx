@@ -1,8 +1,9 @@
-import { useId, useMemo, useState, type JSX } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type JSX, type KeyboardEvent } from 'react'
 import { Button, Checkbox, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MemoryJsonValue } from '../core/contracts/index.ts'
 import type { MemoryPluginEntryView, MemoryViewDashboard } from '../host/view-protocol.ts'
 import { componentCopy } from './component-copy.ts'
+import { handleInputKeyDown } from './ime.ts'
 import type { MnemonTranslate } from './locales.ts'
 import { pickLocalizedText, type LocalizedTextInput } from './localized-text.ts'
 import css from './MnemonSettingsCard.module.css'
@@ -72,21 +73,45 @@ export function ComponentOptions(props: ComponentOptionsProps): JSX.Element {
   const id = useId()
   const [draft, setDraft] = useState(() => initial(entry))
   const [confirmEmptySources, setConfirmEmptySources] = useState(false)
+  const initialDraft = useMemo(() => initial(entry), [entry])
+  const initialDraftJson = useMemo(() => JSON.stringify(initialDraft), [initialDraft])
+  const seenInitialRef = useRef({ entryId: entry.entryId, json: initialDraftJson })
+  const resolveField = (source: Record<string, Staged>, field: Field): Staged =>
+    source[field.key] ?? initialDraft[field.key] ?? staged(field, entry.config[field.key], Object.hasOwn(entry.config, field.key))
+  const fieldOf = (field: Field): Staged => resolveField(draft, field)
+  const edited = useMemo(
+    () => JSON.stringify(Object.fromEntries(entry.fields.map(field => [field.key, resolveField(draft, field)]))) !== initialDraftJson,
+    [draft, entry.config, entry.fields, initialDraft, initialDraftJson],
+  )
+  useEffect(() => {
+    const prev = seenInitialRef.current
+    if (prev.entryId === entry.entryId && prev.json === initialDraftJson) return
+    seenInitialRef.current = { entryId: entry.entryId, json: initialDraftJson }
+    if (prev.entryId !== entry.entryId || !edited) { setConfirmEmptySources(false); setDraft(initialDraft) }
+  }, [entry.entryId, initialDraft, initialDraftJson])
   const text = (value: LocalizedTextInput | undefined): string => pickLocalizedText(value, localePreference)
-  const results = entry.fields.map(field => ({ field, result: parse(field, draft[field.key]!, t) }))
-  const invalid = results.some(({ field, result }) => draft[field.key]!.own && 'error' in result)
-  const config: Config = Object.fromEntries(results.flatMap(({ field, result }) => draft[field.key]!.own && 'value' in result ? [[field.key, result.value]] : []))
-  const initialDraftJson = useMemo(() => JSON.stringify(initial(entry)), [entry])
-  const edited = JSON.stringify(draft) !== initialDraftJson
+  const results = entry.fields.map(field => ({ field, result: parse(field, fieldOf(field), t) }))
+  const invalid = results.some(({ field, result }) => fieldOf(field).own && 'error' in result)
+  const config: Config = Object.fromEntries(results.flatMap(({ field, result }) => fieldOf(field).own && 'value' in result ? [[field.key, result.value]] : []))
   const edit = (field: Field, next: Partial<Staged>): void => {
     setConfirmEmptySources(false)
-    setDraft(current => ({ ...current, [field.key]: { ...current[field.key]!, ...next, own: true } }))
+    setDraft(current => ({ ...current, [field.key]: { ...resolveField(current, field), ...next, own: true } }))
   }
   const reset = (field: Field): void => {
     setConfirmEmptySources(false)
     setDraft(current => ({ ...current, [field.key]: staged(field, undefined, false) }))
   }
+  const discard = (): void => { setConfirmEmptySources(false); setDraft(initial(entry)) }
   const locked = props.disabled || props.pending
+  const requestApply = (): void => {
+    if (locked || !edited || invalid) return
+    if (entry.typeId === 'scoped' && Array.isArray(config.sourceKeys) && config.sourceKeys.length === 0) setConfirmEmptySources(true)
+    else void props.onApply(config)
+  }
+  const onOptionKeyDown = (multiline: boolean) => (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>): void => {
+    if (!edited || locked) return
+    handleInputKeyDown(event, { multiline, onEscape: discard, ...(!invalid ? { onEnter: requestApply } : {}) })
+  }
   const sourceEntryByType = useMemo(() => {
     const map = new Map<string, MemoryPluginEntryView>()
     for (const candidate of props.dashboard.entries) {
@@ -103,7 +128,7 @@ export function ComponentOptions(props: ComponentOptionsProps): JSX.Element {
 
   return <div className={css.optionsPanel} role="group" aria-label={t('options.aria', { component: props.name })}>
     {results.map(({ field, result }) => {
-      const value = draft[field.key]!
+      const value = fieldOf(field)
       const control = `${id}-${field.key}`
       const error = value.own && 'error' in result ? result.error : undefined
       const description = text(field.description)
@@ -120,20 +145,16 @@ export function ComponentOptions(props: ComponentOptionsProps): JSX.Element {
           ? <SourceChoice field={field} value={value} defaultAll={entry.typeId === 'scoped' && field.key === 'sourceKeys'} sources={props.dashboard.sources} name={sourceName} labelledBy={`${control}-label`} disabled={locked} t={t} onChange={sources => edit(field, { sources })} />
           : field.input === 'textarea' || field.input === 'string-list'
             ? <textarea id={control} className={css.optionInput} rows={field.input === 'string-list' ? 3 : 4} value={value.text} disabled={locked}
-              aria-invalid={error !== undefined} aria-describedby={describedBy} onChange={event => edit(field, { text: event.target.value })} />
+              aria-invalid={error !== undefined} aria-describedby={describedBy} onChange={event => edit(field, { text: event.target.value })}
+              onKeyDown={onOptionKeyDown(true)} />
             : <input id={control} className={css.optionInput} type="text" inputMode={field.input === 'number' ? 'numeric' : undefined} value={value.text} disabled={locked}
-              aria-invalid={error !== undefined} aria-describedby={describedBy} onChange={event => edit(field, { text: event.target.value })} />}
+              aria-invalid={error !== undefined} aria-describedby={describedBy} onChange={event => edit(field, { text: event.target.value })}
+              onKeyDown={onOptionKeyDown(false)} />}
         {describedBy !== undefined && <small id={describedBy} className={css.optionHint} data-error={error === undefined ? undefined : ''}>{hint}</small>}
       </div>
     })}
     <PanelActions dirty={edited} saving={props.pending} invalid={invalid ? t('options.fix') : null} failed={null} applied={false}
-      disabled={props.disabled} t={t} onDiscard={() => { setConfirmEmptySources(false); setDraft(initial(entry)) }} onApply={() => {
-        if (entry.typeId === 'scoped' && Array.isArray(config.sourceKeys) && config.sourceKeys.length === 0) {
-          setConfirmEmptySources(true)
-          return
-        }
-        void props.onApply(config)
-      }} />
+      disabled={props.disabled} t={t} onDiscard={discard} onApply={requestApply} />
     <Modal
       open={confirmEmptySources}
       {...(css.confirmDialog === undefined ? {} : { className: css.confirmDialog })}

@@ -5,11 +5,14 @@ import {
   useLayoutEffect,
   useRef,
   type JSX,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { useMountedRef } from './async-guard.ts'
+import { isImeComposing, OPEN_MENU_SELECTOR, type ComposableKeyEvent } from './ime.ts'
 import { appearanceClass } from './view-styles.ts'
 import { IconCloseOutlineRegular } from './ui-icons.ts'
 import { MnemonTooltip } from './tooltip.tsx'
@@ -18,11 +21,35 @@ import sidebarCss from './MnemonSidebarView.module.css'
 
 const SHEET_MEDIA = '(max-width: 760px)'
 const REDUCED_MOTION_MEDIA = '(prefers-reduced-motion: reduce)'
+const MODAL_LAYER_SELECTOR = '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]'
+const TABBABLE_SELECTOR = 'button:not(:disabled), input:not(:disabled):not([type="hidden"]), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
 const CLOSE_DURATION_MS = 240
 const SNAP_DURATION_MS = 280
 
 let activeBodyLocks = 0
 let savedBodyOverflow = ''
+const activeDialogStack: symbol[] = []
+
+function pushDialogLayer(token: symbol): () => void {
+  activeDialogStack.push(token)
+  let removed = false
+  return () => {
+    if (removed) return
+    removed = true
+    const index = activeDialogStack.lastIndexOf(token)
+    if (index >= 0) activeDialogStack.splice(index, 1)
+  }
+}
+
+const isTopDialogLayer = (token: symbol): boolean =>
+  activeDialogStack.length === 0 || activeDialogStack.at(-1) === token
+
+function isTopModalInDocument(dialog: HTMLElement | null): boolean {
+  if (dialog === null || !dialog.isConnected || typeof document === 'undefined') return false
+  const modals = Array.from(document.body.querySelectorAll<HTMLElement>(MODAL_LAYER_SELECTOR))
+    .filter(el => el.dataset.closing !== 'true' && el.getAttribute('aria-hidden') !== 'true' && el.closest('[hidden], [inert], [aria-hidden="true"]') === null)
+  return modals.length === 0 || modals.at(-1) === dialog
+}
 
 function lockBodyScroll(): () => void {
   if (typeof document === 'undefined') return () => {}
@@ -103,16 +130,38 @@ function releaseDragCapture(drag: DragSession): void {
   }
 }
 
-function waitForAnimations(animations: Animation[], duration: number): Promise<void> {
+function canReceiveFocus(element: HTMLElement | null): element is HTMLElement {
+  return element !== null
+    && element.isConnected
+    && (element as HTMLButtonElement).disabled !== true
+    && element.getAttribute('aria-disabled') !== 'true'
+    && element.getAttribute('type') !== 'hidden'
+    && element.closest('[hidden], [inert], [aria-hidden="true"]') === null
+    && element.closest('details:not([open]) > :not(summary)') === null
+}
+
+function findFocusable(root: HTMLElement | null, includeButtons: boolean): HTMLElement | undefined {
+  if (root === null) return undefined
+  const candidates = [
+    ...root.querySelectorAll<HTMLElement>('[data-autofocus]:not(:disabled)'),
+    ...root.querySelectorAll<HTMLElement>('input:not(:disabled):not([type="hidden"]), textarea:not(:disabled), select:not(:disabled)'),
+    ...(includeButtons ? [...root.querySelectorAll<HTMLElement>('button:not(:disabled)')] : []),
+  ]
+  return candidates.find(canReceiveFocus)
+}
+
+function waitForAnimations(animations: Animation[], duration: number, timers: Set<number>): Promise<void> {
   return new Promise(resolve => {
     let settled = false
     const finish = (): void => {
       if (settled) return
       settled = true
       window.clearTimeout(timeout)
+      timers.delete(timeout)
       resolve()
     }
     const timeout = window.setTimeout(finish, duration + 100)
+    timers.add(timeout)
     void Promise.allSettled(animations.map(animation => animation.finished)).then(finish)
   })
 }
@@ -120,6 +169,11 @@ function waitForAnimations(animations: Animation[], duration: number): Promise<v
 export function MnemonDialog(props: MnemonDialogProps): JSX.Element | null {
   const titleId = useId()
   const descriptionId = useId()
+  const layerTokenRef = useRef<symbol | null>(null)
+  layerTokenRef.current ??= Symbol('mnemon-dialog')
+  const layerToken = layerTokenRef.current
+  const releaseLayerRef = useRef<(() => void) | null>(null)
+  const animationTimersRef = useRef<Set<number>>(new Set())
   const backdropRef = useRef<HTMLDivElement | null>(null)
   const dialogRef = useRef<HTMLElement | null>(null)
   const closeButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -128,7 +182,7 @@ export function MnemonDialog(props: MnemonDialogProps): JSX.Element | null {
   const detachDragListenersRef = useRef<(() => void) | null>(null)
   const snapGenerationRef = useRef(0)
   const closingRef = useRef(false)
-  const mountedRef = useRef(true)
+  const mountedRef = useMountedRef()
   const busyRef = useRef(props.busy === true)
   const onCloseRef = useRef(props.onClose)
   busyRef.current = props.busy === true
@@ -139,15 +193,9 @@ export function MnemonDialog(props: MnemonDialogProps): JSX.Element | null {
     detachDragListenersRef.current = null
   }, [])
 
-  const focusPreferredControl = useCallback(() => {
-    const control = dialogRef.current?.querySelector<HTMLElement>('[data-autofocus]:not(:disabled)')
-      ?? dialogRef.current?.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled), select:not(:disabled)')
-    control?.focus({ preventScroll: true })
-  }, [])
-
   const finishClose = useCallback(() => {
     if (mountedRef.current) onCloseRef.current()
-  }, [])
+  }, [mountedRef])
 
   const requestClose = useCallback(() => {
     if (busyRef.current || closingRef.current) return
@@ -159,6 +207,7 @@ export function MnemonDialog(props: MnemonDialogProps): JSX.Element | null {
     }
     const dialog = dialogRef.current
     const backdrop = backdropRef.current
+    releaseLayerRef.current?.()
     if (dialog === null || backdrop === null || matches(REDUCED_MOTION_MEDIA) || typeof dialog.animate !== 'function' || typeof backdrop.animate !== 'function') {
       finishClose()
       return
@@ -184,7 +233,7 @@ export function MnemonDialog(props: MnemonDialogProps): JSX.Element | null {
           { opacity: 0, transform: 'translate3d(0, 8px, 0) scale(.985)' },
         ], { duration: CLOSE_DURATION_MS, easing, fill: 'forwards' })
     const backdropAnimation = backdrop.animate([{ opacity: fromBackdropOpacity }, { opacity: 0 }], { duration: CLOSE_DURATION_MS, easing: 'ease-out', fill: 'forwards' })
-    void waitForAnimations([dialogAnimation, backdropAnimation], CLOSE_DURATION_MS).then(finishClose)
+    void waitForAnimations([dialogAnimation, backdropAnimation], CLOSE_DURATION_MS, animationTimersRef.current).then(finishClose)
   }, [detachDragListeners, finishClose])
 
   const resetDrag = useCallback(() => {
@@ -217,14 +266,14 @@ export function MnemonDialog(props: MnemonDialogProps): JSX.Element | null {
       { opacity: window.getComputedStyle(backdrop).opacity },
       { opacity: 1 },
     ], { duration: SNAP_DURATION_MS, easing: 'ease-out', fill: 'forwards' })
-    void waitForAnimations([dialogAnimation, backdropAnimation], SNAP_DURATION_MS).then(() => {
+    void waitForAnimations([dialogAnimation, backdropAnimation], SNAP_DURATION_MS, animationTimersRef.current).then(() => {
       if (!mountedRef.current || snapGenerationRef.current !== snapGeneration) return
       dialog.style.removeProperty('--mn-modal-drag-y')
       backdrop.style.removeProperty('opacity')
       dialogAnimation.cancel()
       backdropAnimation.cancel()
     })
-  }, [detachDragListeners])
+  }, [detachDragListeners, mountedRef])
 
   const moveDrag = useCallback((event: PointerEvent): void => {
     const drag = dragRef.current
@@ -309,62 +358,81 @@ export function MnemonDialog(props: MnemonDialogProps): JSX.Element | null {
   }
 
   useLayoutEffect(() => {
+    const releaseLayer = pushDialogLayer(layerToken)
+    releaseLayerRef.current = releaseLayer
+    const dialog = dialogRef.current
     returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const firstControl = dialogRef.current?.querySelector<HTMLElement>('[data-autofocus]:not(:disabled)')
-      ?? dialogRef.current?.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled), select:not(:disabled)')
-      ?? dialogRef.current?.querySelector<HTMLElement>('button:not(:disabled)')
-    firstControl?.focus({ preventScroll: true })
-    return () => { if (returnFocusRef.current?.isConnected === true) returnFocusRef.current.focus({ preventScroll: true }) }
-  }, [])
+    ;(findFocusable(dialog, true) ?? dialog)?.focus({ preventScroll: true })
+    return () => {
+      releaseLayer()
+      releaseLayerRef.current = null
+      const active = document.activeElement
+      const focusStillOwned = active === null || active === document.body || dialog?.contains(active) === true
+      if (focusStillOwned && canReceiveFocus(returnFocusRef.current)) returnFocusRef.current.focus({ preventScroll: true })
+    }
+  }, [layerToken])
 
   useLayoutEffect(() => {
     if (props.contentReady !== true) return
     const active = document.activeElement
-    if (active !== closeButtonRef.current && active !== dialogRef.current) return
-    focusPreferredControl()
-  }, [focusPreferredControl, props.contentReady])
+    if (active === closeButtonRef.current || active === dialogRef.current) findFocusable(dialogRef.current, false)?.focus({ preventScroll: true })
+  }, [props.contentReady])
 
   useEffect(() => {
-    mountedRef.current = true
+    const dialog = dialogRef.current
+    const backdrop = backdropRef.current
+    const timers = animationTimersRef.current
     const unlockBodyScroll = lockBodyScroll()
     return () => {
-      mountedRef.current = false
       detachDragListeners()
-      if (dragRef.current !== null) {
-        releaseDragCapture(dragRef.current)
-        dragRef.current = null
-      }
+      if (dragRef.current !== null) { releaseDragCapture(dragRef.current); dragRef.current = null }
+      for (const timer of timers) window.clearTimeout(timer)
+      timers.clear()
+      cancelAnimations(dialog); cancelAnimations(backdrop)
       unlockBodyScroll()
     }
   }, [detachDragListeners])
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        if (event.defaultPrevented) return
-        event.preventDefault()
-        requestClose()
-        return
-      }
-      if (event.key !== 'Tab' || closingRef.current) return
-      if (document.activeElement?.closest('[role="menu"]') !== null) return
-      const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])') ?? []).filter(control => control.getAttribute('aria-hidden') !== 'true')
-      const first = controls[0]
-      const last = controls.at(-1)
-      if (first === undefined || last === undefined) {
-        event.preventDefault()
-        return
-      }
-      const active = document.activeElement
-      if (event.shiftKey && (active === first || !dialogRef.current?.contains(active))) {
-        event.preventDefault(); last.focus()
-      } else if (!event.shiftKey && (active === last || !dialogRef.current?.contains(active))) {
-        event.preventDefault(); first.focus()
-      }
+  const handleDialogKeyEvent = useCallback((
+    event: ComposableKeyEvent & { key: string; shiftKey: boolean; defaultPrevented: boolean; preventDefault(): void; stopPropagation(): void },
+    stopForModalStack: boolean,
+  ): void => {
+    if (!isTopDialogLayer(layerToken) || !isTopModalInDocument(dialogRef.current)) return
+    if (event.defaultPrevented || isImeComposing(event) || document.querySelector(OPEN_MENU_SELECTOR) !== null) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      if (stopForModalStack) event.stopPropagation()
+      requestClose()
+      return
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [requestClose])
+    if (event.key !== 'Tab' || closingRef.current) return
+    if (stopForModalStack) event.stopPropagation()
+    const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR) ?? [])
+      .filter(control => control.tabIndex >= 0 && canReceiveFocus(control))
+    const first = controls[0]
+    const last = controls.at(-1)
+    if (first === undefined || last === undefined) {
+      event.preventDefault()
+      dialogRef.current?.focus({ preventScroll: true })
+      return
+    }
+    const active = document.activeElement
+    if (event.shiftKey && (active === first || !dialogRef.current?.contains(active))) { event.preventDefault(); last.focus() }
+    else if (!event.shiftKey && (active === last || !dialogRef.current?.contains(active))) { event.preventDefault(); first.focus() }
+  }, [layerToken, requestClose])
+
+  useEffect(() => {
+    const onDocumentCaptureKey = (event: KeyboardEvent): void => {
+      if (event.target === document.body || event.target === document.documentElement) handleDialogKeyEvent(event, true)
+    }
+    const onWindowKey = (event: KeyboardEvent): void => { handleDialogKeyEvent(event, false) }
+    document.addEventListener('keydown', onDocumentCaptureKey, true)
+    window.addEventListener('keydown', onWindowKey)
+    return () => {
+      document.removeEventListener('keydown', onDocumentCaptureKey, true)
+      window.removeEventListener('keydown', onWindowKey)
+    }
+  }, [handleDialogKeyEvent])
 
   const interceptCloseControl = (event: ReactMouseEvent<HTMLElement>): void => {
     const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-dialog-close]') : null
@@ -374,12 +442,17 @@ export function MnemonDialog(props: MnemonDialogProps): JSX.Element | null {
     requestClose()
   }
 
+  const handleBackdropPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.target !== event.currentTarget || event.isPrimary === false || (event.button !== undefined && event.button !== 0)) return
+    if (isTopDialogLayer(layerToken) && isTopModalInDocument(dialogRef.current) && document.querySelector(OPEN_MENU_SELECTOR) === null) requestClose()
+  }
+
   if (typeof document === 'undefined') return null
   return createPortal(
     <div className={css.modalPortal} data-mnemon-dialog-portal="">
       <div className={appearanceClass(appearanceClass(css.modalTheme, css.shell), sidebarCss.shell)}>
-        <div ref={backdropRef} className={appearanceClass(css.modalBackdrop, sidebarCss.modalBackdrop)} onPointerDown={event => { if (event.target === event.currentTarget) requestClose() }}>
-          <section ref={dialogRef} className={appearanceClass(appearanceClass(css.modal, sidebarCss.modal), props.wide === true ? appearanceClass(css.modalWide, sidebarCss.modalWide) : undefined)} role="dialog" aria-modal="true" aria-busy={props.contentReady === false || props.busy === true ? true : undefined} aria-labelledby={titleId} aria-describedby={props.description === undefined ? undefined : descriptionId} onClickCapture={interceptCloseControl}>
+        <div ref={backdropRef} className={appearanceClass(css.modalBackdrop, sidebarCss.modalBackdrop)} onPointerDown={handleBackdropPointerDown}>
+          <section ref={dialogRef} tabIndex={-1} className={appearanceClass(appearanceClass(css.modal, sidebarCss.modal), props.wide === true ? appearanceClass(css.modalWide, sidebarCss.modalWide) : undefined)} role="dialog" aria-modal="true" aria-busy={props.contentReady === false || props.busy === true ? true : undefined} aria-labelledby={titleId} aria-describedby={props.description === undefined ? undefined : descriptionId} onKeyDown={(e: ReactKeyboardEvent<HTMLElement>) => handleDialogKeyEvent(e, true)} onClickCapture={interceptCloseControl}>
             <div className={css.modalDragHandle} data-dialog-drag-handle="" aria-hidden="true" onPointerDown={beginDrag} onLostPointerCapture={event => { if (dragRef.current?.pointerId === event.pointerId) resetDrag() }}><span /></div>
             <header><div><h2 id={titleId}>{props.title}</h2>{props.description !== undefined && <p id={descriptionId}>{props.description}</p>}</div><MnemonTooltip label={props.closeLabel} side="bottom" align="end"><button ref={closeButtonRef} type="button" className={css.iconButton} disabled={props.busy} onClick={requestClose} aria-label={props.closeLabel}><IconCloseOutlineRegular size={16} /></button></MnemonTooltip></header>
             <div className={css.modalBody}>{props.children}</div>

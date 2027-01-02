@@ -1,58 +1,70 @@
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import { Button, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MnemonSyncGitHubRepository, MnemonSyncGitHubStatus } from '../host/protocol.ts'
+import { useBusyAction } from './async-guard.ts'
 import { message } from './page-kit.tsx'
 import css from './MnemonSettingsCard.module.css'
 import { failureText, reasonOf } from './sync-view.ts'
 import type { RepositoryEditorProps } from './sync-repository-editor.ts'
 import { RepositoryPicker } from './MnemonSyncRepositoryPicker.tsx'
 
+type GitHubBusyKey = 'start' | 'cancel' | 'signout' | 'choose' | 'create'
+
 export function GitHubConnect(props: RepositoryEditorProps & { github: MnemonSyncGitHubStatus }): JSX.Element {
   const { client, github, disabled, cancellable, t, onGitHub, onReadGitHub, onCancel, onConnected } = props
-  const [busy, setBusy] = useState<'start' | 'cancel' | 'signout' | 'choose' | 'create' | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [pollTick, setPollTick] = useState(0)
   const [pollMs, setPollMs] = useState(5_000)
+  const lock = useBusyAction<GitHubBusyKey>()
+  const { busy, mounted } = lock
   const flow = github.flow
   const signedIn = github.signedIn
+  const flowKey = `${flow?.userCode ?? ''}\0${String(signedIn)}`
+  const prevFlowRef = useRef(flowKey)
 
-  const start = async (): Promise<void> => {
-    if (busy !== null) return
-    setBusy('start'); setFailed(null); setCopied(false)
-    try {
-      const next = await client.githubStart()
-      onGitHub(next)
-      setPollMs(next.flow?.intervalMs ?? 5_000)
-      setPollTick(0)
-    } catch (reason) {
-      setFailed(t('config.syncGitHubFailed', { error: message(reason) }))
-    } finally { setBusy(null) }
-  }
+  useEffect(() => {
+    if (prevFlowRef.current === flowKey) return
+    prevFlowRef.current = flowKey
+    setCopied(false)
+  }, [flowKey])
 
-  const cancel = async (): Promise<void> => {
-    if (busy !== null) return
-    setBusy('cancel'); setFailed(null)
+  const act = async (
+    key: GitHubBusyKey,
+    task: (current: () => boolean) => Promise<void>,
+    formatError: (reason: unknown) => string = message,
+  ): Promise<boolean> => (await lock.run(key, async current => {
+    setFailed(null)
     try {
-      onGitHub(await client.githubCancel())
+      await task(current)
+      return true
     } catch (reason) {
-      setFailed(message(reason))
-    } finally { setBusy(null) }
-  }
+      if (current()) setFailed(formatError(reason))
+      return false
+    }
+  })) === true
 
-  const signOut = async (): Promise<void> => {
-    if (busy !== null) return
-    setBusy('signout'); setFailed(null)
-    try {
-      onGitHub(await client.githubSignOut())
-    } catch (reason) {
-      setFailed(message(reason))
-    } finally { setBusy(null) }
-  }
+  const start = (): Promise<boolean> => act('start', async current => {
+    setCopied(false)
+    const next = await client.githubStart()
+    if (!current()) return
+    onGitHub(next)
+    setPollMs(next.flow?.intervalMs ?? 5_000)
+    setPollTick(0)
+  }, reason => t('config.syncGitHubFailed', { error: message(reason) }))
+
+  const cancel = (): Promise<boolean> => act('cancel', async current => {
+    const next = await client.githubCancel()
+    if (current()) onGitHub(next)
+  })
+
+  const signOut = (): Promise<boolean> => act('signout', async current => {
+    const next = await client.githubSignOut()
+    if (current()) onGitHub(next)
+  })
 
   const signInAgain = async (): Promise<void> => {
-    await signOut()
-    await start()
+    if (await signOut() && mounted.current) await start()
   }
 
   const copyAndOpen = async (): Promise<void> => {
@@ -60,7 +72,9 @@ export function GitHubConnect(props: RepositoryEditorProps & { github: MnemonSyn
     const copying = writeClipboard(flow.userCode).catch(() => false)
     const opened = window.open(flow.verificationUri, '_blank')
     if (opened !== null) opened.opener = null
-    setCopied(await copying)
+    const didCopy = await copying
+    if (!mounted.current) return
+    setCopied(didCopy)
     if (opened === null) setFailed(t('config.syncGitHubOpenBlocked', { url: flow.verificationUri }))
   }
 
@@ -71,7 +85,7 @@ export function GitHubConnect(props: RepositoryEditorProps & { github: MnemonSyn
       void (async (): Promise<void> => {
         try {
           const answer = await client.githubPoll()
-          if (!active) return
+          if (!active || !mounted.current) return
           setFailed(null)
           if (answer.status === 'pending') {
             if (answer.intervalMs !== undefined) setPollMs(answer.intervalMs)
@@ -79,37 +93,31 @@ export function GitHubConnect(props: RepositoryEditorProps & { github: MnemonSyn
             return
           }
           await onReadGitHub()
-          if (!active) return
+          if (!active || !mounted.current) return
           if (answer.status === 'expired') setFailed(t('config.syncGitHubExpired'))
           else if (answer.status === 'denied') setFailed(t('config.syncGitHubDenied'))
           else if (answer.status === 'error') setFailed(t('config.syncGitHubFailed', { error: answer.message ?? '' }))
         } catch (reason) {
-          if (active) { setFailed(message(reason)); setPollTick(current => current + 1) }
+          if (active && mounted.current) { setFailed(message(reason)); setPollTick(current => current + 1) }
         }
       })()
     }, Math.max(pollMs, 1_000))
     return () => { active = false; clearTimeout(timer) }
-  }, [client, flow?.userCode, signedIn, pollMs, pollTick, onReadGitHub, t])
+  }, [client, flow?.userCode, mounted, onReadGitHub, pollMs, pollTick, signedIn, t])
 
   const choose = async (repository: MnemonSyncGitHubRepository): Promise<void> => {
-    setBusy('choose'); setFailed(null)
-    try {
+    await act('choose', async current => {
       await client.configureSync({ repoUrl: repository.url, token: null })
-      await onConnected()
-    } catch (reason) {
-      setFailed(message(reason))
-    } finally { setBusy(null) }
+      if (current()) await onConnected()
+    })
   }
 
   const create = async (name: string): Promise<void> => {
-    setBusy('create'); setFailed(null)
-    try {
+    await act('create', async current => {
       const created = await client.githubCreateRepository(name, true)
       await client.configureSync({ repoUrl: created.url, token: null })
-      await onConnected()
-    } catch (reason) {
-      setFailed(failureText(t, reasonOf(reason), message(reason), ''))
-    } finally { setBusy(null) }
+      if (current()) await onConnected()
+    }, reason => failureText(t, reasonOf(reason), message(reason), ''))
   }
 
   return <>

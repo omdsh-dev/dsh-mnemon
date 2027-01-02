@@ -1,5 +1,8 @@
 import { memo, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type JSX } from 'react'
-import { Button, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useMountedRef } from './async-guard.ts'
+import { handleInputKeyDown } from './ime.ts'
+import { MnemonTooltip } from './tooltip.tsx'
 import { isDefaultSourceInstance, type ClientConnectionHandle, type ClientSettingsScope, type ClientSettingsSnapshot, type Config, type StatusView } from "../host/protocol.ts"
 import { MnemonClient } from './api.ts'
 import { dispatchMnemonAnchor } from './anchor.ts'
@@ -148,9 +151,12 @@ function runtimePlaceNote(destination: SaveDestination, content: string, usage: 
 
 const EMPTY_DESTINATIONS: ReadonlyArray<FieldOption<SaveDestination>> = Object.freeze([])
 
+type BackgroundSaveState = 'idle' | 'pending' | 'done' | 'error'
+
 interface MnemonSaveDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  onBackgroundStateChange?: (state: BackgroundSaveState) => void
   messageId: string
   sessionId?: string
   connection: ClientConnectionHandle
@@ -158,7 +164,7 @@ interface MnemonSaveDialogProps {
   t: Translate
 }
 
-function MnemonSaveDialog({ open, onOpenChange, messageId, sessionId, connection, settingsScope, t }: MnemonSaveDialogProps): JSX.Element {
+function MnemonSaveDialog({ open, onOpenChange, onBackgroundStateChange, messageId, sessionId, connection, settingsScope, t }: MnemonSaveDialogProps): JSX.Element {
   const subscribeSettings = useCallback((listener: () => void) => open ? settingsScope.subscribe(listener) : () => {}, [open, settingsScope])
   const getSettingsSnapshot = useCallback(() => settingsScope.getSnapshot(), [settingsScope])
   const settingsSnapshot = useSyncExternalStore(subscribeSettings, getSettingsSnapshot, getSettingsSnapshot)
@@ -183,16 +189,28 @@ function MnemonSaveDialog({ open, onOpenChange, messageId, sessionId, connection
     requestVersionRef.current += 1
   }
   openRef.current = open
-  const inFlightRef = useRef<{ content: string; destination: SaveDestination; startedAt: number } | undefined>(undefined)
-  const unseenRef = useRef<SaveOutcome | undefined>(undefined)
+  const mountedRef = useMountedRef()
+  const targetKey = `${sessionId ?? ''}\u0000${messageId}`
+  const targetKeyRef = useRef(targetKey)
+  targetKeyRef.current = targetKey
+  const inFlightRef = useRef<{ targetKey: string; content: string; destination: SaveDestination; startedAt: number } | undefined>(undefined)
+  const unseenRef = useRef<{ targetKey: string; outcome: SaveOutcome } | undefined>(undefined)
 
   const closePanel = (): void => {
     requestVersionRef.current += 1
     openRef.current = false
+    if (inFlightRef.current?.targetKey === targetKey) onBackgroundStateChange?.('pending')
     onOpenChange(false)
   }
 
   useEffect(() => {
+    if (inFlightRef.current !== undefined && inFlightRef.current.targetKey !== targetKey) {
+      inFlightRef.current = undefined
+    }
+    if (unseenRef.current !== undefined && unseenRef.current.targetKey !== targetKey) {
+      unseenRef.current = undefined
+      onBackgroundStateChange?.('idle')
+    }
     if (!open) {
       setWriteEnabled(undefined)
       setTaskAgent(undefined)
@@ -201,17 +219,19 @@ function MnemonSaveDialog({ open, onOpenChange, messageId, sessionId, connection
       setCandidate(undefined)
       setTruncated(false)
       setMissing(false)
-      setSubmitting(inFlightRef.current !== undefined)
+      setSubmitting(inFlightRef.current?.targetKey === targetKey)
       setOutcome(null)
       setUsage(undefined)
       return
     }
     const requestVersion = ++requestVersionRef.current
     let alive = true
-    setSubmitting(inFlightRef.current !== undefined)
-    const unseen = unseenRef.current
+    const activeInFlight = inFlightRef.current?.targetKey === targetKey ? inFlightRef.current : undefined
+    setSubmitting(activeInFlight !== undefined)
+    const unseen = unseenRef.current?.targetKey === targetKey ? unseenRef.current.outcome : undefined
     unseenRef.current = undefined
-    const restored = unseen ?? inFlightRef.current
+    onBackgroundStateChange?.(activeInFlight !== undefined ? 'pending' : 'idle')
+    const restored = unseen ?? activeInFlight
     if (restored !== undefined) setChosen(restored.destination)
     if (unseen !== undefined) setOutcome(unseen)
     const client = new MnemonClient(connection, sessionId)
@@ -239,7 +259,7 @@ function MnemonSaveDialog({ open, onOpenChange, messageId, sessionId, connection
         else setMissing(true)
       })
     return () => { alive = false }
-  }, [open, connection, sessionId, messageId, managementWritable])
+  }, [open, connection, sessionId, messageId, targetKey, managementWritable, onBackgroundStateChange])
 
   const content = candidate?.trim() ?? ''
   const options = open ? saveDestinations(status, taskAgent, t) : EMPTY_DESTINATIONS
@@ -283,7 +303,8 @@ function MnemonSaveDialog({ open, onOpenChange, messageId, sessionId, connection
   const submit = (): void => {
     if (!canSubmit || inFlightRef.current !== undefined) return
     const target = destination
-    inFlightRef.current = { content, destination: target, startedAt: Date.now() }
+    const currentTargetKey = targetKey
+    inFlightRef.current = { targetKey: currentTargetKey, content, destination: target, startedAt: Date.now() }
     setElapsedSeconds(0)
     setSubmitting(true)
     setOutcome(null)
@@ -295,12 +316,17 @@ function MnemonSaveDialog({ open, onOpenChange, messageId, sessionId, connection
       .then(result => ({ content, destination: target, ...result, ...embeddingManagement(settingsScope.getSnapshot()) }),
         (reason: unknown) => ({ content, destination: target, error: message(reason) }))
       .then((result: SaveOutcome) => {
-        inFlightRef.current = undefined
+        if (inFlightRef.current?.targetKey === currentTargetKey) {
+          inFlightRef.current = undefined
+        }
+        if (!mountedRef.current || targetKeyRef.current !== currentTargetKey) return
         if (openRef.current) {
+          onBackgroundStateChange?.('idle')
           setOutcome(result)
           setSubmitting(false)
         } else {
-          unseenRef.current = result
+          unseenRef.current = { targetKey: currentTargetKey, outcome: result }
+          onBackgroundStateChange?.(result.error !== undefined ? 'error' : 'done')
         }
         if (isRuntimePlace(target) && result.error === undefined) setUsage(undefined)
       })
@@ -346,7 +372,8 @@ function MnemonSaveDialog({ open, onOpenChange, messageId, sessionId, connection
             <label htmlFor={candidateId}>{t('saveAction.candidate')}</label>
             {writeEnabled === true && !direct && taskAgent !== undefined && usable.length > 0 && <TaskAgentTag available={taskAgent && selected?.disabled !== true} t={t} />}
           </div>
-          <textarea id={candidateId} rows={12} value={candidate} onChange={event => setCandidate(event.target.value)} autoFocus />
+          <textarea id={candidateId} rows={12} value={candidate} onChange={event => setCandidate(event.target.value)}
+            onKeyDown={event => handleInputKeyDown(event, { multiline: true, ...(canSubmit ? { onEnter: submit } : {}) })} autoFocus />
           {truncated && <small className={css.truncated}>{t('saveAction.truncated', { limit: PREVIEW_LIMIT })}</small>}
           {writeEnabled === true && (
             <SelectField
@@ -382,8 +409,13 @@ export const MnemonSaveAction = memo(function MnemonSaveAction({ messageId, sess
   useSyncExternalStore(subscribeLocale, getLocale, getLocale)
   const [open, setOpen] = useState(false)
   const [dialogMounted, setDialogMounted] = useState(false)
+  const [backgroundState, setBackgroundState] = useState<BackgroundSaveState>('idle')
   const openRef = useRef(false)
   openRef.current = open
+
+  useEffect(() => {
+    setBackgroundState('idle')
+  }, [messageId, sessionId])
 
   const setPanelOpen = useCallback((next: boolean): void => {
     openRef.current = next
@@ -393,22 +425,24 @@ export const MnemonSaveAction = memo(function MnemonSaveAction({ messageId, sess
 
   return (
     <div className={css.wrap}>
-      <Tooltip label={t('saveAction.tooltip')} side="bottom" disabled={open}>
+      <MnemonTooltip label={t('saveAction.tooltip')} side="bottom" disabled={open}>
         <button
           type="button"
           className={css.button}
           aria-label={t('saveAction.button')}
           aria-haspopup="dialog"
           aria-expanded={open}
+          data-status={!open && backgroundState !== 'idle' ? backgroundState : undefined}
           onClick={() => setPanelOpen(!openRef.current)}
         >
           <span className={css.icon}><MemoryIcon size={16} /></span>
         </button>
-      </Tooltip>
+      </MnemonTooltip>
       {dialogMounted && (
         <MnemonSaveDialog
           open={open}
           onOpenChange={setPanelOpen}
+          onBackgroundStateChange={setBackgroundState}
           messageId={messageId}
           {...(sessionId === undefined ? {} : { sessionId })}
           connection={connection}

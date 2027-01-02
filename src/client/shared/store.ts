@@ -42,6 +42,12 @@ export class ChangeSignal extends ExternalStore<number> {
       this.setSnapshot(this.snapshot + 1)
     }, this.settleMs)
   }
+
+  readonly cancel = (): void => {
+    if (this.pending === undefined) return
+    clearTimeout(this.pending)
+    this.pending = undefined
+  }
 }
 
 function isDocumentVisible(): boolean {

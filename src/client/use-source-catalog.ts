@@ -4,6 +4,7 @@ import type { MnemonClient } from './api.ts'
 import type { MnemonSourceManagementClient } from './dsh-context.ts'
 import { message } from './page-kit.tsx'
 import type { MemorySourcePageEntry } from './source-pages.tsx'
+import { configEqual } from './view-store.ts'
 
 const TASK_ASSISTANCE_OPERATIONS: ReadonlySet<string> = new Set([
   'agent-search',
@@ -53,6 +54,20 @@ function sameSourceSignature(left: SourceSignature, right: SourceSignature): boo
     && left.label === right.label
     && left.description === right.description
     && left.extraJson === right.extraJson
+}
+
+function sameSourceCatalog(left: MemorySourceManagementCatalog, right: MemorySourceManagementCatalog): boolean {
+  if (left === right) return true
+  if (left.generationId !== right.generationId || left.sources.length !== right.sources.length) return false
+  if (!configEqual(left.diagnostics, right.diagnostics)) return false
+  for (let index = 0; index < left.sources.length; index += 1) {
+    const leftSource = left.sources[index]!
+    const rightSource = right.sources[index]!
+    if (leftSource.sourceInstanceKey !== rightSource.sourceInstanceKey) return false
+    if (!sameSourceSignature(captureSourceSignature(leftSource), captureSourceSignature(rightSource))) return false
+    if (!configEqual(leftSource.hints, rightSource.hints)) return false
+  }
+  return true
 }
 
 const EMPTY_SOURCE_INSTANCES: MemorySourceManagementInstance[] = []
@@ -145,7 +160,12 @@ export function useSourceCatalog(
     if (!active) return
     let pending = true
     void client.sourceManagementCatalog().then(value => {
-      if (pending) setSourceCatalogState({ contextKey: scopeContextKey, value, error: null })
+      if (!pending) return
+      setSourceCatalogState(previous => (
+        previous.contextKey === scopeContextKey && previous.error === null && previous.value !== null && sameSourceCatalog(previous.value, value)
+          ? previous
+          : { contextKey: scopeContextKey, value, error: null }
+      ))
     }).catch(reason => {
       if (pending) setSourceCatalogState({ contextKey: scopeContextKey, value: null, error: message(reason) })
     })
