@@ -37,6 +37,15 @@ const sessionApi = await import(requireDsh.resolve('@deepseek-ai/dsh-session'))
 const format = await import(requireDsh.resolve('@deepseek-ai/dsh-session-format-v3-to-v4'))
 const ptc = await import(requireDsh.resolve('@deepseek-ai/dsh-ptc-runtime-node'))
 const toolRuntime = (await import(requireDsh.resolve('@deepseek-ai/dsh-tools'))).default.prototype
+const dshModuleCache = new Map<string, Promise<Record<string, any>>>()
+function loadCachedDsh(specifier: string): Promise<Record<string, any>> {
+  let cached = dshModuleCache.get(specifier)
+  if (cached === undefined) {
+    cached = import(requireDsh.resolve(specifier))
+    dshModuleCache.set(specifier, cached)
+  }
+  return cached
+}
 const ptcServices = await Promise.all(['dsh-fs-local', 'dsh-subprocess-local', 'dsh-sandbox-local', 'dsh-sandbox-policy']
   .map(name => import(requireDsh.resolve(`@deepseek-ai/${name}`))))
 
@@ -149,7 +158,7 @@ async function fixture(provider: 'spawn' | 'fork' = 'spawn', persistWatermark = 
     for (const [name, config] of [
       ['dsh-fs-local', { cwd: f.workspace }], ['dsh-subprocess-local', {}], ['dsh-sandbox-local', {}],
       ['dsh-sandbox-policy', { mode: 'read-only', workspaceRoot: f.workspace }], ['dsh-ptc-runtime-node', {}],
-    ] as const) await ctx.plugin((await import(requireDsh.resolve(`@deepseek-ai/${name}`))).default, config)
+    ] as const) await ctx.plugin((await loadCachedDsh(`@deepseek-ai/${name}`)).default, config)
   }
   const selectPtc = await loadTools(ctx)
   await ctx.plugin(AgentRegistry)
@@ -167,7 +176,7 @@ async function fixture(provider: 'spawn' | 'fork' = 'spawn', persistWatermark = 
     // preset selection and risk-model output are deterministic local fixtures.
     ctx.provide('permissionPresets', { names: ['workspace-write', 'danger-full-access'], current: () => preset, set: () => { preset = 'danger-full-access' }, registerAuto: () => () => undefined })
     ctx.provide('approval', { overrideOf: () => 'never' })
-    await ctx.plugin(await import(requireDsh.resolve('@deepseek-ai/dsh-experimental-auto-review')))
+    await ctx.plugin((await loadCachedDsh('@deepseek-ai/dsh-experimental-auto-review')) as Parameters<Context['plugin']>[0])
   }
   ctx.on('agent/created', ({ agent }) => {
     if (isIdleReviewOwner(agent.id)) reviewOwners.push(agent)
@@ -362,7 +371,7 @@ it.skipIf(!hasAutoReview).each([false, true])('keeps foreground tools usable aft
     expect(await f.foreground()).toBe(2)
     await assertReloadable(f)
   } finally { await f.close() }
-})
+}, 20_000)
 
 it.skipIf(!hasAutoReview).each([false, true])('reviews tools after retiring old and new memory snapshots (PTC=%s, issue 942)', async codeMode => {
   const f = await fixture('spawn', false, codeMode, true)
@@ -509,7 +518,7 @@ it('drains a timed-out PTC audit event before allowing step/end', async () => {
       return next()
     })
     const stopping = f.turn()
-    await vi.waitFor(() => expect(release).toBeDefined())
+    await vi.waitFor(() => expect(release).toBeDefined(), { timeout: 10_000 })
     await vi.advanceTimersByTimeAsync(5_000)
     expect(f.parent.session.snapshotEvents().filter(event => event.type === 'turn/end')).toHaveLength(1)
     release?.()

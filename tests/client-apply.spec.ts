@@ -282,34 +282,52 @@ describe('Mnemon Web client composition', () => {
     expect(slots.some(options => options.name === 'conversation.view')).toBe(true)
   })
 
-  it('keeps the default Sidebar available when settings cannot be loaded', { timeout: 20_000 }, async () => {
-    const { slots, scope, workspaceStops } = workspaceContext({}, async () => { throw new Error('offline') })
-    await vi.waitFor(() => expect(scope.getSnapshot().status).toBe('unavailable'), { timeout: 10_000 })
-    expect(workspaceStops).toHaveLength(1)
-    expect(slots.some(options => options.name === 'shell.overlay')).toBe(true)
+  it('keeps the default Sidebar available when settings cannot be loaded', async () => {
+    vi.useFakeTimers()
+    try {
+      const { slots, scope, workspaceStops } = workspaceContext({}, async () => { throw new Error('offline') })
+      await vi.runAllTimersAsync()
+      expect(scope.getSnapshot().status).toBe('unavailable')
+      expect(workspaceStops).toHaveLength(1)
+      expect(slots.some(options => options.name === 'shell.overlay')).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('recovers from a transient settings failure without a reload', async () => {
-    let attempts = 0
-    const { scope } = workspaceContext({}, async () => {
-      attempts += 1
-      if (attempts === 1) throw new Error('offline')
-      return { tabEnabled: true }
-    })
-    await vi.waitFor(() => expect(scope.getSnapshot().status).toBe('ready'), { timeout: 10_000 })
-    expect(attempts).toBeGreaterThan(1)
-    expect(scope.getSnapshot().value).toEqual({ tabEnabled: true })
+    vi.useFakeTimers()
+    try {
+      let attempts = 0
+      const { scope } = workspaceContext({}, async () => {
+        attempts += 1
+        if (attempts === 1) throw new Error('offline')
+        return { tabEnabled: true }
+      })
+      await vi.runAllTimersAsync()
+      expect(scope.getSnapshot().status).toBe('ready')
+      expect(attempts).toBeGreaterThan(1)
+      expect(scope.getSnapshot().value).toEqual({ tabEnabled: true })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
-  it('offers retry so a page can read again after settling unavailable', { timeout: 20_000 }, async () => {
-    let offline = true
-    const { scope } = workspaceContext({}, async () => {
-      if (offline) throw new Error('offline')
-      return { tabEnabled: true }
-    })
-    await vi.waitFor(() => expect(scope.getSnapshot().status).toBe('unavailable'), { timeout: 10_000 })
-    offline = false
-    await scope.retry?.()
-    expect(scope.getSnapshot().status).toBe('ready')
+  it('offers retry so a page can read again after settling unavailable', async () => {
+    vi.useFakeTimers()
+    try {
+      let offline = true
+      const { scope } = workspaceContext({}, async () => {
+        if (offline) throw new Error('offline')
+        return { tabEnabled: true }
+      })
+      await vi.runAllTimersAsync()
+      expect(scope.getSnapshot().status).toBe('unavailable')
+      offline = false
+      await scope.retry?.()
+      expect(scope.getSnapshot().status).toBe('ready')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

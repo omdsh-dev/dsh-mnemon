@@ -9,6 +9,8 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { assertReleasedEventPayload } from '@deepseek-ai/dsh-session-format-v0-to-v1'
 import { BlockAssembler, assistantStreamFirstTokenTime, expandAssistantStream, isTokenDelta } from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it } from 'vitest'
+// @ts-expect-error ESM CLI entrypoint ships without a declaration file.
+import { runCli } from '../bin/repair-legacy-session.mjs'
 
 const command = resolve('bin/repair-legacy-session.mjs')
 const fixture = await readFile(new URL('./fixtures/issue-223-legacy-v0.jsonl', import.meta.url), 'utf8')
@@ -28,6 +30,7 @@ async function directory() {
   return root
 }
 function cli(...args: string[]) { return spawnSync(process.execPath, [command, ...args], { encoding: 'utf8' }) }
+function cliInProcess(...args: string[]) { return runCli(args) }
 function compressFrames(text: string) { return Buffer.concat(text.match(/[^\n]+\n/g)!.map(line => zstdCompressSync(line, { params: { [constants.ZSTD_c_checksumFlag]: 1 } }))) }
 function decompressFrames(data: Buffer) {
   const chunks: Buffer[] = []
@@ -109,10 +112,10 @@ describe('legacy Session copy repair', () => {
     const input = join(root, 'broken-session')
     const output = join(root, 'recovered-session')
     await writeFile(input, original)
-    const preview = cli('--input', input)
+    const preview = (await cliInProcess('--input', input))
     expect(preview.status, preview.stderr).toBe(0)
     expect(JSON.parse(preview.stdout)).toMatchObject({ mode: 'preview', format: 4, recoveredIdleProbeEvents: 2, originalPreserved: true })
-    const result = cli('--input', input, '--output', output)
+    const result = (await cliInProcess('--input', input, '--output', output))
     expect(result.status, result.stderr).toBe(0)
     expect(await readFile(input)).toEqual(original)
     const bytes = await readFile(output)
@@ -132,7 +135,7 @@ describe('legacy Session copy repair', () => {
       .toEqual(before.filter(row => row.type === 'user/message').map(row => row.data))
     // Already recovered data remains byte-identical, including compression.
     const copy = join(root, 'second-copy')
-    expect(cli('--input', output, '--output', copy).status).toBe(0)
+    expect((await cliInProcess('--input', output, '--output', copy)).status).toBe(0)
     expect(await readFile(copy)).toEqual(bytes)
   })
 
@@ -145,7 +148,7 @@ describe('legacy Session copy repair', () => {
     const input = join(root, 'denied-session')
     const output = join(root, 'recovered-session')
     await writeFile(input, serializeRows(rows))
-    const result = cli('--input', input, '--output', output)
+    const result = (await cliInProcess('--input', input, '--output', output))
     expect(result.status, result.stderr).toBe(0)
     const restored = await publishedLoad(join(root, 'after'), await readFile(output, 'utf8'))
     expect(restored.events.find(event => event.seq === end.seq)?.data).toEqual({ originalType: end.type, originalData: end.data })
@@ -164,7 +167,7 @@ describe('legacy Session copy repair', () => {
     const input = join(root, 'out-of-step')
     const output = join(root, 'recovered')
     await writeFile(input, original)
-    const result = cli('--input', input, '--output', output)
+    const result = (await cliInProcess('--input', input, '--output', output))
     expect(result.status, result.stderr).toBe(0)
     expect(JSON.parse(result.stdout).recoveredIdleProbeEvents).toBe(2)
     expect(await readFile(input)).toEqual(original)
@@ -192,7 +195,7 @@ describe('legacy Session copy repair', () => {
     const input = join(root, 'in-step')
     const output = join(root, 'unchanged')
     await writeFile(input, text)
-    const result = cli('--input', input, '--output', output)
+    const result = (await cliInProcess('--input', input, '--output', output))
     expect(result.status, result.stderr).toBe(0)
     expect(JSON.parse(result.stdout).recoveredIdleProbeEvents).toBe(0)
     expect(await readFile(output, 'utf8')).toBe(text)
@@ -217,7 +220,7 @@ describe('legacy Session copy repair', () => {
       const input = join(root, 'broken-session')
       const output = join(root, 'must-not-exist')
       await writeFile(input, text)
-      expect(cli('--input', input, '--output', output).status).toBe(1)
+      expect((await cliInProcess('--input', input, '--output', output)).status).toBe(1)
       expect(await readFile(input, 'utf8')).toBe(text)
       await expect(readFile(output)).rejects.toThrow('ENOENT')
     },
@@ -248,7 +251,7 @@ describe('legacy Session copy repair', () => {
     const input = join(root, 'input')
     const output = join(root, 'output')
     await writeFile(input, text)
-    const result = cli('--input', input, '--output', output)
+    const result = (await cliInProcess('--input', input, '--output', output))
     expect(result.status).toBe(0)
     expect(JSON.parse(result.stdout)).toMatchObject({ recoveredToolIdentityChains: 1, blockers: [] })
     const after = await readFile(output, 'utf8')
@@ -258,7 +261,7 @@ describe('legacy Session copy repair', () => {
     const deltas = expandAssistantStream((restored.data as any).stream).filter(value => value.chunk.type === 'tool-call-delta')
     expect(deltas.map(value => (value.chunk as any).id)).toEqual(variant === 'early-placeholder' ? ['', ...Array(3).fill('provider-existing-id-251')] : Array(3).fill('provider-existing-id-251'))
     expect(await readFile(input, 'utf8')).toBe(text)
-    expect(JSON.parse(cli('--input', output).stdout).recoveredToolIdentityChains).toBe(0)
+    expect(JSON.parse((await cliInProcess('--input', output)).stdout).recoveredToolIdentityChains).toBe(0)
   })
 
   it.each([...
@@ -309,7 +312,7 @@ describe('legacy Session copy repair', () => {
     const output = join(root, 'output')
     const original = compression === 'none' ? Buffer.from(text) : compressFrames(text)
     await writeFile(input, original)
-    const result = cli('--input', input, '--output', output)
+    const result = (await cliInProcess('--input', input, '--output', output))
     if (conflictingOther) {
       expect(result.status).toBe(1)
       expect(JSON.parse(result.stdout)).toMatchObject({ recoveredToolIdentityChains: 0, mode: 'refused', outputSha256: null })
@@ -356,7 +359,7 @@ describe('legacy Session copy repair', () => {
     const input = join(root, 'input')
     const output = join(root, 'output')
     await writeFile(input, text)
-    const result = cli('--input', input, '--output', output)
+    const result = (await cliInProcess('--input', input, '--output', output))
     expect(result.status).toBe(0)
     expect(JSON.parse(result.stdout).recoveredToolIdentityChains).toBe(1)
     const after = await readFile(output, 'utf8')
@@ -375,10 +378,10 @@ describe('legacy Session copy repair', () => {
     const input = join(root, 'input')
     const output = join(root, 'output')
     await writeFile(input, text)
-    expect(cli('--input', input, '--output', output).status).toBe(0)
+    expect((await cliInProcess('--input', input, '--output', output)).status).toBe(0)
     expect(await readFile(output, 'utf8')).toBe(expected)
     expect(await readFile(input, 'utf8')).toBe(text)
-    expect(cli('--input', input, '--output', output).status).toBe(1)
+    expect((await cliInProcess('--input', input, '--output', output)).status).toBe(1)
     expect(await readFile(output, 'utf8')).toBe(expected)
   })
 
@@ -395,7 +398,7 @@ describe('legacy Session copy repair', () => {
       serializeRows(rows).replace('"field":"placeholder"', '"field":0,"field":"placeholder"'),
     ]) {
       await writeFile(input, text)
-      const result = cli('--input', input, '--output', join(root, 'output'))
+      const result = (await cliInProcess('--input', input, '--output', join(root, 'output')))
       expect(result.status).toBe(1)
       expect(result.stderr).toContain('Duplicate JSON property')
       expect(await readFile(input, 'utf8')).toBe(text)
@@ -452,7 +455,7 @@ describe('legacy Session copy repair', () => {
     const text = serializeRows(rows)
     const input = join(root, 'input')
     await writeFile(input, text)
-    const report = cli('--input', input, '--output', join(root, 'output'))
+    const report = (await cliInProcess('--input', input, '--output', join(root, 'output')))
     expect(report.status).toBe(1)
     expect(JSON.parse(report.stdout)).toMatchObject({ mode: 'refused', recoveredToolIdentityChains: 0, recoveredToolIdentityFields: 0, outputSha256: null })
     expect(JSON.parse(report.stdout).toolIdentityRecoveryRefusals.occurrences).toBeGreaterThan(0)
@@ -467,7 +470,7 @@ describe('legacy Session copy repair', () => {
     const before = compression === 'none' ? Buffer.from(text) : compressFrames(text)
     await writeFile(input, before)
     await expect(publishedLoad(join(root, 'before'), text)).rejects.toThrow(/source summary requires notice form|id and optional name must be strings/)
-    const result = cli('--input', input, '--output', output)
+    const result = (await cliInProcess('--input', input, '--output', output))
     expect(result.status).toBe(0)
     expect(JSON.parse(result.stdout)).toMatchObject({ recoveredToolIdentityChains: 1, recoveredToolIdentityFields: 7, blockers: [] })
     const bytes = await readFile(output)
@@ -485,7 +488,7 @@ describe('legacy Session copy repair', () => {
     expect(after.split('\n').find(line => line.includes('synthetic-other-memory-source'))).toBe(text.split('\n').find(line => line.includes('synthetic-other-memory-source')))
     expect((await publishedLoad(join(root, 'after'), after)).events).toEqual(migrated.events)
     expect(await readFile(input)).toEqual(before)
-    const repeated = cli('--input', output, '--output', join(root, 'idempotent'))
+    const repeated = (await cliInProcess('--input', output, '--output', join(root, 'idempotent')))
     expect(repeated.status).toBe(0)
     expect(JSON.parse(repeated.stdout)).toMatchObject({ recoveredToolIdentityChains: 0, recoveredToolIdentityFields: 0 })
     expect(await readFile(join(root, 'idempotent'))).toEqual(bytes)
@@ -497,7 +500,7 @@ describe('legacy Session copy repair', () => {
     const output = join(root, 'output')
     const before = compression === 'none' ? Buffer.from(combinedFixture) : compressFrames(combinedFixture)
     await writeFile(input, before)
-    const result = cli('--input', input, '--output', output)
+    const result = (await cliInProcess('--input', input, '--output', output))
     expect(result.status).toBe(0)
     expect(JSON.parse(result.stdout)).toMatchObject({ repairedMessages: 3, repairedDescriptors: 1, expandedToolChunkRows: 1, expandedToolChunks: 3, blockers: [] })
     const after = await readFile(output)
@@ -509,7 +512,7 @@ describe('legacy Session copy repair', () => {
     const descriptor = migrated.events.find(event => event.type === 'subagent/descriptor')!
     expect(descriptor.data).toMatchObject({ version: 3, label: 'Synthetic historical child descriptor' })
     expect(await readFile(input)).toEqual(before)
-    const repeated = cli('--input', output, '--output', join(root, 'idempotent'))
+    const repeated = (await cliInProcess('--input', output, '--output', join(root, 'idempotent')))
     expect(repeated.status).toBe(0)
     expect(await readFile(join(root, 'idempotent'))).toEqual(after)
   })
@@ -531,7 +534,7 @@ describe('legacy Session copy repair', () => {
     const output = join(root, 'output')
     const before = compression === 'none' ? Buffer.from(text) : compressFrames(text)
     await writeFile(input, before)
-    const result = cli('--input', input, '--output', output)
+    const result = (await cliInProcess('--input', input, '--output', output))
     expect(result.status).toBe(0)
     expect(JSON.parse(result.stdout)).toMatchObject({ repairedMessages: 0, expandedToolChunkRows: 1, expandedToolChunks: 3, blockers: [] })
     const after = await readFile(output)
@@ -543,7 +546,7 @@ describe('legacy Session copy repair', () => {
     const originalChunks = raw.trim().split('\n').map(line => JSON.parse(line)).filter(row => row.type === 'assistant/chunk').map(row => ({ time: row.time, chunk: row.data.chunk }))
     expect(replay).toEqual(originalChunks)
     expect(replayStream(await publishedLoad(join(root, 'after'), unpacked))).toEqual(originalChunks)
-    expect(JSON.parse(cli('--input', output).stdout)).toMatchObject({ expandedToolChunkRows: 0, expandedToolChunks: 0, inputSha256: JSON.parse(result.stdout).outputSha256 })
+    expect(JSON.parse((await cliInProcess('--input', output)).stdout)).toMatchObject({ expandedToolChunkRows: 0, expandedToolChunks: 0, inputSha256: JSON.parse(result.stdout).outputSha256 })
   })
 
   it('leaves raw empty-string placeholders and valid tool chains byte-identical', async () => {
@@ -552,7 +555,7 @@ describe('legacy Session copy repair', () => {
       const input = join(root, `input-${index}`)
       const output = join(root, `output-${index}`)
       await writeFile(input, text)
-      const result = cli('--input', input, '--output', output)
+      const result = (await cliInProcess('--input', input, '--output', output))
       expect(result.status).toBe(0)
       expect(JSON.parse(result.stdout)).toMatchObject({ repairedMessages: 0, repairedDescriptors: 0, expandedToolChunkRows: 0, blockers: [] })
       expect(await readFile(output, 'utf8')).toBe(text)
@@ -571,18 +574,18 @@ describe('legacy Session copy repair', () => {
     const before = compression === 'none' ? Buffer.from(text) : compressFrames(text)
     await writeFile(input, before)
     await expect(publishedLoad(join(root, 'before'), text)).rejects.toThrow(packed ? 'id and optional name must be strings' : 'tool-call-delta name must be a string')
-    const preview = cli('--input', input)
+    const preview = (await cliInProcess('--input', input))
     expect(preview.status).toBe(0)
     expect(JSON.parse(preview.stdout)).toMatchObject({ mode: 'preview', normalizedToolChunkNames: 3, blockers: [] })
     expect(await readdir(root)).toEqual(['before', 'input'])
-    const result = cli('--input', input, '--output', output)
+    const result = (await cliInProcess('--input', input, '--output', output))
     expect(result.status).toBe(0)
     expect(JSON.parse(result.stdout)).toMatchObject({ mode: 'copy', normalizedToolChunkNames: 3, expandedToolChunkRows: packed ? 1 : 0, expandedToolChunks: packed ? 3 : 0, blockers: [] })
     const after = await readFile(output)
     const repaired = compression === 'none' ? after.toString() : decompressFrames(after)
     expect(repaired).toBe(normalized)
     expect(await readFile(input)).toEqual(before)
-    expect(cli('--input', input, '--output', output).status).toBe(1)
+    expect((await cliInProcess('--input', input, '--output', output)).status).toBe(1)
     expect(await readFile(output)).toEqual(after)
     const migrated = await publishedLoad(join(root, 'after'), repaired, 'write')
     const stream = replayStream(migrated)
@@ -601,7 +604,7 @@ describe('legacy Session copy repair', () => {
     expect(assistantStreamFirstTokenTime(migratedStream)).toBe(originalChunks.find(value => isTokenDelta(value.chunk))!.time)
     expect(originalChunks[0]!.chunk.argumentsDelta).toBe('')
     expect(replayStream(await publishedLoad(join(root, 'after'), repaired))).toEqual(stream)
-    const repeated = cli('--input', output, '--output', join(root, 'idempotent'))
+    const repeated = (await cliInProcess('--input', output, '--output', join(root, 'idempotent')))
     expect(repeated.status).toBe(0)
     expect(JSON.parse(repeated.stdout)).toMatchObject({ normalizedToolChunkNames: 0, expandedToolChunkRows: 0 })
     expect(await readFile(join(root, 'idempotent'))).toEqual(after)
@@ -613,7 +616,7 @@ describe('legacy Session copy repair', () => {
     const output = join(root, 'output')
     await writeFile(input, text)
     await expect(publishedLoad(join(root, 'before'), text)).rejects.toThrow(/name must be a string|id and optional name must be strings/)
-    const result = cli('--input', input, '--output', output)
+    const result = (await cliInProcess('--input', input, '--output', output))
     expect(result.status).toBe(0)
     expect(JSON.parse(result.stdout)).toMatchObject({ repairedMessages: 0, repairedDescriptors: 0, normalizedToolChunkNames: 3, blockers: [] })
     const after = await readFile(output, 'utf8')
@@ -637,7 +640,7 @@ describe('legacy Session copy repair', () => {
     const row = '  {"type":"assistant/chunk", "seq":2e0, "time":1.2300e+3, "ignorable":true, "data":{"turn":1,"step":1,"chunk":{"type":"tool-call-delta", "index":0, "id":"\\u0063all-251", "na\\u006de" : null, "argumentsDelta":"\\\"name\\\":null"}}}\r\n'
     const text = toolsFixture.split('\n')[0] + '\r\n' + row + '{"type":"owner/opaque","data":{"name":null,"n":9007199254740993}}\r\n'
     await writeFile(input, text)
-    const result = cli('--input', input, '--output', output)
+    const result = (await cliInProcess('--input', input, '--output', output))
     expect(result.status).toBe(0)
     expect(JSON.parse(result.stdout).normalizedToolChunkNames).toBe(1)
     expect(await readFile(output, 'utf8')).toBe(text.replace(' : null', ' : ""'))
@@ -659,7 +662,7 @@ describe('legacy Session copy repair', () => {
     const input = join(root, 'input')
     const output = join(root, 'output')
     await writeFile(input, text)
-    expect(cli('--input', input, '--output', output).status).toBe(0)
+    expect((await cliInProcess('--input', input, '--output', output)).status).toBe(0)
     const normalized = (await readFile(output, 'utf8')).trim().split('\n').slice(1).map(line => JSON.parse(line).data.chunk)
     const before = new BlockAssembler()
     const after = new BlockAssembler()
@@ -696,14 +699,14 @@ describe('legacy Session copy repair', () => {
       mutate(rows.find(row => row.type === 'assistant/chunk'))
       const text = rows.map(row => JSON.stringify(row)).join('\n') + '\n'
       await writeFile(input, text)
-      const result = cli('--input', input, '--output', output)
+      const result = (await cliInProcess('--input', input, '--output', output))
       expect(result.status).toBe(1)
       expect(JSON.parse(result.stdout)).toMatchObject({ mode: 'refused', outputSha256: null, blockers: [{ code: 'null-stream-tool-name', occurrences: 1 }] })
       expect(await readFile(input, 'utf8')).toBe(text)
       expect(await readdir(root)).toEqual(['input'])
     }
     await writeFile(input, toolStreamFixture(false, 'call-251', null).replace('"index":0', '"index":-0'))
-    expect(cli('--input', input, '--output', output).status).toBe(1)
+    expect((await cliInProcess('--input', input, '--output', output)).status).toBe(1)
     expect(await readdir(root)).toEqual(['input'])
   })
 
@@ -718,7 +721,7 @@ describe('legacy Session copy repair', () => {
       toolStreamFixture(true, 'call-251', null).replace('"name":null', '"name":"other","name":null'),
     ]) {
       await writeFile(input, text)
-      const result = cli('--input', input, '--output', join(root, 'output'))
+      const result = (await cliInProcess('--input', input, '--output', join(root, 'output')))
       expect(result.status).toBe(1)
       expect(result.stderr).toContain('Duplicate JSON property')
       expect(await readFile(input, 'utf8')).toBe(text)
@@ -737,7 +740,7 @@ describe('legacy Session copy repair', () => {
     const input = join(root, 'input')
     await writeFile(input, text)
     await expect(publishedLoad(join(root, 'before'), text)).rejects.toThrow('id must be a non-empty string')
-    const result = cli('--input', input, '--output', join(root, 'output'))
+    const result = (await cliInProcess('--input', input, '--output', join(root, 'output')))
     expect(result.status).toBe(1)
     const report = JSON.parse(result.stdout)
     expect(report).toMatchObject({ mode: 'refused', outputSha256: null, blockers: [{ code: 'empty-durable-tool-id', occurrences: ambiguous ? 6 : 5 }] })
@@ -758,7 +761,7 @@ describe('legacy Session copy repair', () => {
     await expect(publishedLoad(join(root, 'valid'), valid)).resolves.toBeDefined()
     const input = join(root, 'input')
     await writeFile(input, valid)
-    const clean = cli('--input', input, '--output', join(root, 'valid-copy'))
+    const clean = (await cliInProcess('--input', input, '--output', join(root, 'valid-copy')))
     expect(clean.status).toBe(0)
     expect(await readFile(join(root, 'valid-copy'), 'utf8')).toBe(valid)
     if (type === 'assistant/message') row.data.content[0].id = ''
@@ -766,7 +769,7 @@ describe('legacy Session copy repair', () => {
     const text = rows.map(row => JSON.stringify(row)).join('\n') + '\n'
     await expect(publishedLoad(join(root, 'invalid'), text)).rejects.toThrow('must be a non-empty string')
     await writeFile(input, text)
-    const result = cli('--input', input, '--output', join(root, 'output'))
+    const result = (await cliInProcess('--input', input, '--output', join(root, 'output')))
     expect(result.status).toBe(1)
     expect(JSON.parse(result.stdout)).toMatchObject({ mode: 'refused', blockers: [{ code: 'empty-durable-tool-id', occurrences: 1,
       samples: [{ path: type === 'assistant/message' ? 'data.content[0].id' : 'data.callId' }] }] })
@@ -792,7 +795,7 @@ describe('legacy Session copy repair', () => {
     const text = rows.map(row => JSON.stringify(row)).join('\n') + '\n'
     const input = join(root, 'input')
     await writeFile(input, text)
-    const result = cli('--input', input, '--output', join(root, 'output'))
+    const result = (await cliInProcess('--input', input, '--output', join(root, 'output')))
     expect(result.status).toBe(1)
     expect(JSON.parse(result.stdout)).toMatchObject({ expandedToolChunkRows: 0, blockers: [{ code: 'unsupported-packed-tool-chunks' }] })
     expect(await readFile(input, 'utf8')).toBe(text)
@@ -804,7 +807,7 @@ describe('legacy Session copy repair', () => {
     const input = join(root, 'input')
     const output = join(root, 'output')
     await writeFile(input, toolStreamFixture(true, '').replace('"id":"","dt"', '"id":"other","id":"","dt"'))
-    const duplicate = cli('--input', input, '--output', output)
+    const duplicate = (await cliInProcess('--input', input, '--output', output))
     expect(duplicate.status).toBe(1)
     expect(duplicate.stderr).toContain('Duplicate JSON property')
     const rows = toolStreamFixture(true, '').trim().split('\n').map(line => JSON.parse(line))
@@ -812,7 +815,7 @@ describe('legacy Session copy repair', () => {
     packed.data.args = Array(1_000_000).fill('')
     packed.data.dt = Array(999_999).fill(0)
     await writeFile(input, rows.map(row => JSON.stringify(row)).join('\n') + '\n')
-    const oversized = cli('--input', input, '--output', output)
+    const oversized = (await cliInProcess('--input', input, '--output', output))
     expect(oversized.status).toBe(1)
     expect(oversized.stderr).toContain('Expanded Session exceeds the 128 MiB repair limit')
     expect(await readdir(root)).toEqual(['input'])
@@ -823,7 +826,7 @@ describe('legacy Session copy repair', () => {
     const input = join(root, 'input')
     const text = toolStreamFixture(true, '').replace('"seq0":2', '"seq0":-0')
     await writeFile(input, text)
-    const result = cli('--input', input, '--output', join(root, 'output'))
+    const result = (await cliInProcess('--input', input, '--output', join(root, 'output')))
     expect(result.status).toBe(1)
     expect(JSON.parse(result.stdout).blockers[0].code).toBe('unsupported-packed-tool-chunks')
     expect(await readFile(input, 'utf8')).toBe(text)
@@ -840,7 +843,7 @@ describe('legacy Session copy repair', () => {
     const text = rows.map(row => JSON.stringify(row)).join('\n') + '\n'
     const input = join(root, 'input')
     await writeFile(input, text)
-    const result = cli('--input', input, '--output', join(root, 'output'))
+    const result = (await cliInProcess('--input', input, '--output', join(root, 'output')))
     expect(result.status).toBe(1)
     const report = JSON.parse(result.stdout)
     expect(report.mode).toBe('refused')
@@ -879,7 +882,7 @@ describe('legacy Session copy repair', () => {
     } else {
       await expect(publishedLoad(join(root, 'before'), text)).rejects.toThrow('uses unsupported descriptor version 2')
     }
-    const result = cli('--input', input, '--output', output)
+    const result = (await cliInProcess('--input', input, '--output', output))
     expect(result.status).toBe(0)
     expect(JSON.parse(result.stdout)).toMatchObject({ repairedMessages: 0, repairedDescriptors: 1, blockers: [] })
     const after = await readFile(output, 'utf8')
@@ -889,7 +892,7 @@ describe('legacy Session copy repair', () => {
     const restored = migrated.events.find(event => event.type === 'subagent/descriptor')!
     expect(restored.data).toEqual({ ...descriptor, version: 3 })
     expect(() => assertReleasedEventPayload(JSON.parse(JSON.stringify(restored)), 0)).not.toThrow()
-    expect(JSON.parse(cli('--input', output).stdout)).toMatchObject({ repairedDescriptors: 0, inputSha256: JSON.parse(result.stdout).outputSha256 })
+    expect(JSON.parse((await cliInProcess('--input', output)).stdout)).toMatchObject({ repairedDescriptors: 0, inputSha256: JSON.parse(result.stdout).outputSha256 })
   })
 
   it.each([
@@ -911,11 +914,11 @@ describe('legacy Session copy repair', () => {
     const input = join(root, 'input')
     const output = join(root, 'output')
     await writeFile(input, text)
-    const preview = cli('--input', input)
+    const preview = (await cliInProcess('--input', input))
     expect(preview.status).toBe(1)
     expect(JSON.parse(preview.stdout)).toMatchObject({ mode: 'preview', migrationValidated: false, outputSha256: null, repairedDescriptors: 0,
       blockers: [{ code: 'unsupported-subagent-descriptor', occurrences: 1, samples: [{ line: 19, type: 'subagent/descriptor', seq: 17, path: 'data.version' }] }] })
-    const result = cli('--input', input, '--output', output)
+    const result = (await cliInProcess('--input', input, '--output', output))
     expect(result.status).toBe(1)
     expect(JSON.parse(result.stdout).mode).toBe('refused')
     expect(result.stderr).toContain('no output written')
@@ -931,7 +934,7 @@ describe('legacy Session copy repair', () => {
     ]) {
       const input = join(root, 'input')
       await writeFile(input, text)
-      const result = cli('--input', input, '--output', join(root, 'output'))
+      const result = (await cliInProcess('--input', input, '--output', join(root, 'output')))
       expect(result.status).toBe(1)
       expect(result.stderr).toContain('Duplicate JSON property')
       expect(await readdir(root)).toEqual(['input'])
@@ -945,15 +948,15 @@ describe('legacy Session copy repair', () => {
     const output = join(root, 'output')
     const before = compression === 'none' ? Buffer.from(runtimeFixture) : compressFrames(runtimeFixture)
     await writeFile(input, before)
-    const preview = cli('--input', input)
+    const preview = (await cliInProcess('--input', input))
     expect(preview.status).toBe(0)
     expect(JSON.parse(preview.stdout)).toMatchObject({ mode: 'preview', repairedMessages: 3 })
     expect(await readdir(root)).toEqual(['input'])
-    expect(cli('--input', input, '--output', output).status).toBe(0)
+    expect((await cliInProcess('--input', input, '--output', output)).status).toBe(0)
     const after = await readFile(output)
     expect(compression === 'none' ? after.toString() : decompressFrames(after)).toBe(runtimeExpected)
     expect(await readFile(input)).toEqual(before)
-    const repeated = cli('--input', output, '--output', join(root, 'idempotent'))
+    const repeated = (await cliInProcess('--input', output, '--output', join(root, 'idempotent')))
     expect(repeated.status).toBe(0)
     expect(JSON.parse(repeated.stdout).repairedMessages).toBe(0)
     expect(await readFile(join(root, 'idempotent'))).toEqual(after)
@@ -963,22 +966,22 @@ describe('legacy Session copy repair', () => {
     const input = join(root, 'session.jsonl')
     const output = join(root, 'repaired.jsonl')
     await writeFile(input, fixture)
-    const preview = cli('--input', input)
+    const preview = (await cliInProcess('--input', input))
     expect(preview.status).toBe(0)
     expect(JSON.parse(preview.stdout)).toMatchObject({ mode: 'preview', repairedMessages: 2, originalPreserved: true })
     expect(await readdir(root)).toEqual(['session.jsonl'])
-    const copied = cli('--input', input, '--output', output)
+    const copied = (await cliInProcess('--input', input, '--output', output))
     expect(copied.status).toBe(0)
     expect(JSON.parse(copied.stdout)).toMatchObject({ ...JSON.parse(preview.stdout), mode: 'copy' })
     expect(await readFile(input, 'utf8')).toBe(fixture)
     expect(await readFile(output, 'utf8')).toBe(expected)
     if (process.platform !== 'win32') expect((await stat(output)).mode & 0o777).toBe(0o600)
-    for (const target of [input, output]) expect(cli('--input', input, '--output', target).status).toBe(1)
+    for (const target of [input, output]) expect((await cliInProcess('--input', input, '--output', target)).status).toBe(1)
     await link(input, join(root, 'hard-link'))
-    expect(cli('--input', input, '--output', join(root, 'hard-link')).status).toBe(1)
+    expect((await cliInProcess('--input', input, '--output', join(root, 'hard-link'))).status).toBe(1)
     if (process.platform !== 'win32') {
       await symlink(input, join(root, 'symlink'))
-      expect(cli('--input', input, '--output', join(root, 'symlink')).status).toBe(1)
+      expect((await cliInProcess('--input', input, '--output', join(root, 'symlink'))).status).toBe(1)
     }
     expect(await readFile(input, 'utf8')).toBe(fixture)
     expect((await readdir(root)).some(name => name.startsWith('.mnemon-repair-'))).toBe(false)
@@ -993,7 +996,7 @@ describe('legacy Session copy repair', () => {
     const row = '  { "type":"user/message", "seq":9007199254740993, "data":{"source":{ ' + keys.join(',  ') + ' }, "content":[{"text":"\\\"summary\\\": {} [] \\u4e2d", "n":1.2300e+42}]}}\r\n'
     const text = fixture.split('\n')[0] + '\r\n' + row
     await writeFile(input, text)
-    expect(cli('--input', input, '--output', output).status).toBe(0)
+    expect((await cliInProcess('--input', input, '--output', output)).status).toBe(0)
     const result = await readFile(output, 'utf8')
     const removed = position === 'last' ? ',  "summary" : "Memory View snapshot"' : '"summary" : "Memory View snapshot",  '
     expect(result).toBe(text.replace(removed, ''))
@@ -1005,7 +1008,7 @@ describe('legacy Session copy repair', () => {
       const input = join(root, `${index}.jsonl`)
       const output = join(root, `${index}-copy.jsonl`)
       await writeFile(input, text)
-      const result = cli('--input', input, '--output', output)
+      const result = (await cliInProcess('--input', input, '--output', output))
       expect(result.status).toBe(0)
       expect(JSON.parse(result.stdout).repairedMessages).toBe(0)
       expect(await readFile(output, 'utf8')).toBe(text)
@@ -1018,20 +1021,20 @@ describe('legacy Session copy repair', () => {
     const output = join(root, 'copy.jsonl.zstd')
     const compressed = compressFrames(fixture)
     await writeFile(input, compressed)
-    const result = cli('--input', input, '--output', output)
+    const result = (await cliInProcess('--input', input, '--output', output))
     expect(result.status).toBe(0)
     expect(JSON.parse(result.stdout)).toMatchObject({ encoding: 'zstd', repairedMessages: 2 })
     expect(decompressFrames(await readFile(output))).toBe(expected)
     expect(await readFile(input)).toEqual(compressed)
-    const clean = cli('--input', output, '--output', join(root, 'clean.zstd'))
+    const clean = (await cliInProcess('--input', output, '--output', join(root, 'clean.zstd')))
     expect(clean.status).toBe(0)
     expect(await readFile(join(root, 'clean.zstd'))).toEqual(await readFile(output))
     const corrupt = Buffer.from(compressed)
     corrupt[corrupt.length - 1] = corrupt[corrupt.length - 1]! ^ 0xff
     await writeFile(input, corrupt)
-    expect(cli('--input', input).status).toBe(1)
+    expect((await cliInProcess('--input', input)).status).toBe(1)
     await writeFile(input, compressed.subarray(0, compressed.length - 5))
-    expect(cli('--input', input).status).toBe(1)
+    expect((await cliInProcess('--input', input)).status).toBe(1)
   })
 
   it.each([
@@ -1047,7 +1050,7 @@ describe('legacy Session copy repair', () => {
     const output = join(root, 'output')
     await writeFile(input, text)
     const before = await readFile(input)
-    expect(cli('--input', input, '--output', output).status).toBe(1)
+    expect((await cliInProcess('--input', input, '--output', output)).status).toBe(1)
     expect(await readFile(input)).toEqual(before)
     expect(await readdir(root)).toEqual(['input'])
   })
@@ -1056,7 +1059,7 @@ describe('legacy Session copy repair', () => {
     const root = await directory()
     const input = join(root, 'oversized.zstd')
     await writeFile(input, zstdCompressSync(Buffer.alloc(128 * 1024 * 1024 + 1, 0x20)))
-    expect(cli('--input', input).status).toBe(1)
+    expect((await cliInProcess('--input', input)).status).toBe(1)
   })
 
   it.runIf(process.platform !== 'win32')('runs through the executable symlink used by npm global installs', async () => {
@@ -1103,7 +1106,7 @@ describe('legacy Session copy repair', () => {
       await expect(ctx.sessionPersistence.open(SessionId(id), 'read')).rejects.toThrow('source summary requires notice form')
     } finally { await ctx.fiber.dispose() }
     const copy = join(root, `repaired${suffix}`)
-    expect(cli('--input', original, '--output', copy).status).toBe(0)
+    expect((await cliInProcess('--input', original, '--output', copy)).status).toBe(0)
     expect(await readFile(original)).toEqual(before)
     // Explicit operator replacement in this disposable fixture only. The CLI
     // leaves this decision to the owner; the original backup stays intact.

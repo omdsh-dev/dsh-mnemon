@@ -21,3 +21,4 @@ coverage/
 
 # Mnemon workspace-local data
 /.mnemon/
+/.tmp/

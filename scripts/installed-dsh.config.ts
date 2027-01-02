@@ -2,7 +2,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
-import shared from '../vitest.config.ts'
+import shared from './root-tests.config.ts'
 import { dshHostPackages } from './dsh-host-packages.ts'
 
 const configuredHost = process.env.DSH_HOST_ROOT
@@ -124,7 +124,6 @@ export default defineConfig({
   }, ...(shared.plugins ?? [])],
   test: {
     ...shared.test,
-    dir: 'tests',
     env: { MNEMON_BUNDLE_TEST_PROFILE: host },
     testTimeout: 60_000,
     server: { deps: { inline: [/@deepseek-ai\//u, ...(shared.test?.server?.deps?.inline ?? [])] } },
