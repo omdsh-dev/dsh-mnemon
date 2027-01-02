@@ -41,6 +41,7 @@ dsh-mnemon gives DeepSeek Harness three kinds of memory: **runtime memory** in e
 
 ## What is new
 
+- The 3D Memory Spaces graph adds an optional star map. Mnemon keeps keyboard focus in the active dialog, avoids accidental form actions while composing text and ignores stale responses when you switch workspaces or sync connections. [v1.0.14](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.14)
 - Mnemon now supports DSH 0.4.1-alpha.2. Delegated memory tasks and idle review find providers on both Cordis registries. Auto can review tool calls after memory corrections and deletions. [v1.0.13](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.13)
 - Mnemon now handles the new Cordis service registration and cleanup rules. Memory Spaces waits for all providers to start and cleans up partial registrations after a failure so you can retry. Supported DSH versions and defaults are unchanged. [v1.0.12](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.12)
 - Mnemon now loads on DSH 0.4.1-alpha.1. After an interrupted write, Mnemon can recover a zero-filled or truncated memory file when it can verify the data. The damaged file is kept. [v1.0.11](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.11)
