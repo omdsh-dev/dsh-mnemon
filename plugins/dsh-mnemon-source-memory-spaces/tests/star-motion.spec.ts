@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { makeShower, meteorFrame, meteorGap, motionStep } from '../src/client/star-motion.ts'
+import { galaxyAngleStep, makeShower, meteorFrame, meteorGap, motionStep } from '../src/client/star-motion.ts'
 
 describe('star map motion', () => {
   it('skips early frames and limits rotation after a stall', () => {
@@ -14,6 +14,17 @@ describe('star map motion', () => {
     expect(meteorGap(4, 4, 0.9)).toBe(4000)
     expect(meteorGap(0, 180, 0)).toBe(1000)
     expect(meteorGap(0, 180, 1)).toBe(120_000)
+  })
+
+  it('turns the galaxy once per selected minutes and clamps the period', () => {
+    expect(galaxyAngleStep(6, 6)).toBeCloseTo(Math.PI * 2 / 60)
+    expect(galaxyAngleStep(360, 6)).toBeCloseTo(Math.PI * 2)
+    expect(galaxyAngleStep(0, 6)).toBe(0)
+    const bounded = (minutes: number) => galaxyAngleStep(120, minutes)
+    expect(bounded(1)).toBeCloseTo(bounded(2))
+    expect(bounded(90)).toBeCloseTo(bounded(30))
+    expect(bounded(20)).toBeGreaterThan(0)
+    expect(bounded(20)).toBeLessThan(bounded(10))
   })
 
   it('staggers one to twelve stars and waits for the last trail', () => {

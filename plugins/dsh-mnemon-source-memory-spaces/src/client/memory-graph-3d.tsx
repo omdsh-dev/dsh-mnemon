@@ -6,6 +6,7 @@ import { short } from 'dsh-mnemon/client'
 import { graphNodeKey, graphNodeKind, type MemoryGraphProps } from './memory-graph.tsx'
 import { paintSky, paintStar, showLink, starDust, starPositions, type StarLinks, type StarStyle } from './star-map.ts'
 import { paintMeteors, useStarMotion } from './star-motion.ts'
+import { createHorizon, coreRadius, paintPlanet, rotateOrbit } from './star-core.ts'
 
 export interface Point3D {
   x: number
@@ -30,6 +31,8 @@ export interface ProjectedNode {
 }
 
 const DEFAULT_CAMERA: Camera3D = { yaw: 0.42, pitch: 0.24, distance: 960 }
+type StarCore = 'planet' | 'blackHole' | 'lens'
+const GALAXY_MINUTES = { min: 2, max: 30, initial: 6 } as const
 const MAX_VISIBLE_NODES = 60
 const MAX_VISIBLE_EDGES = 240
 const FOCAL_LENGTH = 820
@@ -312,10 +315,22 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
   const [style, setStyle] = useState<StarStyle>('nebula')
   const [links, setLinks] = useState<StarLinks>('focus')
   const [spin, setSpin] = useState(false)
+  const [core, setCore] = useState<StarCore>('planet')
+  const [drift, setDrift] = useState(false)
+  const [minutes, setMinutes] = useState<number>(GALAXY_MINUTES.initial)
   const [meteors, setMeteors] = useState(false)
   const [shower, setShower] = useState({ min: 12, max: 28, count: 1 })
+  const horizonRef = useRef<ReturnType<typeof createHorizon> | null>(null)
   const moving = stars && props.active !== false && !dragging && props.selectedId === undefined
-  const motion = useStarMotion(canvasRef, drawRef, moving && spin && hoveredId === undefined, moving && meteors, shower)
+  const clear = hoveredId === undefined
+  const motion = useStarMotion(canvasRef, drawRef, {
+    spin: moving && spin && clear,
+    drift: moving && drift && clear,
+    flow: moving && (core === 'blackHole' || core === 'lens') && clear,
+    meteors: moving && meteors,
+    minutes,
+    ...shower,
+  })
 
   const { nodes: visibleNodes, edges: visibleEdges, neighborIds } = useMemo(
     () => sliceVisibleGraph(props.graph, props.selectedId),
@@ -377,12 +392,21 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
     const palette = paletteRef.current ?? (paletteRef.current = readThemePalette(canvas))
     const camera = cameraRef.current
     const cam = stars ? { ...camera, yaw: camera.yaw + motion.current.yaw } : camera
+    const orbit = motion.current.galaxy
+    const project = (pt: Point3D) => project3DPoint(stars && orbit !== 0 ? rotateOrbit(pt, orbit) : pt, cam, width, height)
     const quiet = props.quiet === true
 
     ctx.clearRect(0, 0, width, height)
     if (stars) {
-      paintSky(ctx, width, height, dust, pt => project3DPoint(pt, cam, width, height), quiet)
+      paintSky(ctx, width, height, dust, project, quiet)
       if (meteors && moving && !motion.reduced) paintMeteors(ctx, motion.current.meteors)
+      const short = Math.min(width, height)
+      const radius = coreRadius((FOCAL_LENGTH / cam.distance) * (short / 520), short, core === 'lens')
+      if (core === 'planet') paintPlanet(ctx, width / 2, height / 2, radius, motion.current.time, quiet ? 0.55 : 1, focusId !== undefined)
+      else {
+        horizonRef.current ??= createHorizon(() => drawRef.current())
+        horizonRef.current.paint(ctx, width / 2, height / 2, radius, cam, motion.current.time, 0, quiet ? 0.55 : 1, focusId !== undefined, core === 'lens', dpr)
+      }
     } else {
       ctx.fillStyle = palette.bg
       ctx.fillRect(0, 0, width, height)
@@ -395,7 +419,7 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
       const pt = layout.get(id)
       const visual = nodeVisuals.get(id)
       if (pt === undefined || visual === undefined) continue
-      const p = project3DPoint(pt, cam, width, height)
+      const p = project(pt)
       if (p === undefined) continue
       const radius = stars && visual.kind === 'memory' ? 3.5 + Math.pow(clamp(node.importance ?? 3, 1, 5) / 5, 1.6) * 6 : visual.baseRadius
       const item: ProjectedNode = { id, node, sx: p.sx, sy: p.sy, rz: p.rz, scale: p.scale, radius: clamp(radius * p.scale, 3.5, 22) }
@@ -527,7 +551,7 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
       }
       ctx.restore()
     }
-  }, [hoveredId, focusId, layout, neighborIds, neighbors, nodeVisuals, props.quiet, props.selectedId, displayEdges, visibleNodes, stars, style, dust, motion, meteors, moving])
+  }, [hoveredId, focusId, layout, neighborIds, neighbors, nodeVisuals, props.quiet, props.selectedId, displayEdges, visibleNodes, stars, style, dust, motion, meteors, moving, core])
 
   drawRef.current = draw
 
@@ -541,6 +565,11 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
     const observer = new ResizeObserver(() => drawRef.current())
     observer.observe(canvas)
     return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => () => {
+    horizonRef.current?.dispose()
+    horizonRef.current = null
   }, [])
 
   useEffect(() => {
@@ -673,6 +702,7 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
         tabIndex={0}
         data-view="3d"
         data-stars={stars ? style : undefined}
+        data-core={stars ? core : undefined}
         data-quiet={props.quiet || undefined}
         data-dragging={dragging || undefined}
         data-hover={hoveredId !== undefined || undefined}
@@ -694,9 +724,17 @@ export const MemoryGraph3D = /* @__PURE__ */ memo(function MemoryGraph3D(props: 
           <option value="focus">{t('graph.linksFocus')}</option>
           <option value="off">{t('graph.linksOff')}</option>
         </select></label>
+        <label>{t('graph.core')}<select value={core} onChange={event => setCore(event.target.value as StarCore)}>
+          {(['planet', 'blackHole', 'lens'] as const).map(value => <option key={value} value={value}>{t(`graph.${value}`)}</option>)}
+        </select></label>
         <label><input type="checkbox" disabled={motion.reduced} checked={spin && !motion.reduced} onChange={event => setSpin(event.target.checked)} />{t('graph.spin')}</label>
+        <label><input type="checkbox" disabled={motion.reduced} checked={drift && !motion.reduced} onChange={event => setDrift(event.target.checked)} />{t('graph.drift')}</label>
+        {drift && !motion.reduced && <label>{t('graph.minutes')}
+          <input type="range" min={GALAXY_MINUTES.min} max={GALAXY_MINUTES.max} value={minutes} onChange={event => setMinutes(clamp(event.target.valueAsNumber, GALAXY_MINUTES.min, GALAXY_MINUTES.max))} />
+          <span aria-hidden="true">{minutes}</span>
+        </label>}
         <label><input type="checkbox" disabled={motion.reduced} checked={meteors && !motion.reduced} onChange={event => setMeteors(event.target.checked)} />{t('graph.meteors')}</label>
-        {!motion.reduced && props.selectedId !== undefined && (spin || meteors) && <span role="status">{t('graph.motionPaused')}</span>}
+        {!motion.reduced && props.selectedId !== undefined && (spin || meteors || drift || core !== 'planet') && <span role="status">{t('graph.motionPaused')}</span>}
         {motion.reduced ? <span>{t('graph.reducedMotion')}</span> : meteors && (['min', 'max', 'count'] as const).map(key => (
           <label key={key}>{t(key === 'min' ? 'graph.minGap' : key === 'max' ? 'graph.maxGap' : 'graph.perGroup')}
             <input type="range" min={1} max={key === 'count' ? 12 : 120} value={shower[key]} onChange={event => {

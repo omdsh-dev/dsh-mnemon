@@ -9,7 +9,12 @@ export interface ShootingStar {
   head: number
 }
 
-interface MeteorSettings {
+export interface StarMotionOptions {
+  spin: boolean
+  drift: boolean
+  flow: boolean
+  meteors: boolean
+  minutes: number
   min: number
   max: number
   count: number
@@ -26,6 +31,10 @@ export function meteorGap(min: number, max: number, sample: number): number {
   const low = clamp(Math.min(min, max), 1, 120)
   const high = clamp(Math.max(min, max), 1, 120)
   return 1000 * (low + (high - low) * sample)
+}
+
+export function galaxyAngleStep(seconds: number, minutes: number): number {
+  return seconds * turn / (60 * clamp(minutes, 2, 30))
 }
 
 export function makeShower(count: number, random: () => number) {
@@ -100,17 +109,19 @@ export function paintMeteors(ctx: CanvasRenderingContext2D, stars: readonly Shoo
 export function useStarMotion(
   canvas: { readonly current: HTMLCanvasElement | null },
   draw: { readonly current: () => void },
-  enabled: boolean,
-  meteors: boolean,
-  { min, max, count }: MeteorSettings,
+  { spin, drift, flow, meteors, minutes, min, max, count }: StarMotionOptions,
 ) {
-  const current = useRef<{ yaw: number; meteors: readonly ShootingStar[] }>({ yaw: 0, meteors: [] }).current
-  const options = useRef({ enabled, meteors, min, max, count })
+  const current = useRef<{ yaw: number; galaxy: number; time: number; meteors: readonly ShootingStar[] }>(
+    { yaw: 0, galaxy: 0, time: 0, meteors: [] },
+  ).current
+  const options = useRef({ spin, drift, flow, meteors, minutes, min, max, count })
   const update = useRef<(restart: boolean) => void>(() => undefined)
   const media = useMemo(() => typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-reduced-motion: reduce)'), [])
   const [reduced, setReduced] = useState(media?.matches ?? false)
   const reset = useCallback(() => {
     current.yaw = 0
+    current.galaxy = 0
+    current.time = 0
     current.meteors = []
     update.current(true)
   }, [current])
@@ -129,7 +140,10 @@ export function useStarMotion(
       frame = undefined
       const seconds = motionStep(now - last)
       if (seconds) {
-        if (options.current.enabled) current.yaw = (current.yaw + seconds * 0.028) % turn
+        const o = options.current
+        if (o.spin) current.yaw = (current.yaw + seconds * 0.028) % turn
+        if (o.drift) current.galaxy = (current.galaxy + galaxyAngleStep(seconds, o.minutes)) % turn
+        if (o.flow) current.time += seconds
         last = now
         if (shower.length) {
           current.meteors = meteorFrame(shower, Math.max(0, now - start), element.clientWidth, element.clientHeight)
@@ -141,7 +155,7 @@ export function useStarMotion(
     }
 
     function schedule() {
-      const { enabled, meteors, min, max } = options.current
+      const { spin, drift, flow, meteors, min, max } = options.current
       if (meteors && !shower.length && timer === undefined) {
         timer = window.setTimeout(() => {
           timer = undefined
@@ -150,7 +164,7 @@ export function useStarMotion(
           schedule()
         }, meteorGap(min, max, Math.random()))
       }
-      if ((enabled || shower.length) && frame === undefined) frame = window.requestAnimationFrame(tick)
+      if ((spin || drift || flow || shower.length) && frame === undefined) frame = window.requestAnimationFrame(tick)
     }
 
     function sync(restart = false) {
@@ -198,9 +212,9 @@ export function useStarMotion(
 
   useEffect(() => {
     const reschedule = min !== options.current.min || max !== options.current.max
-    options.current = { enabled, meteors, min, max, count }
+    options.current = { spin, drift, flow, meteors, minutes, min, max, count }
     update.current(reschedule && !current.meteors.length)
-  }, [current, enabled, meteors, min, max, count])
+  }, [current, spin, drift, flow, meteors, minutes, min, max, count])
 
   return useMemo(() => ({ current, reduced, reset } as const), [current, reduced, reset])
 }
