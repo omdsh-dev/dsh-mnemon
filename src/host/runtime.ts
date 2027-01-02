@@ -1,5 +1,4 @@
 import { isDefaultSourceInstance, isWorkspaceStorageScope, type MnemonSyncAutoBackup } from './protocol.ts'
-import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { HostAgent, HostAgentsService, HostWorkspace, HostWorkspaceRegistry } from './dsh.ts'
 import { MnemonPackManager } from './pack.ts'
@@ -11,9 +10,10 @@ import { createStorageRoot, mainStrategyTypeId, nonBlankPath, WorkspaceMemoryPol
 import { canonicalWorkspacePath } from '../sdk/workspace-storage.ts'
 import { SourceSession } from './source-session.ts'
 import { MemoryRuntime } from '../core/runtime.ts'
+import { normalizeMemoryJson } from '../core/json.ts'
 import type { MemoryGenerationHost } from '../core/generation.ts'
 import { ComposableMemoryTurnManager } from '../core/turns.ts'
-import { MEMORY_CAPABILITIES, type MemoryOperationScope } from '../core/contracts/index.ts'
+import { MEMORY_CAPABILITIES, type MemoryJsonValue, type MemoryOperationScope } from '../core/contracts/index.ts'
 import { allowsParticipation } from './access.ts'
 import type { CompileMemoryGenerationOptions } from '../core/composition.ts'
 import { MemoryExecutions } from './memory-executions.ts'
@@ -66,7 +66,7 @@ export function memoryGenerationOptions(
     sourceCapabilities: installed => MEMORY_CAPABILITIES.filter(capability =>
       (config.writeEnabled || !['write', 'archive', 'link', 'forget', 'maintain', 'import'].includes(capability))
       && allowsParticipation(config, installed.definition.manifest.typeId, capability, 'automatic')),
-    sourceConfiguration: (installed, strategyTypeId) => {
+    sourceConfiguration: (installed, strategyTypeId): Readonly<Record<string, MemoryJsonValue>> => {
       const type = installed.definition.manifest.typeId
       if (!isDefaultSourceInstance(installed.instanceKey, type)) return {}
       const layered = strategyTypeId === 'default-three-tier' && config.lifecycleEnabled
@@ -85,20 +85,20 @@ export function memoryGenerationOptions(
         ...bm25,
         ...indexPush,
         ...(config.documents?.limitBytes === undefined ? {} : { limitBytes: config.documents.limitBytes }),
-        ...(config.documents === undefined ? {} : { documents: config.documents }),
+        ...(config.documents === undefined ? {} : { documents: normalizeMemoryJson(config.documents) }),
       }
       if (type === 'skills') return {
         dataDir: directory,
         allowLinkedUpdates: allowLinkedSkillUpdates,
-        ...(config.skills?.skillRoots === undefined ? {} : { skillRoots: config.skills.skillRoots }),
+        ...(config.skills?.skillRoots === undefined ? {} : { skillRoots: normalizeMemoryJson(config.skills.skillRoots) }),
         ...(config.skills?.dshHome === undefined ? {} : { dshHome: config.skills.dshHome }),
         ...(config.skills?.agentsHome === undefined ? {} : { agentsHome: config.skills.agentsHome }),
       }
-      if (type === 'memory-spaces') return JSON.parse(JSON.stringify({
+      if (type === 'memory-spaces') return normalizeMemoryJson({
         dataDir: memorySpacesDirectory, cliPath: config.cliPath, store: config.store, timeoutMs: config.timeoutMs,
         defaultRecallLimit: config.defaultRecallLimit, writeEnabled: config.writeEnabled, ...indexPush,
         embedding: config.embedding, recallQuality: config.recallQuality, persistenceStrategy: config.persistenceStrategy,
-      }))
+      }) as Readonly<Record<string, MemoryJsonValue>>
       return {}
     },
   }
@@ -276,7 +276,12 @@ export class LiveMnemonRuntime implements MnemonAgentRuntimeSource {
 
   memoryParticipation(agent: HostAgent): WorkspaceMemoryParticipation { return this.workspacePolicy.forAgent(agent) }
   workspaceParticipation(path?: string): WorkspaceMemoryParticipation { return this.workspacePolicy.forWorkspace(path) }
-  workspaceParticipations() { return (this.workspaceRegistry?.list() ?? []).map(workspace => ({ id: workspace.id, participation: this.workspaceParticipation(workspace.path) })) }
+  workspaceParticipations() {
+    const list = this.workspaceRegistry?.list() ?? []
+    if (list.length === 0) return []
+    const participations = this.workspacePolicy.forWorkspaces(list.map(workspace => workspace.path))
+    return list.map((workspace, index) => ({ id: workspace.id, participation: participations[index]! }))
+  }
 
   forAgent(agent: HostAgent, options: { independent?: boolean } = {}): MnemonRuntimeGraph {
     this.assertOpen()
@@ -442,7 +447,11 @@ export class LiveMnemonRuntime implements MnemonAgentRuntimeSource {
     const direct = workspaces.find(workspace => resolve(workspace.path) === absolute)
     if (direct !== undefined) return direct
     let physical: string
-    try { physical = realpathSync.native(absolute) } catch { return undefined }
-    return workspaces.find(workspace => workspace.path === physical)
+    try { physical = canonicalWorkspacePath(absolute) } catch { return undefined }
+    return workspaces.find(workspace => {
+      const candidate = resolve(workspace.path)
+      if (candidate === physical) return true
+      try { return canonicalWorkspacePath(candidate) === physical } catch { return false }
+    })
   }
 }

@@ -99,7 +99,7 @@ export class MemoryGenerationHost {
       this.disposeGeneration(candidate)
       existing.state = 'serving'
       this.serving = existing
-      this.evaluation = existing.generation.report
+      this.evaluation = candidate.report
       if (previous !== undefined && previous !== existing) this.retire(previous)
       return this.evaluation
     }

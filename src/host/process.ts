@@ -25,9 +25,19 @@ export type ProcessRunner = (
 
 const DEFAULT_MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 const DEFAULT_KILL_GRACE_MS = 1_500
+const MAX_TIMER_MS = 2_147_483_647
+
+function clampTimerMs(value: number, minimum = 0): number {
+  if (!Number.isFinite(value)) return MAX_TIMER_MS
+  return Math.min(MAX_TIMER_MS, Math.max(minimum, Math.trunc(value)))
+}
 
 export const runProcess: ProcessRunner = (command, args, options) => new Promise((resolve, reject) => {
   const label = options.label ?? 'mnemon'
+  if (options.signal?.aborted === true) {
+    reject(new Error(`${label} command aborted: ${String(options.signal.reason ?? 'cancelled')}`))
+    return
+  }
   const child = spawn(command, [...args], {
     stdio: ['ignore', 'pipe', 'pipe'],
     shell: false,
@@ -36,7 +46,7 @@ export const runProcess: ProcessRunner = (command, args, options) => new Promise
     ...(options.env === undefined ? {} : { env: options.env }),
   })
   const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES
-  const killGraceMs = options.killGraceMs ?? DEFAULT_KILL_GRACE_MS
+  const killGraceMs = clampTimerMs(options.killGraceMs ?? DEFAULT_KILL_GRACE_MS, 0)
   let stdout = ''
   let stderr = ''
   const stdoutDecoder = new StringDecoder('utf8')
@@ -62,19 +72,32 @@ export const runProcess: ProcessRunner = (command, args, options) => new Promise
     }, killGraceMs)
     killTimer.unref?.()
   }
+  const onStdout = (chunk: Buffer): void => { append('stdout', chunk) }
+  const onStderr = (chunk: Buffer): void => { append('stderr', chunk) }
+  const detachStreams = (): void => {
+    child.stdout.removeListener('data', onStdout)
+    child.stderr.removeListener('data', onStderr)
+    ;(child.stdout as { resume?: () => void }).resume?.()
+    ;(child.stderr as { resume?: () => void }).resume?.()
+  }
   const finish = (error: Error | null, result?: ProcessResult): void => {
     if (settled) return
     settled = true
     clearTimeout(timeout)
     options.signal?.removeEventListener('abort', abort)
-    if (error === null) resolve(result!)
-    else reject(error)
+    if (error === null) {
+      resolve(result!)
+    } else {
+      detachStreams()
+      reject(error)
+    }
   }
   const abort = (): void => {
     stop()
     finish(new Error(`${label} command aborted: ${String(options.signal?.reason ?? 'cancelled')}`))
   }
   const append = (target: 'stdout' | 'stderr', chunk: Buffer): void => {
+    if (settled) return
     outputBytes += chunk.byteLength
     if (outputBytes > maxOutputBytes) {
       stop()
@@ -85,23 +108,26 @@ export const runProcess: ProcessRunner = (command, args, options) => new Promise
     else stderr += stderrDecoder.write(chunk)
   }
 
-  child.stdout.on('data', (chunk: Buffer) => { append('stdout', chunk) })
-  child.stderr.on('data', (chunk: Buffer) => { append('stderr', chunk) })
+  child.stdout.on('error', () => {})
+  child.stderr.on('error', () => {})
+  child.stdout.on('data', onStdout)
+  child.stderr.on('data', onStderr)
   child.on('error', (error) => {
     clearKillTimer()
     finish(new Error(`failed to launch ${label} (${JSON.stringify(command)}): ${error.message}`))
   })
   child.on('close', (exitCode) => {
     clearKillTimer()
-    stdout += stdoutDecoder.end()
-    stderr += stderrDecoder.end()
-    finish(null, { stdout, stderr, exitCode })
+    if (!settled) {
+      stdout += stdoutDecoder.end()
+      stderr += stderrDecoder.end()
+      finish(null, { stdout, stderr, exitCode })
+    }
   })
 
   const timeout = setTimeout(() => {
     stop()
     finish(new Error(`${label} did not respond within ${options.timeoutMs}ms`))
-  }, options.timeoutMs)
-  if (options.signal?.aborted === true) abort()
-  else options.signal?.addEventListener('abort', abort, { once: true })
+  }, clampTimerMs(options.timeoutMs, 1))
+  options.signal?.addEventListener('abort', abort, { once: true })
 })

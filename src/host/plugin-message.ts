@@ -34,14 +34,15 @@ export function isBm25RecallSource(source: unknown): boolean {
 }
 
 export function createPluginMessage(text: string, form: MnemonUserMessageForm, metadata?: { snapshot?: MemorySnapshotState; bm25?: Bm25RecallState; runtimeRanges?: RuntimeSnapshotRange[] }): HostUserMessage {
-  return structuredClone({
+  const clonedMetadata = metadata === undefined ? undefined : structuredClone(metadata)
+  return {
     id: randomUUID(),
     role: 'user' as const,
     content: [{ type: 'text' as const, text }],
     source: {
       kind: MNEMON_PLUGIN_SOURCE,
       form,
-      ...metadata,
+      ...clonedMetadata,
     } satisfies MessageSourceMap['dsh-mnemon'],
-  })
+  }
 }

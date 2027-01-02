@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { processAlive, withAsyncDirectoryLock } from './directory-lock.ts'
 import { removeDisposableDirectory } from './disposable-directory.ts'
 import { writeAtomicJsonSync } from './fs-atomic.ts'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -36,7 +37,6 @@ export const MNEMON_SYNC_GIT_TIMEOUT_MS = 120_000
 export const MNEMON_SYNC_STATUS_TIMEOUT_MS = 20_000
 const PUSH_ATTEMPTS = 2
 const STALE_LOCK_MS = 60 * 60_000
-const LOCK_OWNER = 'owner.json'
 const OWNERLESS_LOCK_MS = 15 * 60_000
 const ORIGIN_KEY = 'mnemon.origin'
 const LAST_RUN_FILE = 'last-run.json'
@@ -577,14 +577,17 @@ export class MnemonGitSync {
     return { source: 'github', token: grant.accessToken, ...(grant.login === undefined ? {} : { login: grant.login }) }
   }
 
-  private async credentialView(settings: MnemonSyncSettings): Promise<MnemonSyncConfigView> {
-    const credential = await this.credential(settings)
+  private credentialViewFrom(settings: MnemonSyncSettings, credential: SyncCredential): MnemonSyncConfigView {
     return {
       ...this.store.view(settings, this.config.syncEnabled),
       hasToken: credential.token !== undefined,
       credentialSource: credential.source,
       ...(credential.login === undefined ? {} : { credentialLogin: credential.login }),
     }
+  }
+
+  private async credentialView(settings: MnemonSyncSettings): Promise<MnemonSyncConfigView> {
+    return this.credentialViewFrom(settings, await this.credential(settings))
   }
 
   async status(signal?: AbortSignal): Promise<MnemonSyncStatus> {
@@ -601,20 +604,22 @@ export class MnemonGitSync {
         remote: { reachable: false, branchExists: false },
       }
     }
-    const git = await this.gitStatus(signal)
-    const remote = repoUrl === undefined
-      ? { reachable: false, branchExists: false }
-      : git.available
-        ? await this.remoteStatus({ ...settings, repoUrl }, signal)
-        : { reachable: false, branchExists: false, error: git.issue ?? 'Git is not available on this Host' }
-    const commit = existsSync(this.store.mirror()) && git.available ? await this.lastCommit(signal) : undefined
+    const [git, credential] = await Promise.all([this.gitStatus(signal), this.credential(settings)])
+    const [remote, commit] = await Promise.all([
+      repoUrl === undefined
+        ? Promise.resolve<MnemonSyncRemoteStatus>({ reachable: false, branchExists: false })
+        : git.available
+          ? this.remoteStatus({ ...settings, repoUrl }, signal, credential)
+          : Promise.resolve<MnemonSyncRemoteStatus>({ reachable: false, branchExists: false, error: git.issue ?? 'Git is not available on this Host' }),
+      existsSync(this.store.mirror()) && git.available ? this.lastCommit(signal) : Promise.resolve(undefined),
+    ])
     const autoBackup = this.autoBackupView?.()
     const lastRun = repoUrl === undefined ? undefined : this.lastRun()
     const machine = this.machine.current()
     return {
       enabled: true,
       configured: repoUrl !== undefined,
-      config: await this.credentialView(settings),
+      config: this.credentialViewFrom(settings, credential),
       configPath: this.store.path(),
       mirrorPath: this.store.mirror(),
       git,
@@ -877,11 +882,11 @@ export class MnemonGitSync {
   async preview(signal?: AbortSignal): Promise<MnemonSyncPreview> {
     this.requireRepository()
     await this.requireGit(signal)
-    const exported = await this.packs.exportPack('full')
     return this.lock(async () => {
       const settings = this.requireRepository()
       const remote = await this.readRemote(settings, signal)
       if (remote === undefined) throw this.absentPayload(settings)
+      const exported = await this.packs.exportPack('full')
       const local = unpack(Buffer.from(exported.base64, 'base64'))
       const components = MNEMON_PACK_COMPONENTS.map((component): MnemonSyncComponentDelta => {
         const published = remote.manifest.summary.find(entry => entry.component === component)
@@ -926,11 +931,11 @@ export class MnemonGitSync {
   async diff(signal?: AbortSignal): Promise<MnemonSyncDiff> {
     this.requireRepository()
     await this.requireGit(signal)
-    const exported = await this.packs.exportPack('full')
     return this.lock(async () => {
       const settings = this.requireRepository()
       const remote = await this.readRemote(settings, signal)
       if (remote === undefined) throw this.absentPayload(settings)
+      const exported = await this.packs.exportPack('full')
       const local = unpack(Buffer.from(exported.base64, 'base64'))
       const limits = this.runtimeLimits()
       const mine = runtimeOf(local, limits, 'the local')
@@ -1058,8 +1063,8 @@ export class MnemonGitSync {
     if (!status.available) throw new MnemonSyncError('git-missing', 'Git is not available on this Host: ' + (status.issue ?? 'unknown reason'))
   }
 
-  private async remoteStatus(settings: MnemonSyncSettings & { repoUrl: string }, signal?: AbortSignal): Promise<MnemonSyncRemoteStatus> {
-    const credential = await this.credential(settings)
+  private async remoteStatus(settings: MnemonSyncSettings & { repoUrl: string }, signal?: AbortSignal, resolvedCredential?: SyncCredential): Promise<MnemonSyncRemoteStatus> {
+    const credential = resolvedCredential ?? await this.credential(settings)
     try {
       const tip = await this.lsRemote(settings, credential, signal, MNEMON_SYNC_STATUS_TIMEOUT_MS)
       return tip === undefined ? { reachable: true, branchExists: false } : { reachable: true, branchExists: true, commit: tip }
@@ -1340,10 +1345,19 @@ export class MnemonGitSync {
   private lock<T>(operation: () => T | Promise<T>): Promise<T> {
     mkdirSync(this.root, { recursive: true, mode: 0o700 })
     mkdirSync(this.store.directory(), { recursive: true, mode: 0o700 })
-    return withDirectoryLock(join(this.store.directory(), '.sync.lock'), () => {
-      this.sweepCredentials()
-      return operation()
-    })
+    return withAsyncDirectoryLock(
+      join(this.store.directory(), '.sync.lock'),
+      {
+        timeoutMs: LOCK_TIMEOUT_MS,
+        staleMs: STALE_LOCK_MS,
+        ownerlessMs: OWNERLESS_LOCK_MS,
+        onBusy: () => new MnemonSyncError('busy', 'another Mnemon sync operation is still running'),
+      },
+      () => {
+        this.sweepCredentials()
+        return operation()
+      },
+    )
   }
 
   private sweepCredentials(): void {
@@ -1449,91 +1463,4 @@ function compareFiles(published: Record<string, Uint8Array>, local: Record<strin
     added += 1
   }
   return { total, changed, added, removed }
-}
-
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
-function abandoned(path: string, now: number): boolean {
-  let age: number
-  try {
-    age = now - statSync(path).mtimeMs
-  } catch {
-    return false
-  }
-  if (age > STALE_LOCK_MS) return true
-  try {
-    const owner = record(JSON.parse(readFileSync(join(path, LOCK_OWNER), 'utf8')) as unknown)
-    const pid = owner?.pid
-    return typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && pid !== process.pid && !processAlive(pid)
-  } catch {
-    return age > OWNERLESS_LOCK_MS
-  }
-}
-
-function isPromiseLike<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
-  return typeof value === 'object' && value !== null && typeof (value as PromiseLike<T>).then === 'function'
-}
-
-function tryAcquireDirectoryLock(path: string): boolean {
-  try {
-    mkdirSync(path, { recursive: false, mode: 0o700 })
-    return true
-  } catch {
-    if (abandoned(path, Date.now())) {
-      const aside = path + '.abandoned.' + String(process.pid) + '.' + String(Date.now())
-      try {
-        if (abandoned(path, Date.now())) renameSync(path, aside)
-        rmSync(aside, { recursive: true, force: true })
-        mkdirSync(path, { recursive: false, mode: 0o700 })
-        return true
-      } catch {
-        return false
-      }
-    }
-    return false
-  }
-}
-
-function runHoldingDirectoryLock<T>(path: string, operation: () => T | Promise<T>): Promise<T> {
-  try {
-    writeFileSync(join(path, LOCK_OWNER), JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }) + '\n', { mode: 0o600 })
-  } catch {
-  }
-  let outcome: T | Promise<T>
-  try {
-    outcome = operation()
-  } catch (error) {
-    rmSync(path, { recursive: true, force: true })
-    return Promise.reject(error instanceof Error ? error : new Error(String(error)))
-  }
-  if (!isPromiseLike(outcome)) {
-    rmSync(path, { recursive: true, force: true })
-    return Promise.resolve(outcome)
-  }
-  return Promise.resolve(outcome).finally(() => {
-    rmSync(path, { recursive: true, force: true })
-  })
-}
-
-function withDirectoryLock<T>(path: string, operation: () => T | Promise<T>): Promise<T> {
-  if (tryAcquireDirectoryLock(path)) {
-    return runHoldingDirectoryLock(path, operation)
-  }
-  return (async () => {
-    const deadline = Date.now() + LOCK_TIMEOUT_MS
-    let held = false
-    while (!held && Date.now() < deadline) {
-      await new Promise<void>(resolveReady => setTimeout(resolveReady, 25))
-      held = tryAcquireDirectoryLock(path)
-    }
-    if (!held) throw new MnemonSyncError('busy', 'another Mnemon sync operation is still running')
-    return runHoldingDirectoryLock(path, operation)
-  })()
 }

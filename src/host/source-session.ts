@@ -9,7 +9,7 @@ import type {
   MemorySourceManagementRequest,
   MemoryViewRoute,
 } from '../core/contracts/index.ts'
-import type { MemoryGenerationHost } from '../core/index.ts'
+import { normalizeMemoryJson, type MemoryGenerationHost } from '../core/index.ts'
 import type { ComposableMemoryTurn, ComposableMemoryTurnManager } from '../core/turns.ts'
 import type { MemoryCompositionGeneration } from '../core/composition.ts'
 
@@ -221,9 +221,7 @@ export class SourceSession {
 }
 
 function json(input: unknown): MemoryJsonValue {
-  if (input === null || typeof input === 'string' || typeof input === 'boolean') return input
-  if (typeof input === 'number' && Number.isFinite(input)) return input
-  return JSON.parse(JSON.stringify(input)) as MemoryJsonValue
+  return normalizeMemoryJson(input)
 }
 
 export function sourceFailure<T extends { code: string }>(value: unknown, code: T['code']): value is T {

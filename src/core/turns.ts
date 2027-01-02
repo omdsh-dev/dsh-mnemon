@@ -241,7 +241,7 @@ export class ComposableMemoryTurnManager {
   }
 
   turn(turnId: string): ComposableMemoryTurn | undefined {
-    return this.turns.get(turnId)?.context
+    return this.turns.get(turnId.trim())?.context
   }
 
   get(viewId: string): ComposableMemoryView | undefined {
@@ -315,15 +315,16 @@ export class ComposableMemoryTurnManager {
   }
 
   endTurn(turnId: string): boolean {
-    const stored = this.turns.get(turnId)
+    const id = turnId.trim()
+    const stored = this.turns.get(id)
     if (stored === undefined) {
-      const beginning = this.beginnings.get(turnId)
+      const beginning = this.beginnings.get(id)
       if (beginning === undefined) return false
-      this.beginnings.delete(turnId)
+      this.beginnings.delete(id)
       beginning.controller.abort(new Error('Composable Memory turn ended during composition'))
       return true
     }
-    this.unregisterStoredTurn(turnId, stored)
+    this.unregisterStoredTurn(id, stored)
     stored.lease.release()
     return true
   }
@@ -341,7 +342,8 @@ export class ComposableMemoryTurnManager {
   }
 
   private requireTurn(turnId: string): StoredTurn {
-    const stored = this.turns.get(turnId)
+    const id = turnId.trim()
+    const stored = this.turns.get(id)
     if (stored === undefined) throw new Error(`Composable Memory turn is not pinned: ${turnId}`)
     return stored
   }

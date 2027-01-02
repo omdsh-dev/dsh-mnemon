@@ -18,14 +18,18 @@ export function writeAtomicFileSync(path: string, content: string | Uint8Array, 
   const directory = dirname(path)
   fs.mkdirSync(directory, { recursive: true, mode: options.dirMode ?? 0o700 })
   const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`
+  let renamed = false
   try {
     fs.writeFileSync(temporary, content, {
       mode: options.mode ?? 0o600,
       ...(options.flag === undefined ? {} : { flag: options.flag }),
     })
     fs.renameSync(temporary, path)
+    renamed = true
   } finally {
-    fs.rmSync(temporary, { force: true })
+    if (!renamed) {
+      try { fs.rmSync(temporary, { force: true }) } catch {}
+    }
   }
 }
 

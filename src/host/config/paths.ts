@@ -1,9 +1,9 @@
-import { statSync } from 'node:fs'
+import { realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { withMemoryStorageLock } from '../../sdk/storage-lock.ts'
-import { canonicalWorkspacePath, workspaceStorageId } from '../../sdk/workspace-storage.ts'
+import { workspaceStorageId } from '../../sdk/workspace-storage.ts'
 import type { HostAgent, HostAgentsService, HostContextShape, HostWorkspaceRegistry } from '../dsh.ts'
 import type { ResolvedConfig, WorkspaceMemoryParticipation } from '../protocol.ts'
 import type { MnemonAgentRuntimeSource } from '../runtime.ts'
@@ -56,10 +56,14 @@ export function createStorageRoot(config: Pick<ResolvedConfig, 'storageScope' | 
 
 export const WORKSPACE_MEMORY_EXCLUDED = 'Memory is disabled for this workspace by excludedWorkspaces. Remove the workspace from that setting to resume memory participation; existing data is retained.'
 
+const EMPTY_EXCLUDED_ROOTS: ReadonlySet<string> = new Set()
+
 function existingDirectory(path: string): string | undefined {
+  const expanded = expandUserPath(path)
+  if (!isAbsolute(expanded) || expanded.includes('\0')) return undefined
   try {
-    const canonical = canonicalWorkspacePath(expandUserPath(path))
-    return statSync(canonical).isDirectory() ? canonical : undefined
+    const real = realpathSync.native(resolve(expanded))
+    return statSync(real).isDirectory() ? real : undefined
   } catch { return undefined }
 }
 
@@ -79,21 +83,42 @@ export class WorkspaceMemoryPolicy {
     private readonly workspaces?: HostWorkspaceRegistry,
   ) {}
 
-  forWorkspace(path?: string): WorkspaceMemoryParticipation {
+  private resolveExcludedRoots(): { roots: ReadonlySet<string>; invalidEntries: number[] } {
     const entries = this.entries()
-    if (entries.length === 0) return { excluded: false }
+    if (entries.length === 0) return { roots: EMPTY_EXCLUDED_ROOTS, invalidEntries: [] }
     const invalidEntries: number[] = []
-    const roots = new Set(entries.flatMap((entry, index) => {
-      const root = existingWorkspace(entry)
-      if (root === undefined) { invalidEntries.push(index); return [] }
-      return [root]
-    }))
+    const roots = new Set<string>()
+    for (let index = 0; index < entries.length; index++) {
+      const root = existingWorkspace(entries[index])
+      if (root === undefined) invalidEntries.push(index)
+      else roots.add(root)
+    }
+    return { roots, invalidEntries }
+  }
+
+  forWorkspace(path?: string): WorkspaceMemoryParticipation {
+    const { roots, invalidEntries } = this.resolveExcludedRoots()
+    if (roots.size === 0 && invalidEntries.length === 0) return { excluded: false }
     const workspace = existingWorkspace(path)
     return {
       excluded: workspace !== undefined && roots.has(workspace),
       ...(workspace === undefined ? { reason: 'workspace-unavailable' as const } : {}),
       ...(invalidEntries.length === 0 ? {} : { invalidEntries }),
     }
+  }
+
+  forWorkspaces(paths: readonly (string | undefined)[]): WorkspaceMemoryParticipation[] {
+    if (paths.length === 0) return []
+    const { roots, invalidEntries } = this.resolveExcludedRoots()
+    if (roots.size === 0 && invalidEntries.length === 0) return paths.map(() => ({ excluded: false }))
+    return paths.map(path => {
+      const workspace = existingWorkspace(path)
+      return {
+        excluded: workspace !== undefined && roots.has(workspace),
+        ...(workspace === undefined ? { reason: 'workspace-unavailable' as const } : {}),
+        ...(invalidEntries.length === 0 ? {} : { invalidEntries: [...invalidEntries] }),
+      }
+    })
   }
 
   forAgent(agent: HostAgent): WorkspaceMemoryParticipation {
