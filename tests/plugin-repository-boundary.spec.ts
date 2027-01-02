@@ -56,9 +56,9 @@ function packageName(specifier: string): string {
 }
 
 describe('standalone plugin repository boundary', () => {
-  it('keeps five Sources, two main Strategies, three optional contributions and nine private Providers explicit', () => {
+  it('keeps six Sources, two main Strategies, three optional contributions and nine private Providers explicit', () => {
     expect(pluginNames.filter(name => name.startsWith('dsh-mnemon-source-'))).toEqual([
-      'dsh-mnemon-source-documents', 'dsh-mnemon-source-memory-spaces', 'dsh-mnemon-source-mneko', 'dsh-mnemon-source-runtime', 'dsh-mnemon-source-skills',
+      'dsh-mnemon-source-documents', 'dsh-mnemon-source-memory-spaces', 'dsh-mnemon-source-mneko', 'dsh-mnemon-source-runtime', 'dsh-mnemon-source-skills', 'dsh-mnemon-source-starmap',
     ])
     expect(pluginNames.filter(name => name.startsWith('dsh-mnemon-strategy-'))).toEqual([...viewExtensions, ...mainStrategies].sort())
     expect(pluginNames.filter(name => name.startsWith('dsh-mnemon-provider-'))).toHaveLength(9)

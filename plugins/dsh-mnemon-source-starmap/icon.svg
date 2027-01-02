@@ -1,0 +1,9 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs><linearGradient id="sm-lens" x1="10" y1="9" x2="25" y2="27" gradientUnits="userSpaceOnUse"><stop stop-color="#64BAF2"/><stop offset="1" stop-color="#5356CF"/></linearGradient></defs>
+  <g stroke="url(#sm-lens)" stroke-width="1.45" stroke-linecap="round">
+    <path d="M10.1 18.2A8.3 8.3 0 0 1 21.4 10.3M25.9 17.8A8.3 8.3 0 0 1 14.6 25.7"/>
+    <path d="M13 16.3c-4 3.2-6.4 6.6-5.5 8 1.2 2 7.1.9 13-2.8s9.4-7.9 8-9.8c-.7-1-2.9-.9-5.7.1"/>
+  </g>
+  <path d="M18 11.8c.85 3.54 1.3 4 4.65 4.8-3.35.8-3.8 1.26-4.65 4.8-.85-3.54-1.3-4-4.65-4.8 3.35-.8 3.8-1.26 4.65-4.8Z" fill="url(#sm-lens)"/>
+  <circle cx="24.2" cy="11.4" r="2.15" fill="#608BF2"/>
+</svg>
