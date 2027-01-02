@@ -41,6 +41,7 @@ dsh-mnemon 为 DeepSeek Harness 提供三类记忆：每一轮都会用到的**�
 
 ## 最新变化
 
+- 记忆空间的 3D 图谱新增可选星图。键盘焦点保留在当前弹窗内，输入法选词时不再误触表单操作。切换工作区或同步连接后，旧请求的响应不再覆盖当前视图。 [v1.0.14](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.14)
 - 支持 DSH 0.4.1-alpha.2。修复新版 Cordis 下委派记忆任务和空闲复盘找不到模型提供方的问题。更正或删除记忆后，Auto 模式可继续审查工具调用。 [v1.0.13](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.13)
 - Mnemon 已适配新版组件的服务注册与卸载方式。记忆空间会等待所有 Provider 就绪，加载失败时会清理已启动的 Provider，方便重试。支持的 DSH 版本和默认设置保持不变。 [v1.0.12](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.12)
 - 支持在 DSH 0.4.1-alpha.1 上安装和使用 Mnemon。写入意外中断导致记忆文件全零或截断时，Mnemon 会在核验数据后自动恢复，并保留损坏原件。 [v1.0.11](https://github.com/omdsh-dev/dsh-mnemon/releases/tag/v1.0.11)
