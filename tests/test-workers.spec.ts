@@ -11,8 +11,9 @@ describe('root Vitest workers', () => {
   })
 
   it('caps workers by total memory to avoid OOM on 15 GiB laptops (issue #798)', () => {
-    expect(testWorkerLimit(12, 15 * GiB)).toBe(6)
-    expect(testWorkerLimit(16, 8 * GiB)).toBe(3)
+    expect(testWorkerLimit(12, 15 * GiB)).toBe(4)
+    expect(testWorkerLimit(16, 16 * GiB)).toBe(4)
+    expect(testWorkerLimit(16, 8 * GiB)).toBe(2)
     expect(testWorkerLimit(16, 1 * GiB)).toBe(1)
   })
 

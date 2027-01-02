@@ -1,7 +1,7 @@
 import { totalmem } from 'node:os'
 
 const workerCap = 6
-const gbPerWorker = 2.5
+const gbPerWorker = 3.5
 const bytesPerGiB = 1024 ** 3
 
 export function testWorkerLimit(parallelism: number, totalMemoryBytes: number = totalmem()): number {

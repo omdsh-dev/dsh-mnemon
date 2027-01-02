@@ -200,7 +200,7 @@
     "lint:package": "publint --strict && attw --pack . --profile esm-only --quiet",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "test:root": "vitest run --dir tests",
+    "test:root": "vitest run --config scripts/root-tests.config.ts",
     "test:installed-dsh": "vitest run --config scripts/installed-dsh.config.ts",
     "bench:algorithms": "vitest run --config scripts/benchmark-algorithms.config.ts",
     "verify:build": "node scripts/verify-deterministic-build.mjs",

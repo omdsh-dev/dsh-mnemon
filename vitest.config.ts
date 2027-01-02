@@ -7,6 +7,11 @@ import SlowTestReporter from './scripts/slow-test-reporter.ts'
 import { clientCssPlugin } from './tsdown.config.ts'
 
 export const FORKS_TEST_FILES = [
+  'plugins/dsh-mnemon-provider-byterover/tests/windows-cli.spec.ts',
+  'plugins/dsh-mnemon-source-memory-spaces/tests/npm-native-cli.spec.ts',
+  'plugins/dsh-mnemon-source-memory-spaces/tests/runner.spec.ts',
+  'tests/version-updates.spec.ts',
+  'tests/task-agent-session-host.spec.ts',
   'tests/pack.spec.ts',
   'tests/composable-memory.spec.ts',
   'tests/idle-review-tool-access-host.spec.ts',
@@ -119,6 +124,7 @@ export default defineConfig({
         test: {
           name: 'forks',
           pool: 'forks',
+          sequence: { groupOrder: 1 },
           // Isolate tests that depend on process-wide TZ, process.cpuUsage(), or independent fake timers.
           include: [...FORKS_TEST_FILES],
         },

@@ -230,10 +230,11 @@ describe('test speed guardrails', () => {
     }
 
     const rawProjects = vitestConfig.test?.projects ?? []
-    const projects = new Map<string, { pool?: string; include?: string[]; exclude?: string[] }>()
+    const projects = new Map<string, { pool?: string; groupOrder: number; include?: string[]; exclude?: string[] }>()
     for (const entry of rawProjects) {
       if (typeof entry === 'object' && entry !== null && 'test' in entry && typeof entry.test?.name === 'string') {
         projects.set(entry.test.name, {
+          groupOrder: entry.test.sequence?.groupOrder ?? 0,
           ...(entry.test.pool !== undefined ? { pool: entry.test.pool } : {}),
           ...(Array.isArray(entry.test.include) ? { include: entry.test.include } : {}),
           ...(Array.isArray(entry.test.exclude) ? { exclude: entry.test.exclude } : {}),
@@ -248,6 +249,8 @@ describe('test speed guardrails', () => {
     expect(threadsProject?.pool).toBe('threads')
     expect(sourcesProject?.pool).toBe('threads')
     expect(forksProject?.pool).toBe('forks')
+    expect(forksProject?.groupOrder).not.toBe(threadsProject?.groupOrder)
+    expect(forksProject?.groupOrder).not.toBe(sourcesProject?.groupOrder)
 
     const threadsExclude = new Set(threadsProject?.exclude ?? [])
     const forksInclude = new Set(forksProject?.include ?? [])
